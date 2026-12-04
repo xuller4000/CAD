@@ -63,3 +63,7 @@ Claude Desktop, `claude_desktop_config.json`:
 - Der PAT hat dieselben Rechte wie dein Account. Ablaufdatum beim Anlegen setzen und bei Verdacht in Confluence widerrufen.
 - Ein abgelaufener Token äußert sich als 401 oder als Redirect auf die Login-Seite; der Server meldet das im Klartext.
 - `CONFLUENCE_BASE_URL` in `wrangler.jsonc` ändern, falls ein anderes Confluence DC angesprochen werden soll.
+
+## Skill
+
+`skill/confluence/SKILL.md` erklärt Claude, wie es den Connector benutzt (Suche, CQL, lange Seiten, Quellen angeben) und dass er nur lesend ist. In claude.ai unter Einstellungen → Skills `skill/confluence.zip` hochladen.
