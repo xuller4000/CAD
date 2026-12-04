@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "confluence-mcp",
+  "main": "src/worker.ts",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": {
+    "CONFLUENCE_BASE_URL": "https://collab.dvb.bayern",
+    // "true" schaltet create_page, update_page und add_comment frei
+    "CONFLUENCE_ALLOW_WRITE": "false"
+  }
+  // Secrets, nicht hier eintragen:
+  //   npx wrangler secret put MCP_TOKEN          (Zugangsschutz für den Worker)
+  //   npx wrangler secret put CONFLUENCE_TOKEN   (Personal Access Token aus Confluence)
+}
