@@ -1,0 +1,103 @@
+"""Myzelwachstum: Hyphen keimen an den Anschlüssen, das Geflecht wird nach Beanspruchung dicker oder stirbt ab."""
+import time
+
+import numpy as np
+from scipy import fft, ndimage
+
+from . import kern
+
+DORN = 30.0      # Steifigkeit der starren Dorne relativ zum Werkstoff
+LEER = 0.02      # Zellen unter dieser Dichte existieren für den Löser nicht
+
+
+class Statik:
+    """Löst alle Lastfälle einer Aufgabe; linear abhängige Lastfälle werden überlagert statt gerechnet."""
+
+    def __init__(self, auf):
+        self.auf = auf
+        self.L = kern.Loeser(auf.n, auf.h, auf.werkstoff["nu"])
+        self.L.federn(*auf.lagerung())
+        self.f = auf.lastvektoren()
+        G = np.array([f.reshape(-1, 3)[::1].sum(0) for f in self.f])
+        V = np.stack([np.r_[l["F"], l["M"] + np.cross(l["p"], l["F"])] for l in auf.lasten])
+        assert np.allclose(G, V[:, :3], atol=1e-6 * abs(V).max())
+        gleich = all(l["an"] == auf.lasten[0]["an"] for l in auf.lasten)
+        self.basis = list(range(len(V)))
+        if gleich and len(V) > 1:
+            self.basis = []
+            for i in range(len(V))[::-1]:
+                if np.linalg.matrix_rank(V[self.basis + [i]], tol=1e-9 * abs(V).max()) > len(self.basis):
+                    self.basis.append(i)
+        self.komb = np.linalg.lstsq(V[self.basis].T, V.T, rcond=None)[0].T   # Lastfall = komb @ Basis
+        self.ub = [None] * len(self.basis)
+        self.g = np.array([l["gewicht"] for l in auf.lasten])
+        self.haupt = [i for i, l in enumerate(auf.lasten) if l["nachweis"]] or [0]
+        self.anker = np.zeros(auf.n, bool)
+        self.anker |= auf.dorn
+
+    def zusammenhang(self, m):
+        """Nur Material, das mit einem Dorn verbunden ist (Lose Inseln machen das System singulär)."""
+        l, n = ndimage.label(m | self.anker)
+        ok = np.zeros(n + 1, bool)
+        ok[np.unique(l[self.anker])] = True
+        ok[0] = False
+        # von mehreren getrennten Dorngruppen bleibt alles erhalten, was einen Dorn berührt
+        return ok[l] & m
+
+    def rechne(self, rho, penal=3.0, tol=2e-3, maxit=120):
+        m = self.zusammenhang(rho > LEER)
+        self.rel = np.where(m, rho.astype(np.float64)**penal, 0)
+        E = self.rel * self.auf.werkstoff["E"]
+        E[self.anker] = DORN * self.auf.werkstoff["E"]
+        self.L.setze(E.astype(np.float32))
+        self.its = []
+        for b, i in enumerate(self.basis):
+            self.ub[b] = self.L.loese(self.f[i], self.ub[b], tol, maxit)
+            self.its.append(self.L.its)
+        self.maske = m
+        return m
+
+    def u(self, i):
+        return sum(k * u for k, u in zip(self.komb[i], self.ub) if abs(k) > 1e-12)
+
+    def nachgiebigkeit(self):
+        return np.array([float((self.f[i] * self.u(i)).sum()) for i in range(len(self.f))])
+
+    def energie(self):
+        """Gewichtete Energiedichte sum w_i ue^T Ke ue (E = 1)."""
+        e = 0
+        for i, g in enumerate(self.g):
+            if g:
+                e = e + g * self.L.energie(self.u(i)).astype(np.float64)
+        return e
+
+    def mises(self):
+        """Größte Werkstoffspannung über die Nachweis-Lastfälle, je Zelle, in MPa."""
+        return np.max([kern.mises(self.L.spannung(self.u(i))) for i in self.haupt], 0) * self.auf.werkstoff["E"]
+
+
+class Faltung:
+    """Gewichtetes Mittel über eine Kugel, normiert auf die gültigen Zellen."""
+
+    def __init__(self, r, maske, kegel=True):
+        n = maske.shape
+        q = int(np.ceil(r))
+        g = np.mgrid[-q:q + 1, -q:q + 1, -q:q + 1]
+        d = np.sqrt((g**2).sum(0))
+        w = np.maximum(0, r - d) if kegel else (d <= r).astype(float)
+        self.s = [fft.next_fast_len(v + 2 * q, real=True) for v in n]
+        k = np.zeros(self.s, np.float32)
+        k[tuple(slice(0, 2 * q + 1) for _ in n)] = w / w.sum()
+        k = np.roll(k, (-q,) * 3, (0, 1, 2))
+        self.K = fft.rfftn(k, workers=-1)
+        self.n, self.m = n, maske.astype(np.float32)
+        self.N = np.maximum(self._f(self.m), 1e-6)
+
+    def _f(self, a):
+        return fft.irfftn(fft.rfftn(a, self.s, workers=-1) * self.K, self.s, workers=-1)[tuple(slice(0, v) for v in self.n)]
+
+    def __call__(self, a):
+        return self._f(a * self.m) / self.N * self.m
+
+    def T(self, a):
+        return self._f(a * self.m / self.N) * self.m

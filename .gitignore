@@ -1,0 +1,11 @@
+__pycache__/
+.pytest_cache/
+*.tmp
+myzel/kern/*.so
+myzel/kern/*.dll
+myzel/kern/*.dylib
+ergebnis*/
+# Aufgaben mit fremder oder nicht freigegebener Geometrie bleiben lokal
+myzel/aufgaben/*
+!myzel/aufgaben/kragarm.json
+!myzel/aufgaben/kragarm_bauraum.stl

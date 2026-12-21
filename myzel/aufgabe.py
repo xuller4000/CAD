@@ -1,0 +1,278 @@
+"""Aufgabe = Bauraum + Anschlüsse + Lasten, gelesen aus einer JSON-Datei.
+
+Alle Angaben der JSON stehen im KOS der Bauraum-Datei. Gerechnet wird im lokalen KOS
+("kos"), dessen Achsen am Gitter liegen. Felder: Abstand in mm, innen negativ.
+"""
+import json
+from pathlib import Path
+
+import numpy as np
+
+from . import kern
+
+
+FREI = 10.0      # Montagefreiraum vor jeder Bohrung in mm
+
+
+def lade_netz(pfad, genau=0.05):
+    """STEP oder STL -> Dreiecke (n,3,3)."""
+    import trimesh
+    pfad = Path(pfad)
+    if pfad.suffix.lower() in (".stp", ".step"):
+        import tempfile
+        from OCP.BRepMesh import BRepMesh_IncrementalMesh
+        from OCP.STEPControl import STEPControl_Reader
+        from OCP.StlAPI import StlAPI_Writer
+        r = STEPControl_Reader()
+        if int(r.ReadFile(str(pfad))) != 1:
+            raise ValueError(f"STEP nicht lesbar: {pfad}")
+        r.TransferRoots()
+        s = r.OneShape()
+        BRepMesh_IncrementalMesh(s, genau, False, 0.1, True)
+        with tempfile.TemporaryDirectory() as t:
+            w = StlAPI_Writer()
+            w.ASCIIMode = False
+            w.Write(s, f"{t}/x.stl")
+            m = trimesh.load(f"{t}/x.stl")
+    else:
+        m = trimesh.load(pfad, force="mesh")
+    if not m.is_watertight:
+        raise ValueError(f"Bauraum ist nicht geschlossen: {pfad}")
+    return m.triangles
+
+
+def einheit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+def weich_min(a, b, r):
+    """Vereinigung zweier Abstandsfelder mit Ausrundung (Radius ~ r)."""
+    k = np.maximum(r - np.abs(a - b), 0) / r
+    return np.minimum(a, b) - k**3 * r / 6
+
+
+def weich_max(a, b, r):
+    return -weich_min(-a, -b, r)
+
+
+def _winkelfaktor(a, b, r, h):
+    """0 bei gleichgerichteten Flächen, 1 ab rechtem Winkel (nur im Band gerechnet)."""
+    m = (np.abs(a - b) < r) & (np.abs(a) < r + 2 * h) & (np.abs(b) < r + 2 * h)
+    m[[0, -1]] = m[:, [0, -1]] = m[:, :, [0, -1]] = False
+    i = np.nonzero(m.ravel())[0]
+    st = (a.shape[1] * a.shape[2], a.shape[2], 1)
+    A, B = a.ravel(), b.ravel()
+    ga = np.stack([A[i + s] - A[i - s] for s in st], 1)
+    gb = np.stack([B[i + s] - B[i - s] for s in st], 1)
+    c = (ga * gb).sum(1) / np.maximum(np.linalg.norm(ga, axis=1) * np.linalg.norm(gb, axis=1), 1e-9)
+    w = np.zeros(a.size, np.float32)
+    w[i] = np.clip(1.15 * (1 - c), 0, 1)
+    return w.reshape(a.shape)
+
+
+def kehl_min(a, b, r, h):
+    """Vereinigung mit Ausrundung nur dort, wo die Flächen im Winkel aufeinandertreffen (beliebig oft anwendbar)."""
+    a, b = np.ascontiguousarray(a, np.float32), np.ascontiguousarray(b, np.float32)
+    k = np.maximum(r - np.abs(a - b), 0) / r
+    return np.minimum(a, b) - k**3 * r / 6 * _winkelfaktor(a, b, r, h)
+
+
+def kehl_max(a, b, r, h):
+    return -kehl_min(-a, -b, r, h)
+
+
+class Anschluss:
+    """Bohrung oder Langloch: Prisma um eine Strecke (Halblänge l entlang s), Achse a, Radius R, Länge L."""
+
+    def __init__(self, d, zu_lokal, drehe):
+        self.name, self.typ = d["name"], d["typ"]          # lager | last | frei
+        self.p = zu_lokal(d["mitte"])
+        self.a = einheit(drehe(d["achse"]))
+        self.R, self.L = float(d["radius"]), float(d["laenge"])
+        self.wand = float(d.get("wand", 6))
+        self.l = float(d.get("halblaenge", 0))
+        self.kante = 0.45 * self.wand if self.R >= 15 else 1.5   # Außenradius des Auges
+        s = drehe(d["richtung"]) if self.l else np.cross(self.a, [0.3, 0.5, 0.81])
+        self.s = einheit(s - self.a * (s @ self.a))
+        self.t = np.cross(self.a, self.s)
+
+    def koord(self, X):
+        q = X - self.p
+        return q @ self.s, q @ self.t, q @ self.a
+
+    def radial(self, X):
+        s, t, z = self.koord(X)
+        return np.hypot(np.maximum(np.abs(s) - self.l, 0), t), z
+
+    def prisma(self, X, dR=0.0, L=None, rund=0.0):
+        r, z = self.radial(X)
+        a = r - self.R - dR + rund
+        b = np.abs(z) - (self.L if L is None else L) / 2 + rund
+        return (np.minimum(np.maximum(a, b), 0) + np.hypot(np.maximum(a, 0), np.maximum(b, 0)) - rund).astype(np.float32)
+
+
+def loch_schliessen(T, p, a, R):
+    """Durchgangsloch (Achse durch p, Richtung a, Radius R) aus einem geschlossenen Dreiecksnetz entfernen."""
+    import trimesh
+    m = trimesh.Trimesh(*trimesh.triangles.to_kwargs(T).values(), process=False)
+    m.merge_vertices(digits_vertex=5)
+    q = m.vertices - p
+    r = np.linalg.norm(q - np.outer(q @ a, a), axis=1)
+    wand = (r[m.faces] < 1.01 * R).all(1) & (np.abs(m.face_normals @ a) < 0.5)
+    if not wand.any():
+        raise ValueError(f"Kein Loch mit Radius {R} an {np.round(p, 1)} gefunden")
+    e = np.cross(a, [0.3, 0.5, 0.81])
+    w = np.sort(np.arctan2(m.triangles_center[wand] @ np.cross(a, e) - p @ np.cross(a, e), (m.triangles_center[wand] - p) @ e))
+    if np.diff(np.r_[w, w[0] + 2 * np.pi]).max() > 0.7:
+        raise ValueError("offene Nut, kein umlaufendes Loch")
+    F = m.faces[~wand]
+    k = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    da = set(map(tuple, k.tolist()))
+    naechste = {j: i for i, j in da if (j, i) not in da}
+    V, neu = [m.vertices], []
+    n = len(m.vertices)
+    while naechste:
+        s = next(iter(naechste))
+        ring = [s]
+        while (w := naechste.pop(ring[-1])) != s:
+            ring.append(w)
+        V.append(m.vertices[ring].mean(0)[None])
+        neu += [(n, ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+        n += 1
+    m = trimesh.Trimesh(np.concatenate(V), np.r_[F, neu], process=False)
+    if not m.is_watertight:
+        raise ValueError("Loch ließ sich nicht sauber schließen")
+    return m.triangles
+
+
+class Aufgabe:
+    def __init__(self, pfad, h=2.0):
+        self.pfad = Path(pfad)
+        d = self.d = json.loads(self.pfad.read_text())
+        k = d.get("kos", {"ursprung": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]})
+        self.o = np.array(k["ursprung"], float)
+        z = einheit(k["z"])
+        x = einheit(np.array(k["x"]) - z * (np.array(k["x"]) @ z))
+        self.Q = np.array([x, np.cross(z, x), z])           # lokal = Q (global - o)
+        self.werkstoff = d["werkstoff"]
+        self.tri = (lade_netz(self.pfad.parent / d["bauraum"]) - self.o) @ self.Q.T
+        for l in d.get("sperrzonen_loeschen", []):             # Angaben im lokalen KOS
+            self.tri = loch_schliessen(self.tri, np.array(l["mitte_lokal"], float), einheit(l["achse_lokal"]), float(l["radius"]))
+        self.anschluesse = [Anschluss(a, self.lokal, lambda v: self.Q @ np.asarray(v, float)) for a in d["anschluesse"]]
+        # Bauraum ohne die Anschlussbohrungen: die Endform bekommt sie als exakte Zylinder
+        self.tri_zu = self.tri
+        for a in self.anschluesse:
+            a.rund = False
+            if not a.l:
+                try:
+                    self.tri_zu, a.rund = loch_schliessen(self.tri_zu, a.p, a.a, a.R), True
+                except (ValueError, KeyError, RuntimeError):      # offene Nut: bleibt Teil des Bauraums
+                    pass
+        dreh = np.eye(3) if d.get("lasten_im_lokalen_kos") else self.Q
+        self.lasten = [dict(name=l["name"], p=self.lokal(l["punkt"]), F=dreh @ np.array(l["kraft"], float),
+                            M=dreh @ np.array(l.get("moment", [0, 0, 0]), float), an=l["an"],
+                            gewicht=float(l.get("gewicht", 1)), nachweis=bool(l.get("nachweis", len(d["lasten"]) == 1)))
+                       for l in d["lasten"]]
+        self.gitter(h)
+
+    def lokal(self, p):
+        return self.Q @ (np.asarray(p, float) - self.o)
+
+    def global_(self, X):
+        return np.asarray(X) @ self.Q + self.o
+
+    def gitter(self, h, rand=3):
+        """Knotengitter, Ursprung des lokalen KOS liegt auf einem Knoten."""
+        self.h = h
+        lo, hi = self.tri.reshape(-1, 3).min(0), self.tri.reshape(-1, 3).max(0)
+        i0 = np.floor(lo / h).astype(int) - rand
+        self.n = tuple(int(v) for v in np.ceil(hi / h).astype(int) + rand - i0)
+        self.g0 = i0 * h
+        self.nk = tuple(v + 1 for v in self.n)
+        self.felder()
+
+    def punkte(self, zellen=False):
+        n, v = (self.n, 0.5) if zellen else (self.nk, 0)
+        g = [self.g0[q] + self.h * (np.arange(n[q]) + v) for q in range(3)]
+        return np.stack(np.meshgrid(*g, indexing="ij"), -1)
+
+    def felder(self):
+        """Abstandsfelder auf Zellmitten."""
+        X = self.punkte(True)
+        h = self.h
+        self.f_bau = kern.netzabstand(self.tri, self.n, self.g0 + h / 2, h, 6 * h)
+        self.f_bau = kern.abstand(self.f_bau, h)
+        self.f_fest, self.f_loch = self.formfelder(X)
+        self.f_fest = np.maximum(self.f_fest, self.f_bau)
+        self.innen = (self.f_bau < 0) & (self.f_loch > 0)
+        self.fest = self.innen & (self.f_fest < 0)
+        # Starre Dorne: Bolzen in Lagern, Lasteinleitungskörper
+        self.dorn = np.zeros(self.n, bool)
+        for a in self.anschluesse:
+            if a.typ != "frei":
+                self.dorn |= a.prisma(X) < 0
+        last = [a for a in self.anschluesse if a.typ == "last"]
+        if len(last) > 1:   # alle Lastanschlüsse starr verbinden: Platte über der Fläche, außerhalb des Bauraums
+            r = np.min([a.radial(X)[0] - a.R for a in last], 0)
+            z = last[0].koord(X)[2]
+            zp = z - last[0].L / 2
+            huelle = r < 12
+            self.dorn |= huelle & (zp > h) & (zp < 4 * h) & (self.f_bau > 0.7 * h)
+            for a in last:
+                self.dorn |= (a.radial(X)[0] < a.R - 0.3 * h) & (zp > -h) & (zp < 4 * h) & (self.f_bau > 0)
+        self.dorn &= ~(self.innen)
+        self.innen &= ~self.dorn
+
+    def formfelder(self, X):
+        """(Pflichtmaterial, Freiraum in Bohrungen) an beliebigen Punkten."""
+        fest = np.full(X.shape[:-1], 1e3, np.float32)
+        loch = fest.copy()
+        for a in self.anschluesse:
+            if a.wand > 0:
+                fest = np.minimum(fest, a.prisma(X, a.wand, rund=a.kante))
+            loch = np.minimum(loch, a.prisma(X, 0, L=a.L + 2 * FREI))
+        return fest, loch
+
+    def lagerung(self):
+        """(Knotennummern, Federn): alle Knoten auf der Bohrungsachse fest, Drehung um die Achse bleibt frei."""
+        X = self.punkte()
+        kn, k = [], []
+        for a in self.anschluesse:
+            if a.typ != "lager":
+                continue
+            r, z = a.radial(X)
+            n = np.nonzero(((r < 0.75 * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
+            kn.append(n)
+            k.append(np.full((len(n), 3), 1e3 * self.werkstoff["E"] * self.h))
+        return np.concatenate(kn), np.concatenate(k)
+
+    def lastvektoren(self):
+        """Je Lastfall ein Knotenfeld mit exakter Resultierender und exaktem Moment um den Angriffspunkt."""
+        X = self.punkte()
+        out = []
+        for l in self.lasten:
+            m = np.zeros(self.nk, bool)
+            for a in self.anschluesse:
+                if a.name in l["an"]:
+                    r, z = a.radial(X)
+                    m |= (r < a.R - 1.5 * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)
+            # nur Knoten, die ringsum an Dornzellen hängen
+            d = np.pad(self.dorn, 1)
+            v = np.ones(self.nk, bool)
+            for s in np.ndindex(2, 2, 2):
+                v &= d[tuple(slice(q, q + e) for q, e in zip(s, self.nk))]
+            m &= v
+            P = X[m] - l["p"]
+            A = np.zeros((6, 6))
+            B = np.zeros((len(P), 6, 3))
+            B[:, :3] = np.eye(3)
+            B[:, 3, 1], B[:, 3, 2] = -P[:, 2], P[:, 1]
+            B[:, 4, 0], B[:, 4, 2] = P[:, 2], -P[:, 0]
+            B[:, 5, 0], B[:, 5, 1] = -P[:, 1], P[:, 0]
+            A = np.einsum("nij,nkj->ik", B, B)
+            c = np.linalg.solve(A, np.r_[l["F"], l["M"]])
+            f = np.zeros(self.nk + (3,))
+            f[m] = np.einsum("nij,i->nj", B, c)
+            out.append(f)
+        return out

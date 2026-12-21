@@ -1,0 +1,7 @@
+numpy
+scipy
+scikit-image
+trimesh
+tetgen
+pymeshlab
+cadquery-ocp>=7.8
