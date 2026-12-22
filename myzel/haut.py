@@ -11,10 +11,11 @@ from scipy import ndimage
 from . import kern
 from .aufgabe import kehl_max, kehl_min, weich_max
 from .wachstum import Statik
+from .kern import nd
 
 
 def _glatt(a, s):
-    return ndimage.gaussian_filter(a, s, truncate=2.5)
+    return nd.gaussian_filter(a, s, truncate=2.5)
 
 
 def einspannen(auf, f, kern_f=None, kehle=9.0):
@@ -71,6 +72,9 @@ def _matrizen(V, F, kante):
 
 
 def _loese(A):
+    from . import direkt
+    if direkt.vorhanden():
+        return direkt.Zerlegung(A)
     from scipy.sparse.linalg import splu
     return splu(A.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
 
@@ -132,11 +136,11 @@ def mindestdicke(f, h, r=2.4):
     """Glieder unter 2r Dicke auf 2r bringen statt sie zu zerschneiden. Haarfeine Reste fallen weg."""
     offen = oeffnen(f, h, r)
     duenn = (f < 0) & (offen > 0.3 * h)
-    mitte = duenn & (f < -0.35) & (f <= ndimage.minimum_filter(f, 3) + 0.25 * h)
+    mitte = duenn & (f < -0.35) & (f <= nd.minimum_filter(f, 3) + 0.25 * h)
     # Grate dicker Körper sind auch "dünn"; gemeint sind nur Glieder, die auf beiden Seiten frei stehen
     mitte &= offen > np.minimum(0.8, r / 2)
     if mitte.any():
-        d = ndimage.distance_transform_edt(~mitte).astype(np.float32) * h
+        d = nd.abstand_zu(mitte) * h
         a = np.clip(0.5 + 0.5 * (f - (d - r)) / 2.0, 0, 1)
         f = np.where(d < r + 3, np.minimum(f, d - r) - 2.0 * a * (1 - a) * 0.5, f)
         f = kern.abstand(np.asarray(f, np.float32), h)
@@ -154,12 +158,12 @@ def augen_saeubern(f, fest, h, film=2.0, tiefe=3.0):
 
 
 def vorbereiten(auf):
-    fest, _ = auf.formfelder(auf.punkte(True))
+    fest, _ = auf.formfelder(auf.zellen())
     auf.f_fest_glatt = weich_max(fest, auf.f_bau, 1.0).astype(np.float32)
     gross = np.full(auf.n, 1e3, np.float32)                     # nur die großen Lagerbuchsen
     for a in auf.anschluesse:
         if a.rund and a.R >= 15:
-            gross = np.minimum(gross, a.prisma(auf.punkte(True), a.wand, rund=a.kante))
+            gross = np.minimum(gross, a.prisma(auf.zellen(), a.wand, rund=a.kante))
     auf.f_gross = weich_max(gross, auf.f_bau, 1.0).astype(np.float32)
 
 
@@ -170,8 +174,7 @@ def wachsen(auf, f, sigma, schritte=40, kern_f=None, tempo=0.9, glatt=2.5, tol=5
     t0, h = time.time(), auf.h
     vorbereiten(auf)
     st = statik or Statik(auf)
-    st.basis, st.ub = [st.haupt[0]], [None]
-    st.u = lambda i: st.ub[0]
+    st.nur_nachweis()
     f = kern.abstand(einspannen(auf, f, kern_f), h)
     verl = []
     v = np.zeros(auf.n, np.float32)
@@ -184,12 +187,12 @@ def wachsen(auf, f, sigma, schritte=40, kern_f=None, tempo=0.9, glatt=2.5, tol=5
         st.rechne(rho, 1.0, tol=tol)
         vm = st.mises()
         ma = (rho > 0.5) & st.maske
-        c = float((st.f[st.haupt[0]] * st.ub[0]).sum())
+        c = st.arbeit()
         if not c > 0 or (gut and c > 1.6 * gut[1]):        # Schritt war zu groß: zurück und halb so schnell
             if gut is None or tempo < 0.1:
                 raise RuntimeError(f"Bauteil trägt nicht (Schritt {it}, Nachgiebigkeit {c:.3g})")
             f, tempo, v = gut[0], tempo / 2, v * 0
-            st.ub = [None]
+            st.vergiss()
             continue
         gut = f, c
         verl.append(dict(it=it, masse=float(rho.sum() * h**3 * auf.werkstoff["rho"]), p99=float(np.quantile(vm[ma], .99)),
@@ -237,8 +240,7 @@ def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=No
     Damit entstehen beim Dimensionieren weder Gitterstufen noch neue Beulen."""
     import scipy.sparse as sp
     st = statik or Statik(auf)
-    st.basis, st.ub = [st.haupt[0]], [None]
-    st.u = lambda i: st.ub[0]
+    st.nur_nachweis()
     h, o = auf.h, auf.g0 + auf.h / 2
     if not hasattr(auf, "f_gross"):
         vorbereiten(auf)
@@ -257,7 +259,7 @@ def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=No
         vm = st.mises()
         ma = (rho > 0.5) & st.maske
         q = dict(it=it, masse=float(rho.sum() * h**3 * auf.werkstoff["rho"]), p99=float(np.quantile(vm[ma], .99)),
-                 max=float(vm[ma].max()), mitte=float(np.median(vm[ma])), c=float((st.f[st.haupt[0]] * st.ub[0]).sum()))
+                 max=float(vm[ma].max()), mitte=float(np.median(vm[ma])), c=st.arbeit())
         verl.append(q)
         if merken:
             merken(it, f, vm)
@@ -276,10 +278,10 @@ def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=No
         g = np.maximum(_glatt(w, 0.8), 1e-3)
         feld = (_glatt(np.minimum(vm / sigma, 4).astype(np.float32)**4 * w, 0.8) / g)**0.25
         V = V0 + D[:, None] * N0
-        s = np.max([ndimage.map_coordinates(feld, ((V - t * N0 - o) / h).T, order=1, mode="nearest") for t in (0.7, 2.0)], 0)
+        s = np.max([nd.lies(feld, V - t * N0, o, h) for t in (0.7, 2.0)], 0)
         s = np.maximum(weich.solve(fl * np.clip(s, 0.05, 4)**8), 1e-9)**(1 / 8)
         d = tempo * np.clip((r0 + D) * (s - 1) / 2.5, -0.08 * r0, 0.15 * r0)
-        am_rand = ndimage.map_coordinates(auf.f_bau, ((V - o) / h).T, order=1, mode="nearest") > -0.3
+        am_rand = nd.lies(auf.f_bau, V, o, h) > -0.3
         d = np.where(am_rand, np.minimum(d, 0), d)
         D = np.maximum(D + weich.solve(fl * d), np.maximum(-0.45 * r0, np.minimum(rmin - rp, 0.5)))
         f = kern.netzabstand((V0 + D[:, None] * N0)[F], auf.n, o, h, 8 * h)

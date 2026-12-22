@@ -2,13 +2,13 @@
 import time
 
 import numpy as np
-from scipy import ndimage
 
 from . import haut, kern, pruefen
 from .aufgabe import FREI, Aufgabe, kehl_max, kehl_min, weich_max, weich_min
 from .geflecht import anpassen, form, keimen, probe
 from .naehrboden import naehrboden
 from .optimum import optimiere
+from .kern import nd
 
 VOREINSTELLUNG = dict(
     anteil=0.20,        # Materialanteil des Nährbodens am Bauraum
@@ -32,22 +32,12 @@ VOREINSTELLUNG = dict(
 def umfuellen(f, alt, neu):
     """Abstandsfeld kubisch auf ein anderes Gitter (Ursprung = erste Zellmitte, n, h) bringen."""
     (o0, h0), (o1, n1, h1) = alt, neu
-    koeff = ndimage.spline_filter(np.clip(f, -6 * h0, 6 * h0).astype(np.float32), 3, output=np.float32)
-    from concurrent.futures import ThreadPoolExecutor
-    ax = [(o1[q] + h1 * np.arange(n1[q]) - o0[q]) / h0 for q in range(3)]
-    aus = np.empty(n1, np.float32)
-
-    def scheibe(b):
-        X = np.meshgrid(ax[0][b], ax[1], ax[2], indexing="ij")
-        aus[b] = ndimage.map_coordinates(koeff, X, order=3, prefilter=False, mode="nearest", output=np.float32)
-    with ThreadPoolExecutor() as p:
-        list(p.map(scheibe, np.array_split(np.arange(n1[0]), 32)))
-    return aus
+    return nd.umgittern(nd.spline_filter(np.clip(f, -6 * h0, 6 * h0)), o0, h0, nd.Gitter(o1, h1, n1), 3)
 
 
 def lagermantel(auf, bau, o, h):
     """Rohre der großen Lager mit runder Außenkante, begrenzt auf den Bauraum."""
-    X = np.stack(np.meshgrid(*[o[q] + h * np.arange(bau.shape[q], dtype=np.float32) for q in range(3)], indexing="ij"), -1)
+    X = nd.Gitter(o, h, bau.shape)
     gross = np.full(bau.shape, 1e3, np.float32)
     for a in auf.anschluesse:
         if a.rund and a.R >= 15:
@@ -60,9 +50,7 @@ def endform(auf, f, h, kehle, straken=3.0, melde=None):
     o = auf.g0 + auf.h / 2
     n = tuple(int(np.ceil((k - 1) * auf.h / h)) for k in auf.n)
     g = umfuellen(f, (o, auf.h), (o, n, h))
-    def XF():
-        return np.stack(np.meshgrid(*[o[q] + h * np.arange(n[q], dtype=np.float32) for q in range(3)], indexing="ij"), -1)
-    X = XF()
+    X = nd.Gitter(o, h, n)
     fest = auf.formfelder(X)[0]
     loch = np.full(n, 1e3, np.float32)                          # nur Bohrungen, die später exakt geschnitten werden
     for a in auf.anschluesse:
@@ -72,7 +60,6 @@ def endform(auf, f, h, kehle, straken=3.0, melde=None):
     for a in auf.anschluesse:
         if a.rund:
             zapfen = np.minimum(zapfen, a.prisma(X, 2.0, L=a.L - 1.0))
-    del X
     bau = kern.netzabstand(auf.tri_zu, n, o, h, 8.0)
     fest = weich_max(fest, bau, 1.0)
     gross = lagermantel(auf, bau, o, h)                         # Mantel der großen Lager frei von Beulen
@@ -86,11 +73,11 @@ def endform(auf, f, h, kehle, straken=3.0, melde=None):
     g = np.minimum(g, weich_max(zapfen, bau, 1.0))              # Bohrung vorerst gefüllt
     g = kern.abstand(np.asarray(g, np.float32), h)
     s = 2.4 / h
-    a = ndimage.gaussian_filter(g, s, truncate=3)
-    g = a + 0.9 * (a - ndimage.gaussian_filter(a, s, truncate=3))
+    a = nd.gaussian_filter(g, s, truncate=3)
+    g = a + 0.9 * (a - nd.gaussian_filter(a, s, truncate=3))
     g = haut.schliessen(np.asarray(g, np.float32), h, kehle)
     g = kehl_max(g, bau, 3.0, h)
-    g = kern.abstand(np.asarray(ndimage.gaussian_filter(g, 0.8 / h), np.float32), h)
+    g = kern.abstand(np.asarray(nd.gaussian_filter(g, 0.8 / h), np.float32), h)
     g = haut.mindestdicke(g, h)                             # das Ausrunden kann Reste wieder verbinden
     return g, loch, bau, o, h
 

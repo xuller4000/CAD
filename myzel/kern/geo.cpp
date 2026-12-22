@@ -1,7 +1,9 @@
 // Geometrie und Optimierer: Abstandsfelder, Neuinitialisierung, MMA-Teilproblem.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <thread>
 #include <vector>
 #include "kern.h"
 using std::vector;
@@ -64,13 +66,18 @@ EXPORT void geo_abstand(const int* n, double hh, float* f) {
     if (nah) { d[c] = std::min(h * 1.7f, 1 / sqrtf(s)); fest[c] = 1; } } });
   for (int lauf = 0; lauf < 8; lauf++) {
     int di = lauf & 1 ? -1 : 1, dj = lauf & 2 ? -1 : 1, dk = lauf & 4 ? -1 : 1;
-    for (int I = 0; I < nx; I++) { int i = di > 0 ? I : nx - 1 - I; for (int J = 0; J < ny; J++) { int j = dj > 0 ? J : ny - 1 - J; for (int K = 0; K < nz; K++) { int k = dk > 0 ? K : nz - 1 - K;
+    // Scheiben in fester Reihenfolge, jede folgt der vorigen mit Abstand: parallel, aber Bit für Bit das serielle Ergebnis
+    std::atomic<int> naechste{0}; vector<std::atomic<int>> fertig(nx); for (auto& q : fertig) q.store(0);
+    par(64, 1, [&](int64_t, int64_t) { for (int I; (I = naechste.fetch_add(1)) < nx;) { int i = di > 0 ? I : nx - 1 - I; for (int J = 0; J < ny; J++) { int j = dj > 0 ? J : ny - 1 - J;
+      if (I && J % 8 == 0) { int soll = std::min(ny, J + 8), w = 0; while (fertig[I - 1].load(std::memory_order_acquire) < soll) if (++w > 2000) std::this_thread::yield(); }
+      for (int K = 0; K < nz; K++) { int k = dk > 0 ? K : nz - 1 - K;
       int64_t c = i * sx + j * sy + k; if (fest[c]) continue;
       float a = std::min(i ? d[c - sx] : 1e9f, i + 1 < nx ? d[c + sx] : 1e9f), b = std::min(j ? d[c - sy] : 1e9f, j + 1 < ny ? d[c + sy] : 1e9f), e = std::min(k ? d[c - 1] : 1e9f, k + 1 < nz ? d[c + 1] : 1e9f);
       if (a > b) std::swap(a, b); if (b > e) std::swap(b, e); if (a > b) std::swap(a, b);
       if (a >= d[c]) continue;
       float x = a + h; if (x > b) { float q = 2 * h * h - (a - b) * (a - b); x = (a + b + sqrtf(std::max(0.f, q))) / 2; if (x > e) { float S = a + b + e, Q = S * S - 3 * (a * a + b * b + e * e - h * h); x = (S + sqrtf(std::max(0.f, Q))) / 3; } }
-      if (x < d[c]) d[c] = x; } } } }
+      if (x < d[c]) d[c] = x; }
+      if (J % 8 == 7 || J == ny - 1) fertig[I].store(J + 1, std::memory_order_release); } } }); }
   for (int64_t c = 0; c < N; c++) f[c] = f[c] < 0 ? -d[c] : d[c];
 }
 

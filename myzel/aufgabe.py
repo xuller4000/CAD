@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from . import kern
+from .kern import nd
 
 
 FREI = 10.0      # Montagefreiraum vor jeder Bohrung in mm
@@ -48,38 +49,20 @@ def einheit(v):
 
 def weich_min(a, b, r):
     """Vereinigung zweier Abstandsfelder mit Ausrundung (Radius ~ r)."""
-    k = np.maximum(r - np.abs(a - b), 0) / r
-    return np.minimum(a, b) - k**3 * r / 6
+    return nd.kehle(a, b, r)
 
 
 def weich_max(a, b, r):
-    return -weich_min(-a, -b, r)
-
-
-def _winkelfaktor(a, b, r, h):
-    """0 bei gleichgerichteten Flächen, 1 ab rechtem Winkel (nur im Band gerechnet)."""
-    m = (np.abs(a - b) < r) & (np.abs(a) < r + 2 * h) & (np.abs(b) < r + 2 * h)
-    m[[0, -1]] = m[:, [0, -1]] = m[:, :, [0, -1]] = False
-    i = np.nonzero(m.ravel())[0]
-    st = (a.shape[1] * a.shape[2], a.shape[2], 1)
-    A, B = a.ravel(), b.ravel()
-    ga = np.stack([A[i + s] - A[i - s] for s in st], 1)
-    gb = np.stack([B[i + s] - B[i - s] for s in st], 1)
-    c = (ga * gb).sum(1) / np.maximum(np.linalg.norm(ga, axis=1) * np.linalg.norm(gb, axis=1), 1e-9)
-    w = np.zeros(a.size, np.float32)
-    w[i] = np.clip(1.15 * (1 - c), 0, 1)
-    return w.reshape(a.shape)
+    return nd.kehle(a, b, r, vz=-1.0)
 
 
 def kehl_min(a, b, r, h):
     """Vereinigung mit Ausrundung nur dort, wo die Flächen im Winkel aufeinandertreffen (beliebig oft anwendbar)."""
-    a, b = np.ascontiguousarray(a, np.float32), np.ascontiguousarray(b, np.float32)
-    k = np.maximum(r - np.abs(a - b), 0) / r
-    return np.minimum(a, b) - k**3 * r / 6 * _winkelfaktor(a, b, r, h)
+    return nd.kehle(a, b, r, h, winkel=True)
 
 
 def kehl_max(a, b, r, h):
-    return -kehl_min(-a, -b, r, h)
+    return nd.kehle(a, b, r, h, winkel=True, vz=-1.0)
 
 
 class Anschluss:
@@ -106,6 +89,8 @@ class Anschluss:
         return np.hypot(np.maximum(np.abs(s) - self.l, 0), t), z
 
     def prisma(self, X, dR=0.0, L=None, rund=0.0):
+        if isinstance(X, nd.Gitter):
+            return nd.prisma(X, self.p, self.a, self.R + dR, self.L if L is None else L, rund)
         r, z = self.radial(X)
         a = r - self.R - dR + rund
         b = np.abs(z) - (self.L if L is None else L) / 2 + rund
@@ -174,6 +159,7 @@ class Aufgabe:
                             M=dreh @ np.array(l.get("moment", [0, 0, 0]), float), an=l["an"],
                             gewicht=float(l.get("gewicht", 1)), nachweis=bool(l.get("nachweis", len(d["lasten"]) == 1)))
                        for l in d["lasten"]]
+        self.nachweise = [l for l in self.lasten if l["nachweis"]] or self.lasten[:1]
         self.gitter(h)
 
     def lokal(self, p):
@@ -197,13 +183,18 @@ class Aufgabe:
         g = [self.g0[q] + self.h * (np.arange(n[q]) + v) for q in range(3)]
         return np.stack(np.meshgrid(*g, indexing="ij"), -1)
 
+    def zellen(self):
+        """Gitter der Zellmitten, ohne die Punkte auszuschreiben."""
+        return nd.Gitter(self.g0 + self.h / 2, self.h, self.n)
+
     def felder(self):
         """Abstandsfelder auf Zellmitten."""
         X = self.punkte(True)
         h = self.h
         self.f_bau = kern.netzabstand(self.tri, self.n, self.g0 + h / 2, h, 6 * h)
         self.f_bau = kern.abstand(self.f_bau, h)
-        self.f_fest, self.f_loch = self.formfelder(X)
+        G = self.zellen()
+        self.f_fest, self.f_loch = self.formfelder(G)
         self.f_fest = np.maximum(self.f_fest, self.f_bau)
         self.innen = (self.f_bau < 0) & (self.f_loch > 0)
         self.fest = self.innen & (self.f_fest < 0)
@@ -211,7 +202,7 @@ class Aufgabe:
         self.dorn = np.zeros(self.n, bool)
         for a in self.anschluesse:
             if a.typ != "frei":
-                self.dorn |= a.prisma(X) < 0
+                self.dorn |= a.prisma(G) < 0
         last = [a for a in self.anschluesse if a.typ == "last"]
         if len(last) > 1:   # alle Lastanschlüsse starr verbinden: Platte über der Fläche, außerhalb des Bauraums
             r = np.min([a.radial(X)[0] - a.R for a in last], 0)
@@ -226,7 +217,7 @@ class Aufgabe:
 
     def formfelder(self, X):
         """(Pflichtmaterial, Freiraum in Bohrungen) an beliebigen Punkten."""
-        fest = np.full(X.shape[:-1], 1e3, np.float32)
+        fest = np.full(X.n if isinstance(X, nd.Gitter) else X.shape[:-1], 1e3, np.float32)
         loch = fest.copy()
         for a in self.anschluesse:
             if a.wand > 0:

@@ -10,6 +10,7 @@ from . import haut, kern, pruefen
 from .aufgabe import Aufgabe, kehl_max, kehl_min, weich_max
 from .lauf import endform, umfuellen
 from .wachstum import Statik
+from .kern import nd
 
 FEIN = dict(
     h=1.5,              # Rechengitter in mm
@@ -42,7 +43,7 @@ def vereinfachen(auf, f, vm, sigma, steg, kehle, melde=print):
         mittel = np.r_[0, ndimage.mean(vm, lab, range(1, n + 1))]
         traegt = (mittel > 0.45 * sigma) & (np.bincount(lab.ravel(), minlength=n + 1) > 4)
         traegt[0] = False
-        z = ndimage.gaussian_filter(ndimage.binary_dilation(traegt[lab], iterations=3).astype(np.float32), 1.5)
+        z = nd.gaussian_filter(ndimage.binary_dilation(traegt[lab], iterations=3).astype(np.float32), 1.5)
         g = np.where(z > 0.02, np.minimum(g, f - 1.2 * np.clip(1.5 * z, 0, 1) + 3 * (z < 0.3)), g)
         melde(f"Stege: {n} dünne Stellen, {traegt.sum()} tragen und werden verstärkt")
     g = kehl_max(haut.schliessen(haut.faeden_raus(_ab(g, h), h, 0.6 * steg), h, kehle), auf.f_bau, 3.0, h)
@@ -63,8 +64,7 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
     f = umfuellen(r["f"], (A.g0 + A.h / 2, A.h), ziel)
     vm = np.maximum(umfuellen(r["vm"], (A.g0 + A.h / 2, A.h), ziel), 0) if r["vm"].shape != B.n else r["vm"]
     n, st = r["netz"], Statik(B)
-    st.basis, st.ub = [st.haupt[0]], [None]
-    st.u = lambda i: st.ub[0]
+    st.nur_nachweis()
     o = B.g0 + B.h / 2
     for runde, sigma in enumerate(P["ziele"]):
         if runde:
@@ -80,9 +80,8 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
 def nachstraken(auf, z, staerke=2.0, melde=print):
     """Letzte Glättung in Endauflösung vor der Kerbschleife. z: (g, loch, bau, o, h) aus endform()."""
     g, loch, bau, o, h = z
-    X = np.stack(np.meshgrid(*[o[q] + h * np.arange(g.shape[q], dtype=np.float32) for q in range(3)], indexing="ij"), -1)
+    X = nd.Gitter(o, h, g.shape)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0).astype(np.float32)
-    del X
     v = haut.schliessen(haut.mindestdicke(g, h, 2.6), h, 6.0)
     v = _ab(haut.straken(_ab(v, h), o, h, staerke, melde=melde), h)
     v = np.where(fest < 0, np.minimum(v, g), np.where(fest < 4, np.minimum(v, g + 0.5), v))
@@ -111,13 +110,20 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     aus.export(ordner / f"{name}.stl")
     masse = k["volumen"] * auf.werkstoff["rho"]
     melde(f"CAD: {k['flaechen']} Flächen, 1 Körper, gültig, {masse:.3f} kg")
-    last = auf.lasten[[i for i, l in enumerate(auf.lasten) if l["nachweis"]][0]]
     stufen, bild = [], None
     for w in P["netze"]:
-        e, X, E, vm, rk = nachweis.rechne_sicher(ordner / "ccx", f"{name}_h{w:g}", m, w, auf, last, melde)
+        e, X, E, vm, rk = nachweis.rechne_sicher(ordner / "ccx", f"{name}_h{w:g}", m, w, auf, auf.nachweise, melde)
         stufen.append(dict(netz=w, **e))
         bild = X, E, vm, rk
-    b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, grenze=P["grenze"],
+    probe = None
+    if stufen[0]["loeser"] != "CalculiX":                      # unabhängige Gegenprobe: schärfster Lastfall, gröbstes Netz
+        i = int(np.argmax([f["max"] for f in stufen[0]["faelle"]]))
+        probe = nachweis.rechne_sicher(ordner / "ccx", f"{name}_probe", m, P["netze"][0], auf, [auf.nachweise[i]], melde, "calculix")[0]
+        d = abs(probe["max"] / stufen[0]["faelle"][i]["max"] - 1)
+        melde(f"Gegenprobe CalculiX: Spitze {probe['max']:.1f} statt {stufen[0]['faelle'][i]['max']:.1f} MPa")
+        if d > 0.05 or abs(probe["u"] / stufen[0]["faelle"][i]["u"] - 1) > 0.01:
+            raise RuntimeError("CalculiX bestätigt den schnellen Löser nicht")
+    b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, gegenprobe=probe, grenze=P["grenze"],
              spitze=P["spitze"], bestanden=bool(stufen[-1]["p99"] <= P["grenze"] and stufen[-1]["max"] <= (P["spitze"] or np.inf)),
              stand=time.strftime("%Y-%m-%d %H:%M"))
     (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float))

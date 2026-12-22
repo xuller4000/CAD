@@ -3,6 +3,7 @@
 Einheiten mm / N / t / MPa. Lager: Bohrung starr an Bezugspunkt, Verschiebung fest, Drehung um die Bohrungsachse frei.
 Last: Lastbohrungen und Nut starr an den Lastangriffspunkt.
 """
+import ctypes as ct
 import os
 import re
 import shutil
@@ -10,6 +11,8 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+
+from . import kern
 
 
 def cad_netz(K, genau=0.03, winkel=0.2):
@@ -87,7 +90,7 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
     Das Rechennetz entsteht aus dem Abstandsfeld des CAD-Körpers, nicht aus dem Optimierungsgitter.
     """
     import pymeshlab as ml
-    from . import flaeche, haut, kern
+    from . import flaeche
     if isinstance(m, tuple):                                    # direkt ein Abstandsfeld (f, Ursprung, Schrittweite)
         f, o, hf = m
     elif not hasattr(m, "cad_feld"):
@@ -173,14 +176,15 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
             T, d = T[~weg], d[~weg]
         return P, T, d
 
+    grund = []
     for opt in (dict(mindihedral=10, minratio=1.4, nobisect=True), dict(mindihedral=0, minratio=1.6, nobisect=True), dict(mindihedral=5, minratio=1.6)):
         try:
             P, T, d = tetraeder(**opt)
             break
         except RuntimeError as e:
-            grund = f"{e}; {grund}" if 'grund' in locals() else e
+            grund.append(str(e))
     else:
-        raise RuntimeError(f"TetGen: {grund}")
+        raise RuntimeError(f"TetGen: {'; '.join(grund)}")
     kn = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)]
     E = np.sort(np.concatenate([T[:, k] for k in kn]), 1)
     s, inv = np.unique(E @ np.array([len(P), 1]), return_inverse=True)
@@ -203,7 +207,7 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
     X[mk] += d_
     gerade = np.r_[P, M]
     for _ in range(20):
-        schlecht = _kleinste_jacobi(X, T10) < 0.15
+        schlecht = _guete(X, T10)[0] < 0.15
         if not schlecht.any():
             break
         kn_ = np.unique(T10[schlecht, 4:])
@@ -212,32 +216,18 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
     for a in auf.anschluesse:
         r, z = a.radial(X[rk])
         satz[a.name] = rk[(np.abs(r - a.R) < 0.02 + 0.6 * h * h / 8 / a.R) & (np.abs(z) < a.L / 2 + 0.3)]
-    vol = np.abs(d) / 6
-    a_, b_ = 0.5854101966249685, 0.1381966011250105             # Volumen der gekrümmten Elemente
-    v_ = 0
-    dL = np.array([[-1, -1, -1], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float)
-    for l in np.full((4, 4), b_) + (a_ - b_) * np.eye(4):
-        dN = np.concatenate([(4 * l - 1)[:, None] * dL, [4 * (l[i] * dL[j] + l[j] * dL[i]) for i, j in kn]])
-        v_ = v_ + np.linalg.det(np.einsum("nk,enx->ekx", dN, X[T10])) / 24
-    vol = v_
+    vol = _guete(X, T10)[1]                                     # Volumen der gekrümmten Elemente
     melde(f"C3D10-Netz h={h}: {len(X)} Knoten, {len(T)} Elemente, kleinstes Volumen {vol.min():.1e} mm3, "
           + ", ".join(f"{k} {len(v)}" for k, v in satz.items()))
     return X, T10, satz, vol, rk
 
 
-def _kleinste_jacobi(X, T):
-    """Kleinste Jacobi-Determinante an Ecken und Integrationspunkten, bezogen auf das gerade Element."""
-    a, b = 0.5854101966249685, 0.1381966011250105
-    L = np.r_[np.eye(4), np.full((4, 4), b) + (a - b) * np.eye(4)]
-    dL = np.array([[-1, -1, -1], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float)
-    kn = [(0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3)]
-    P = X[T]
-    d0 = np.linalg.det(np.stack([P[:, i] - P[:, 0] for i in (1, 2, 3)], 1))
-    aus = np.full(len(T), np.inf)
-    for l in L:
-        dN = np.concatenate([(4 * l - 1)[:, None] * dL, [4 * (l[i] * dL[j] + l[j] * dL[i]) for i, j in kn]])
-        aus = np.minimum(aus, np.linalg.det(np.einsum("nk,enx->ekx", dN, P)) / d0)
-    return aus
+def _guete(X, T):
+    """(kleinste Jacobi-Determinante an Ecken und Integrationspunkten bezogen auf das gerade Element, Volumen) je Element."""
+    X, T = kern.feld(X, np.float64), kern.feld(T, np.int64)
+    klein, vol = np.zeros(len(T)), np.zeros(len(T))
+    kern.lib.mz_tet_guete(ct.c_int64(len(T)), *map(kern.zeiger, (T, X, klein, vol)))
+    return klein, vol
 
 
 def schreibe_inp(pfad, X, T, satz, auf, last):
@@ -293,7 +283,8 @@ def lies_frd(pfad, name, n):
     return np.array(aus)
 
 
-def rechne(ordner, name, X, T, satz, vol, auf, last, rk, abstand=3.0, melde=print, kerne=None):
+def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
+    """Ein Lastfall mit CalculiX: (Knotenspannungen, Verschiebung am Lastpunkt, Lagerkräfte, Gleichgewichtsfehler)."""
     ccx = os.environ.get("CCX") or shutil.which("ccx") or shutil.which("ccx_dynamic")
     if not ccx:
         raise RuntimeError("CalculiX (ccx) nicht gefunden; Pfad in der Umgebungsvariable CCX angeben")
@@ -309,49 +300,66 @@ def rechne(ordner, name, X, T, satz, vol, auf, last, rk, abstand=3.0, melde=prin
     log = p.stdout + p.stderr
     if p.returncode or "*ERROR" in log or not (ordner / f"{name}.frd").exists():
         raise RuntimeError("CalculiX-Fehler:\n" + "\n".join(z for z in log.splitlines() if "ERROR" in z)[-1500:] + log[-600:])
-    S, U = lies_frd(ordner / f"{name}.frd", "STRESS", 6), lies_frd(ordner / f"{name}.frd", "DISP", 3)
+    S = lies_frd(ordner / f"{name}.frd", "STRESS", 6)
     s = np.zeros((len(X), 6))
     k = S[:, 0].astype(int) - 1
     ok = k < len(X)
     s[k[ok]] = S[ok, 1:]
-    from .kern import mises
-    vm = mises(s)
-    # Volumengewicht je Knoten, damit das Quantil nicht vom Netz abhängt
-    g = np.bincount(T.ravel(), np.repeat(vol / 10, 10), len(X))
-    fern = np.ones(len(X), bool)
-    for a in auf.anschluesse:
-        r, z = a.radial(X)
-        fern &= ~((r < a.R + abstand) & (np.abs(z) < a.L / 2 + abstand))
-
-    def quantil(m, q):
-        o = np.argsort(vm[m])
-        c = np.cumsum(g[m][o])
-        return float(vm[m][o][np.searchsorted(c, q * c[-1])])
     dat = (ordner / f"{name}.dat").read_text()
     zahl = [[float(v) for v in l.split()] for l in dat.splitlines() if re.match(r"^\s+\d+\s+[-\d.]", l)]
     lager = [a.name for a in auf.anschluesse if a.typ == "lager"]
     RF = {n: np.array(z[1:4]) for n, z in zip(lager, zahl)}
-    u = np.array(zahl[len(lager)][1:4])
     fehler = float(np.linalg.norm(sum(RF.values()) + last["F"]) / np.linalg.norm(last["F"]))
     if fehler > 1e-3:
         raise RuntimeError(f"CalculiX {name}: Lagerkräfte weichen {fehler * 100:.2f} % von der Last ab, Ergebnis verworfen")
+    return s, np.array(zahl[len(lager)][1:4]), RF, fehler
+
+
+def auswerten(X, T, vol, auf, vm, abstand=3.0):
+    """Kennwerte eines Spannungsfelds, Knoten im Umkreis der starren Bohrungen ausgenommen."""
+    g = np.bincount(T.ravel(), np.repeat(vol / 10, 10), len(X))      # Volumengewicht: das Quantil hängt nicht vom Netz ab
+    fern = np.ones(len(X), bool)
+    for a in auf.anschluesse:
+        r, z = a.radial(X)
+        fern &= ~((r < a.R + abstand) & (np.abs(z) < a.L / 2 + abstand))
+    o = np.argsort(vm[fern])
+    c = np.cumsum(g[fern][o])
+    q99, q999 = (float(vm[fern][o][np.searchsorted(c, q * c[-1])]) for q in (.99, .999))
     i = np.nonzero(fern)[0][np.argmax(vm[fern])]
-    aus = dict(knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]), u=float(np.linalg.norm(u)), u_vektor=u.tolist(),
-               p99=quantil(fern, .99), p999=quantil(fern, .999), max=float(vm[i]), ort=X[i].tolist(),
-               reaktionen={k: v.tolist() for k, v in RF.items()}, gleichgewicht=fehler)
-    melde(f"CalculiX {name}: {aus['masse']:.3f} kg  u {aus['u']:.2f} mm  P99 {aus['p99']:.0f}  P99,9 {aus['p999']:.0f}  "
-          f"max {aus['max']:.0f} MPa bei {np.round(X[i], 0)}  Gleichgewicht {fehler * 100:.4f} %")
-    return aus, vm
+    return dict(p99=q99, p999=q999, max=float(vm[i]), ort=X[i].tolist())
 
 
-def rechne_sicher(ordner, name, m, h, auf, last, melde=print):
-    """Vernetzen und rechnen. SPOOLES liefert mit mehreren Threads sporadisch örtlich falsche Lösungen; die fallen über
-    das Gleichgewicht auf und werden mit einem Thread wiederholt. Hilft das nicht, kommt ein neues Netz."""
+def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, loeser="auto"):
+    """Alle Lastfälle auf einem Netz. Rückgabe: Kennwerte (Einhüllende und je Fall), größte Vergleichsspannung je Knoten."""
+    from . import direkt
+    from .kern import mises
+    schnell = loeser == "direkt" or loeser == "auto" and direkt.vorhanden()
+    if schnell:
+        roh = [(s, u, None, f) for s, u, f in direkt.loese(X, T, satz, auf, lasten)]
+    else:
+        roh = [calculix(ordner, name + (f"_{i + 1}" if len(lasten) > 1 else ""), X, T, satz, auf, l, kerne) for i, l in enumerate(lasten)]
+    huelle, faelle = np.zeros(len(X)), []
+    for l, (s, u, RF, fehler) in zip(lasten, roh):
+        vm = mises(s)
+        huelle = np.maximum(huelle, vm)
+        faelle.append(dict(name=l["name"], kraft=np.asarray(l["F"]).tolist(), u=float(np.linalg.norm(u)), u_vektor=np.asarray(u).tolist(), **auswerten(X, T, vol, auf, vm),
+                           reaktionen=None if RF is None else {k: v.tolist() for k, v in RF.items()}, fehler=fehler))
+    aus = dict(loeser="PARDISO" if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
+               u=max(f["u"] for f in faelle), **auswerten(X, T, vol, auf, huelle), faelle=faelle)
+    melde(f"{aus['loeser']} {name}: {aus['masse']:.3f} kg  u {aus['u']:.2f} mm  P99 {aus['p99']:.0f}  P99,9 {aus['p999']:.0f}  "
+          f"max {aus['max']:.0f} MPa bei {np.round(aus['ort']).astype(int).tolist()}"
+          + ("  (" + ", ".join(f"{f['name']} {f['max']:.0f}" for f in faelle) + ")" if len(faelle) > 1 else ""))
+    return aus, huelle
+
+
+def rechne_sicher(ordner, name, m, h, auf, lasten, melde=print, loeser="auto"):
+    """Vernetzen und rechnen, bei einem Fehler neu vernetzen. SPOOLES (in CalculiX) liefert mit mehreren Threads sporadisch
+    örtlich falsche Lösungen; die fallen über das Gleichgewicht auf und werden mit einem Thread wiederholt."""
     for faktor in (1, 1.05, 0.96):
         X, E, satz, vol, rk = volumennetz(m, h * faktor, auf, melde=melde)
         for kerne in (None, 1):
             try:
-                e, vm = rechne(ordner, name, X, E, satz, vol, auf, last, rk, melde=melde, kerne=kerne)
+                e, vm = rechne(ordner, name, X, E, satz, vol, auf, lasten, melde=melde, kerne=kerne, loeser=loeser)
                 return e, X, E, vm, rk
             except RuntimeError as f:
                 fehler = f

@@ -13,6 +13,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from . import kern
+from .kern import nd
 from .aufgabe import weich_max, weich_min
 from .wachstum import Statik
 
@@ -73,7 +74,7 @@ class Netz:
 
     def glaetten(self, auf, schritte=12):
         """Stränge zu weichen Bögen entspannen; Wurzeln in den Anschlüssen bleiben, Bauraum wird eingehalten."""
-        gb = np.stack(np.gradient(ndimage.gaussian_filter(auf.f_bau, 1), auf.h), -1)
+        gb = np.stack(np.gradient(nd.gaussian_filter(auf.f_bau, 1), auf.h), -1)
         for _ in range(schritte):
             fst = probe(auf.f_fest, self.P, auf) < 0
             g = self.grad()
@@ -116,11 +117,11 @@ def keimen(auf, statik, n_keime=130, abstand=9.0, ds=3.0, saat=0, r0=3.0, rmax=4
     S = statik.L.spannung(statik.u(statik.haupt[0])).astype(np.float64)
     vm = kern.mises(S)
     innen = auf.innen
-    T = np.stack([ndimage.gaussian_filter(S[..., q], 1.0) / np.maximum(ndimage.gaussian_filter(innen * 1.0, 1.0), .05) for q in range(6)], -1)
+    T = np.stack([nd.gaussian_filter(S[..., q], 1.0) / np.maximum(nd.gaussian_filter(innen * 1.0, 1.0), .05) for q in range(6)], -1)
     T = T[..., [0, 3, 5, 3, 1, 4, 5, 4, 2]].reshape(auf.n + (3, 3))
     if dichte is not None:      # Nährboden: Stränge wachsen dort, wo die optimale Verteilung Material hat
-        dg = ndimage.gaussian_filter(dichte, 1.2)
-        gd = np.stack(np.gradient(ndimage.gaussian_filter(dichte, 2.0), auf.h), -1)
+        dg = nd.gaussian_filter(dichte, 1.2)
+        gd = np.stack(np.gradient(nd.gaussian_filter(dichte, 2.0), auf.h), -1)
         gd /= np.maximum(np.linalg.norm(gd, axis=-1, keepdims=True), 0.02)
         vm = vm * dg
         ref = np.quantile(vm[innen & (dichte > 0.3)], 0.5)
@@ -129,7 +130,7 @@ def keimen(auf, statik, n_keime=130, abstand=9.0, ds=3.0, saat=0, r0=3.0, rmax=4
         ref = np.quantile(vm[innen], 0.5)
     gb = np.stack(np.gradient(auf.f_bau, auf.h), -1)
     df = kern.abstand(auf.f_fest, auf.h)
-    gf = np.stack(np.gradient(ndimage.gaussian_filter(df, 1), auf.h), -1)
+    gf = np.stack(np.gradient(nd.gaussian_filter(df, 1), auf.h), -1)
     zelle = lambda X: tuple(np.clip(((X - auf.g0) / auf.h).astype(int), 0, np.array(auf.n) - 1).T)
     # Keime gleichmäßig (Farthest Point) auf den Rändern der Anschlüsse, dort wo Bauraum anschließt
     rand = np.argwhere((np.abs(df) < 0.8 * auf.h) & innen & (auf.f_bau < -r0) & (vm > 0.15 * ref))
@@ -288,7 +289,7 @@ def leitwege(auf, netz, dg, r0, je=3):
                     break
                 bel = np.zeros(auf.n, bool)
                 bel[tuple(q.T)] = True
-                k = np.where(ndimage.distance_transform_edt(~bel) * auf.h < 14, k * 6, k)   # nächster Weg weicht aus
+                k = np.where(nd.abstand_zu(bel) * auf.h < 14, k * 6, k)   # nächster Weg weicht aus
                 x = auf.g0 + (q + 0.5) * auf.h
                 roh = x
                 x = ndimage.gaussian_filter1d(x, 4, axis=0, mode="nearest")
@@ -318,7 +319,7 @@ def form(auf, netz, n=None, o=None, h=None, glatt=1.6, band=14.0, mit_loch=True,
         fest = weich_max(fest, bau, 1.0)
     f, lab = kern.straenge(netz.seg, netz.P, netz.R, n, o, h, band)
     # Glätten rundet jede Kehle zwischen zwei Strängen aus (Radius ~ 2-3 x glatt)
-    f = ndimage.gaussian_filter(f, glatt / h, truncate=3)
+    f = nd.gaussian_filter(f, glatt / h, truncate=3)
     f = f - 0.18 * glatt
     f = weich_min(f, fest, 9.0)
     f = weich_max(f, bau, 2.5)
@@ -331,14 +332,12 @@ def anpassen(auf, netz, sigma, schritte=40, rmin=2.4, rmax=9.0, tod=0.22, melde=
     """Fortschreitende Anpassung auf gleichmäßige Beanspruchung sigma (MPa)."""
     t0 = time.time()
     st = Statik(auf)
-    st.basis, st.komb = [st.haupt[0]], None
-    st.ub = [None]
-    st.u = lambda i: st.ub[0]
+    st.nur_nachweis()
     from .aufgabe import weich_max as wm
-    fest, _ = auf.formfelder(auf.punkte(True))
+    fest, _ = auf.formfelder(auf.zellen())
     auf.f_fest_glatt = wm(fest, auf.f_bau, 1.0)
     h = auf.h
-    gb = np.stack(np.gradient(ndimage.gaussian_filter(auf.f_bau, 1), h), -1)
+    gb = np.stack(np.gradient(nd.gaussian_filter(auf.f_bau, 1), h), -1)
     Xz = auf.punkte(True)
     verl = []
     sicher, sperre = None, 0
@@ -368,7 +367,7 @@ def anpassen(auf, netz, sigma, schritte=40, rmin=2.4, rmax=9.0, tod=0.22, melde=
         netz.verlauf_sigma = sp
         masse = rho.sum() * h**3 * auf.werkstoff["rho"]
         ma = rho > 0.5
-        c = float((st.f[st.haupt[0]] * st.ub[0]).sum())
+        c = st.arbeit()
         if not c > 0 or np.quantile(vm[ma], .5) > 20 * sigma:
             raise RuntimeError(f"Netz trägt nicht (Schritt {it}, Nachgiebigkeit {c:.3g}): Anschluss abgetrennt?")
         verl.append(dict(it=it, masse=float(masse), p99=float(np.quantile(vm[ma], .99)), max=float(vm[ma].max()), c=c, n=len(netz.seg), t=time.time() - t0))

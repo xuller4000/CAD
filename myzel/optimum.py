@@ -15,6 +15,8 @@ MI = np.array([[1, -.5, -.5, 0, 0, 0], [-.5, 1, -.5, 0, 0, 0], [-.5, -.5, 1, 0, 
 
 def spannungsmass(st, rho, grenze, p, zone, tol=1e-3, maxit=200):
     """(P-Norm von sqrt(rho)*vM/grenze, Ableitung nach rho, vM). Löst ein adjungiertes System."""
+    if len(st.basis) > 1:
+        raise NotImplementedError("Phase 2 (Masse bei begrenzter Spannung) kennt nur einen Nachweis-Lastfall")
     E = st.auf.werkstoff["E"]
     u = st.ub[0]
     S = st.L.spannung(u) * E
@@ -39,8 +41,7 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
     """start: Dichtefeld (0..1). masse: kg für Phase 1. grenze: Zielwert für das 99 %-Quantil in MPa (Phase 2)."""
     t0, h = time.time(), auf.h
     st = statik or Statik(auf)
-    st.basis, st.ub = [st.haupt[0]], [None]
-    st.u = lambda i: st.ub[0]
+    st.nur_nachweis()
     st.adj = None
     innen, fest = auf.innen, auf.fest
     entwurf = innen & ~fest
@@ -69,12 +70,13 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         rho = np.where(fest, 1, (th + np.tanh(beta * (xf - 0.5))) / (2 * th) * innen)
         dr = np.where(fest, 0, beta * (1 - np.tanh(beta * (xf - 0.5))**2) / (2 * th))
         st.rechne(rho, 3.0, tol=1e-2 if it < N - 5 else 3e-3)
-        c = float((st.f[st.haupt[0]] * st.ub[0]).sum())
+        c = st.arbeit()
         c0 = c0 or c
         if zwei and (not c > 0 or c > 1.5 * verl[-1]["c"]) and gut is not None:     # Schritt hat einen Lastpfad gekappt
             x = 0.7 * gut + 0.3 * x if c > 0 else gut.copy()
             zug *= 0.5
-            st.ub, st.adj = [None], None
+            st.vergiss()
+            st.adj = None
             mma = kern.MMA(np.zeros(n), np.ones(n))
             continue
         gut = x.copy()
@@ -82,7 +84,7 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         dV = H.T(dr * innen)[entwurf]
         if not zwei:
             vm = st.mises()
-            dc = np.where(st.maske, -3 * np.maximum(rho, 1e-3)**2 * st.L.energie(st.ub[0]) * auf.werkstoff["E"], 0)
+            dc = np.where(st.maske, -3 * np.maximum(rho, 1e-3)**2 * st.energie_nachweis() * auf.werkstoff["E"], 0)
             df, g, dg = 10 / c * H.T(dc * dr)[entwurf], [V / v1 - 1], [dV / v1]
         else:
             pn, dp, vm = spannungsmass(st, rho, grenze, p, zone)

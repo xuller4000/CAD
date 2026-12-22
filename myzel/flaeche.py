@@ -4,11 +4,10 @@ Alle Patches teilen sich ihre Randkurven exakt; an den Ecken liegen die Tangente
 Die Bohrungen werden zum Schluss mit echten Zylindern geschnitten.
 """
 import numpy as np
-from scipy import ndimage
 from scipy.sparse import coo_matrix
 
-from . import kern
-from .aufgabe import FREI, weich_max
+from .aufgabe import FREI
+from .kern import nd
 
 
 class Feld:
@@ -16,10 +15,10 @@ class Feld:
 
     def __init__(self, f, o, h):
         self.o, self.h = np.asarray(o, float), float(h)
-        self.k = ndimage.spline_filter(np.clip(f, -8 * h, 8 * h).astype(np.float32), 3, output=np.float32)
+        self.k = nd.spline_filter(np.clip(f, -8 * h, 8 * h))
 
     def __call__(self, X):
-        return ndimage.map_coordinates(self.k, ((X - self.o) / self.h).T, order=3, prefilter=False, mode="nearest")
+        return nd.lies(self.k, X, self.o, self.h, 3)
 
     def grad(self, X):
         e = 0.35 * self.h
@@ -37,8 +36,8 @@ def bohrfeld(g, h):
     """Bohrungen bleiben gefüllt: Der Zylinder schneidet eine ebene Stirnfläche, die Lochkante wird ein echter Kreis.
     Dazu Voxelrauschen herausfiltern; der zweite Durchgang gibt die Schrumpfung zurück."""
     s = 1.1 / h
-    a = ndimage.gaussian_filter(np.asarray(g, np.float32), s, truncate=3)
-    return a + 0.9 * (a - ndimage.gaussian_filter(a, s, truncate=3))
+    a = nd.gaussian_filter(np.asarray(g, np.float32), s, truncate=3)
+    return a + 0.9 * (a - nd.gaussian_filter(a, s, truncate=3))
 
 
 def dreiecke(f, o, h, groesste=True):

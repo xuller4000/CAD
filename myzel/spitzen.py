@@ -18,6 +18,7 @@ from .kerben import riefen_weg
 from .lauf import lagermantel, umfuellen
 from .optimum import MI
 from .wachstum import Statik
+from .kern import nd
 
 
 def _fern(auf, X, abstand=3.0):
@@ -31,20 +32,26 @@ def _fern(auf, X, abstand=3.0):
 def richtung(st, rho, eich, zone, ziel, p):
     """(größte geeichte Spannung/ziel, Ableitung der P-Norm nach der Steifigkeit je Zelle)."""
     E = st.auf.werkstoff["E"]
-    S = st.L.spannung(st.ub[0]) * E
-    vm = np.maximum(kern.mises(S), 1e-6)
-    q = np.where(zone & (rho > 0.6), vm * eich / ziel, 0)
-    pn = (q.astype(np.float64)**p).sum()**(1 / p)
-    g = ((q / pn)**(p - 1) * eich / ziel / vm).astype(np.float32)[..., None] * (S @ MI) * E
-    st.adj = st.L.loese(st.L.spannung_t(g), getattr(st, "adj", None), 5e-3, 200)
-    return q, -E * st.L.energie(st.ub[0], st.adj) * st.maske
+    S = [st.L.spannung(u) * E for u in st.ub]
+    vm = [np.maximum(kern.mises(s), 1e-6) for s in S]
+    q = [np.where(zone & (rho > 0.6), v * eich / ziel, 0) for v in vm]
+    pn = sum((x.astype(np.float64)**p).sum() for x in q)**(1 / p)
+    adj, dJ = getattr(st, "adj", None) or [None] * len(S), 0
+    for i, u in enumerate(st.ub):
+        if q[i].max() < 0.5 * max(x.max() for x in q):              # trägt zur P-Norm nichts bei
+            continue
+        g = ((q[i] / pn)**(p - 1) * eich / ziel / vm[i]).astype(np.float32)[..., None] * (S[i] @ MI) * E
+        adj[i] = st.L.loese(st.L.spannung_t(g), adj[i], 5e-3, 200)
+        dJ = dJ - E * st.L.energie(u, adj[i]) * st.maske
+    st.adj = adj
+    return np.max(q, 0), dJ
 
 
 def mulden_strecken(bau, fest, o, h, P, vm, erledigt, sigma=8.0, melde=print):
     """Sitzt eine Spitze in einer Mulde an der Bauraumgrenze, kann die Mulde nicht gefüllt werden. Dann werden die Buckel
     daneben flacher: Als Grenze gilt dort die geglättete Bauraumfläche, durch die Muldengründe gelegt. Jede Stelle nur einmal."""
     def lies(f, X):
-        return ndimage.map_coordinates(f, ((np.atleast_2d(X) - o) / h).T, order=1, mode="nearest")
+        return nd.lies(f, np.atleast_2d(X), o, h)
     if not len(P):
         return bau
     k = (lies(bau, P) > -1.5) & (lies(fest, P) > 6)
@@ -61,7 +68,7 @@ def mulden_strecken(bau, fest, o, h, P, vm, erledigt, sigma=8.0, melde=print):
         u = np.clip(np.floor((Q.min(0) - 60 - o) / h).astype(int), 0, None)
         v = np.minimum(np.ceil((Q.max(0) + 60 - o) / h).astype(int) + 1, bau.shape)
         sl = tuple(slice(a, b) for a, b in zip(u, v))
-        gl = ndimage.gaussian_filter(np.clip(bau[sl], -25, 25), sigma / h, truncate=3)
+        gl = nd.gaussian_filter(np.clip(bau[sl], -25, 25), sigma / h, truncate=3)
         grund = ndimage.map_coordinates(gl, ((Q - o) / h - u).T, order=1)
         X = np.stack(np.meshgrid(*[o[a] + h * np.arange(u[a], v[a]) for a in range(3)], indexing="ij"), -1)
         a = cKDTree(Q).query(X.reshape(-1, 3), workers=-1)[0].reshape(X.shape[:3])
@@ -81,25 +88,22 @@ def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, 
     tempo: größter Zuwachs je Schritt in mm; breit_q: je kleiner, desto mehr Fläche wächst mit vollem Tempo; mulden: Mulden an der
     Bauraumgrenze strecken; sparen > 0: weiterrechnen und kaltes Material abtragen, es gewinnt der leichteste Stand unter der Grenze."""
     n, flaechig = g.shape, 0.94 * p99
-    X = np.stack(np.meshgrid(*[o[q] + h * np.arange(n[q], dtype=np.float32) for q in range(3)], indexing="ij"), -1)
+    X = nd.Gitter(o, h, n)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0).astype(np.float32)
     voll_loch = np.full(n, 1e3, np.float32)
     for a in auf.anschluesse:
         voll_loch = np.minimum(voll_loch, a.prisma(X, 0, L=a.L + 20))
-    del X
     kruemmung, frei_gestellt, erledigt = None, set(), []
     mantel = lagermantel(auf, bau, o, h)
-    last = auf.lasten[[i for i, l in enumerate(auf.lasten) if l["nachweis"]][0]]
     st = Statik(auf)
-    st.basis, st.ub = [st.haupt[0]], [None]
-    st.u = lambda i: st.ub[0]
+    st.nur_nachweis()
     H, O = auf.h, auf.g0 + auf.h / 2
     XG = auf.punkte(True)
     zone = _fern(auf, XG) & auf.innen
     ziel, best, verl = 0.92 * grenze, None, []
 
     def lies(f, P, o=o, h=h):
-        return ndimage.map_coordinates(f, ((P - o) / h).T, order=1, mode="nearest")
+        return nd.lies(f, P, o, h)
     # Feste Ausgangsfläche, aufaddierte Dicke D: So summiert sich der Verlust aus dem Glätten nicht über die Runden
     V0, F = haut._netz(g, o, h, kante)
     N0 = haut._normalen(V0, F)
@@ -112,7 +116,7 @@ def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, 
         t0 = time.time()
         if merken:
             merken(r, g, bau)
-        e, K, E, vm, rk = nachweis.rechne_sicher(Path(ordner), f"spitze{r}", (np.maximum(g, -voll_loch), o, h), h_netz, auf, last, lambda *_: None)
+        e, K, E, vm, rk = nachweis.rechne_sicher(Path(ordner), f"spitze{r}", (np.maximum(g, -voll_loch), o, h), h_netz, auf, auf.nachweise, lambda *_: None)
         verl.append(e)
         melde(f"Spitzen {r}/{runden}  {e['masse']:.3f} kg  u {e['u']:.2f} mm  P99 {e['p99']:.0f}  P99,9 {e['p999']:.0f}  "
               f"max {e['max']:.0f} MPa bei {np.round(e['ort']).astype(int).tolist()}  {time.time() - t0:.0f} s")
@@ -161,7 +165,7 @@ def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, 
         summe, zahl = np.zeros(auf.n), np.zeros(auf.n)
         np.add.at(summe, tuple(gitter), np.maximum(vm[k_alle], 1.0)**8)
         np.add.at(zahl, tuple(gitter), 1.0)
-        summe, zahl = (ndimage.gaussian_filter(q, 7.0 / H) for q in (summe, zahl))
+        summe, zahl = (nd.gaussian_filter(q, 7.0 / H) for q in (summe, zahl))
         raum = lies((summe / np.maximum(zahl, 1e-9))**0.125, V1, O, H) / flaechig
         strang = 2.0 / schritte * np.clip(4 * (raum - 1), 0, 1)
         weit_weg = e["max"] > 1.1 * grenze or e["p99"] > 1.05 * p99
@@ -189,8 +193,8 @@ def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, 
             spur.append(q.max() * ziel)
             if s and (gut is None or spur[-1] < gut[0]):         # ein einzelner Schritt kann im groben Gitter ausreißen
                 gut = spur[-1], D.copy()
-            w = ndimage.gaussian_filter((rho > 0.5).astype(np.float32), 0.8)
-            dJ = ndimage.gaussian_filter(np.where(rho > 0.5, dJ, 0), 0.8) / np.maximum(w, 0.05)
+            w = nd.gaussian_filter((rho > 0.5).astype(np.float32), 0.8)
+            dJ = nd.gaussian_filter(np.where(rho > 0.5, dJ, 0), 0.8) / np.maximum(w, 0.05)
             nutzen = -lies(dJ, V - 0.8 * H * N0, O, H)           # > 0: Material hier senkt die Spitze
             nutzen = weich.solve(fl * nutzen) * frei
             nutzen /= np.quantile(np.abs(nutzen), breit_q)

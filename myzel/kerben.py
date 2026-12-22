@@ -10,6 +10,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from . import haut, kern, nachweis
+from .kern import nd
 from .aufgabe import kehl_max, kehl_min, weich_max
 from .lauf import lagermantel
 
@@ -29,13 +30,12 @@ def riefen_weg(g, fest, mantel, bau, o, h, staerke=0.12):
 def nasen_weg(auf, g, o, h, K, vm, sigma, bau, anteil=0.22, melde=print):
     """Endkontrolle: Vorsprünge ohne Spannung (Stummel, Nasen) abnehmen, wenn dabei kein Strang verloren geht."""
     n = g.shape
-    X = np.stack(np.meshgrid(*[o[q] + h * np.arange(n[q], dtype=np.float32) for q in range(3)], indexing="ij"), -1)
+    X = nd.Gitter(o, h, n)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0)
     innen = g < 0
     s = np.zeros(n, np.float32)
-    s[innen] = vm[cKDTree(K).query(X[innen], workers=-1)[1]]
-    del X
-    kalt = innen & (ndimage.maximum_filter(s, int(round(3 / h)) | 1) < anteil * sigma) & (fest > 3)
+    s[innen] = vm[cKDTree(K).query(X.punkte(innen), workers=-1)[1]]
+    kalt = innen & (nd.maximum_filter(s, int(round(3 / h)) | 1) < anteil * sigma) & (fest > 3)
     lab, k = ndimage.label(ndimage.binary_opening(kalt))
     weg, ganz = 0, ndimage.generate_binary_structure(3, 3)
     aus = np.zeros(n, bool)
@@ -52,9 +52,9 @@ def nasen_weg(auf, g, o, h, K, vm, sigma, bau, anteil=0.22, melde=print):
             weg += m.sum()
     if weg:
         neu = kern.abstand(np.where(aus, np.maximum(g, 0.5 * h), g).astype(np.float32), h)
-        a = ndimage.gaussian_filter(neu, 1.8 / h, truncate=3)
-        a = a + 0.9 * (a - ndimage.gaussian_filter(a, 1.8 / h, truncate=3))
-        w = np.clip(1.6 * ndimage.gaussian_filter(ndimage.binary_dilation(aus, iterations=4).astype(np.float32), 2 / h), 0, 1)
+        a = nd.gaussian_filter(neu, 1.8 / h, truncate=3)
+        a = a + 0.9 * (a - nd.gaussian_filter(a, 1.8 / h, truncate=3))
+        w = np.clip(1.6 * nd.gaussian_filter(ndimage.binary_dilation(aus, iterations=4).astype(np.float32), 2 / h), 0, 1)
         g = haut.faeden_raus(kern.abstand((neu + w * (a - neu)).astype(np.float32), h), h, 1.4)
     melde(f"Endkontrolle: {weg * h**3 * auf.werkstoff['rho'] * 1000:.1f} g Nasen abgenommen")
     return g
@@ -65,17 +65,15 @@ def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.
     """g: Feld ohne Bohrungen (Endform), sigma: Zielwert der Oberflächenspannung in MPa. Rückgabe: bestes Feld, Verlauf."""
     import scipy.sparse as sp
     n = g.shape
-    X = np.stack(np.meshgrid(*[o[q] + h * np.arange(n[q], dtype=np.float32) for q in range(3)], indexing="ij"), -1)
+    X = nd.Gitter(o, h, n)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0).astype(np.float32)
     mantel = lagermantel(auf, bau, o, h)
     voll_loch = np.full(n, 1e3, np.float32)
     for a in auf.anschluesse:
         voll_loch = np.minimum(voll_loch, a.prisma(X, 0, L=a.L + 20))
-    del X
-    last = auf.lasten[[i for i, l in enumerate(auf.lasten) if l["nachweis"]][0]]
 
     def lies(feld, P):
-        return ndimage.map_coordinates(feld, ((P - o) / h).T, order=1, mode="nearest")
+        return nd.lies(feld, P, o, h)
     V0, F = haut._netz(g, o, h, kante)
     N0 = haut._normalen(V0, F)
     L, fl = haut._matrizen(V0, F, kante)
@@ -90,7 +88,7 @@ def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.
         t0 = time.time()
         if merken:
             merken(r, g)
-        erg, K, E, vm, rk = nachweis.rechne_sicher(ordner, f"kerbe{r}", (np.maximum(g, -voll_loch), o, h), h_netz, auf, last, _still)
+        erg, K, E, vm, rk = nachweis.rechne_sicher(ordner, f"kerbe{r}", (np.maximum(g, -voll_loch), o, h), h_netz, auf, auf.nachweise, _still)
         erg["zeit"] = time.time() - t0
         verl.append(erg)
         melde(f"Kerbwachstum {r}/{runden}  {erg['masse']:.3f} kg  u {erg['u']:.2f} mm  P99 {erg['p99']:.0f}  P99,9 {erg['p999']:.0f}  "

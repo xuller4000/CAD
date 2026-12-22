@@ -3,27 +3,26 @@
 Es gibt nur ein Optimum, also kein Hängenbleiben. Die Dichte sagt dem Myzel, wo sich Material lohnt.
 """
 import numpy as np
-from scipy import ndimage
 
 from .wachstum import Statik
+from .kern import nd
 
 
 def naehrboden(auf, anteil=0.2, schritte=30, rmin=0.03, r_filter=3.0, tol=1e-2, melde=print, statik=None):
     """anteil: Materialanteil des Bauraums. Rückgabe (Dichte je Zelle, Statik)."""
     st = statik or Statik(auf)
-    st.basis, st.ub = [st.haupt[0]], [None]
-    st.u = lambda i: st.ub[0]
+    st.nur_nachweis()
     frei = auf.innen & ~auf.fest
     ziel = anteil * auf.innen.sum() - auf.fest.sum()
     x = np.where(auf.fest, 1.0, np.where(frei, max(ziel / frei.sum(), rmin), 0))
     s = r_filter / auf.h / 2
-    nenner = np.maximum(ndimage.gaussian_filter(auf.innen * 1.0, s), 1e-3)
-    glatt = lambda a: np.where(auf.innen, ndimage.gaussian_filter(np.where(auf.innen, a, 0), s) / nenner, 0)
+    nenner = np.maximum(nd.gaussian_filter(auf.innen * 1.0, s), 1e-3)
+    glatt = lambda a: np.where(auf.innen, nd.gaussian_filter(np.where(auf.innen, a, 0), s) / nenner, 0)
     c0 = None
     for it in range(schritte):
         st.rechne(np.maximum(x, 0.021 * auf.innen), 1.0, tol=tol)
-        e = glatt(st.L.energie(st.ub[0]).astype(np.float64))[frei]
-        c = float((st.f[st.haupt[0]] * st.ub[0]).sum())
+        e = glatt(st.energie_nachweis().astype(np.float64))[frei]
+        c = st.arbeit()
         a, b = 1e-12 * e.max(), 1e3 * e.max()
         xf = x[frei]
         while b / a > 1.0001:

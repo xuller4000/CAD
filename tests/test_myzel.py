@@ -100,3 +100,81 @@ def test_vernetzung_ohne_gedaechtnis():
     V, F = flaeche.dreiecke(G, np.zeros(3), 1.0)
     a, b = (len(flaeche.dreiecksnetz(V, F, 6.0, flaeche.Feld(G, np.zeros(3), 1.0))[1]) for _ in range(2))
     assert a < len(F) / 4 and abs(a - b) < 0.1 * a
+
+
+def test_direktloeser_kragarm():
+    """C3D10-Löser gegen Timoshenko-Balken und Überlagerung: doppelte Last, doppelte Spannung."""
+    pytest.importorskip("pypardiso")
+    import types
+    from myzel import direkt
+    n, h = (24, 4, 4), 2.5
+    nk = tuple(2 * v + 1 for v in n)                                       # halbe Schrittweite: Mittelknoten liegen auf dem Gitter
+    nr = lambda *i: np.ravel_multi_index(i, nk)  # noqa: E731
+    X = np.stack(np.unravel_index(np.arange(np.prod(nk)), nk), 1) * h / 2
+    T = []
+    for c in np.ndindex(*n):
+        for p in ((0, 1, 2), (1, 2, 0), (2, 0, 1), (0, 2, 1), (2, 1, 0), (1, 0, 2)):      # Würfel in 6 Tetraeder
+            e = [2 * np.array(c)]
+            for a in p:
+                e.append(e[-1] + 2 * np.eye(3, dtype=int)[a])
+            if np.linalg.det(np.array(e[1:]) - e[0]) < 0:
+                e[1], e[2] = e[2], e[1]
+            T.append([nr(*v) for v in e] + [nr(*((e[i] + e[j]) // 2)) for i, j in ((0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3))])
+    T = np.array(T)
+    weg = np.unique(T)
+    neu = np.zeros(len(X), int)
+    neu[weg] = np.arange(len(weg))
+    X, T = X[weg], neu[T]
+    L, b, E = 60.0, 10.0, 169000.0
+    m = np.array([0, b / 2, b / 2])
+    lager = types.SimpleNamespace(name="A", typ="lager", p=m, a=np.array([1.0, 0, 0]))    # dreht nur um die Balkenachse
+    auf = types.SimpleNamespace(anschluesse=[lager], werkstoff=dict(E=E, nu=0.275))
+    satz = dict(A=np.nonzero(X[:, 0] == 0)[0], B=np.nonzero(X[:, 0] == L)[0])
+    fall = lambda F: dict(an=["B"], p=np.array([L, b / 2, b / 2]), F=np.array(F, float), M=np.zeros(3))  # noqa: E731
+    (s1, u1, r), (s2, u2, _) = direkt.loese(X, T, satz, auf, [fall([0, 0, 100]), fall([0, 0, 200])])
+    I, G = b**4 / 12, E / 2 / 1.275
+    # Das starre Ende trägt kein Moment, der Lastpunkt darf sich drehen: Kragarm mit freiem Ende
+    assert u1[2] == pytest.approx(100 * L**3 / 3 / E / I + 100 * L / (5 / 6 * G * b * b), rel=0.02)
+    assert np.allclose(s2, 2 * s1, atol=1e-6 * abs(s2).max()) and r < 1e-8
+    k = (np.abs(X - [L / 2, b / 2, b]) < 1e-6).all(1)
+    assert s1[k][0, 0] == pytest.approx(-100 * L / 2 * b / 2 / I, rel=0.03)
+
+
+def test_zwei_lastfaelle_werden_getrennt_bewertet():
+    from myzel.wachstum import Statik
+    A = Aufgabe(DEMO, 3.0)
+    l = A.lasten[0]
+    A.lasten = [{**l, "nachweis": True}, {**l, "F": -2 * np.asarray(l["F"]), "M": -2 * np.asarray(l["M"]), "nachweis": True}]
+    st = Statik(A)
+    st.nur_nachweis()
+    st.rechne(A.innen * 1.0, 1.0, tol=1e-6, maxit=300)
+    einzeln = [float((st.f[i] * st.u(i)).sum()) for i in range(2)]
+    assert einzeln[1] == pytest.approx(4 * einzeln[0], rel=1e-3) and st.arbeit() == pytest.approx(sum(einzeln))
+    assert np.allclose(st.mises(), kern.mises(st.L.spannung(st.u(1))) * A.werkstoff["E"])
+
+
+def test_kern_rechnet_wie_scipy():
+    from scipy import ndimage
+    from myzel.kern import nd
+    z = np.random.default_rng(1)
+    f = ndimage.gaussian_filter(z.normal(size=(40, 33, 21)), 1.5).astype(np.float32) * 20
+    g = ndimage.gaussian_filter(z.normal(size=f.shape), 1.5).astype(np.float32) * 20
+    X = z.uniform(4, np.array(f.shape) - 6, (500, 3))
+    nah = lambda a, b, tol=2e-5: np.abs(np.asarray(a, float) - b).max() < tol  # noqa: E731
+    assert nah(nd.gaussian_filter(f, 2.4, truncate=3), ndimage.gaussian_filter(f, 2.4, truncate=3))
+    assert nah(nd.gaussian_filter(f.astype(float), 9.0), ndimage.gaussian_filter(f.astype(float), 9.0))
+    assert nah(nd.maximum_filter(f, 5), ndimage.maximum_filter(f, 5)) and nah(nd.minimum_filter(f, 3), ndimage.minimum_filter(f, 3))
+    k = ndimage.spline_filter(f, 3, output=np.float32)
+    assert nah(nd.spline_filter(f), k, 1e-4)
+    assert nah(nd.lies(f, X), ndimage.map_coordinates(f, X.T, order=1))
+    assert nah(nd.lies(k, X, ordnung=3), ndimage.map_coordinates(k, X.T, order=3, prefilter=False), 1e-4)
+    assert nah(nd.abstand_zu(f > 3), ndimage.distance_transform_edt(~(f > 3)), 1e-4)
+    k = np.maximum(3 - np.abs(f - g), 0) / 3
+    assert nah(nd.kehle(f, g, 3.0), np.minimum(f, g) - k**3 / 2)
+
+
+def test_abstand_parallel_gleich_seriell():
+    X = gitter((60, 50, 40))
+    f = (np.linalg.norm((X - [30, 24, 19]) / [1.6, 1.2, 1], axis=-1) - 12).astype(np.float32)
+    a = kern.abstand(f, 1.0)
+    assert all(np.array_equal(a, kern.abstand(f, 1.0)) for _ in range(5))

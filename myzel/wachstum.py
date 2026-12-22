@@ -60,6 +60,22 @@ class Statik:
     def u(self, i):
         return sum(k * u for k, u in zip(self.komb[i], self.ub) if abs(k) > 1e-12)
 
+    def nur_nachweis(self):
+        """Ab jetzt nur noch die Nachweis-Lastfälle rechnen, jeden für sich."""
+        self.basis = list(self.haupt)
+        self.vergiss()
+        self.u = lambda i: self.ub[self.basis.index(i)]
+
+    def vergiss(self):
+        self.ub = [None] * len(self.basis)
+
+    def arbeit(self):
+        """Nachgiebigkeit, summiert über die Nachweis-Lastfälle."""
+        return float(sum((self.f[i] * self.u(i)).sum() for i in self.haupt))
+
+    def energie_nachweis(self):
+        return sum(self.L.energie(self.u(i)) for i in self.haupt)
+
     def nachgiebigkeit(self):
         return np.array([float((self.f[i] * self.u(i)).sum()) for i in range(len(self.f))])
 
