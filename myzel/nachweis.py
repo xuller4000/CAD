@@ -252,10 +252,9 @@ def schreibe_inp(pfad, X, T, satz, auf, last):
         nset(f"B{name}", k)
         z.append(f"*RIGID BODY, NSET=B{name}, REF NODE={ref}, ROT NODE={ref + 1}")
         if a is not None:
-            frei = int(np.argmax(np.abs(a.a))) + 1
-            if abs(a.a[frei - 1]) < 0.999:
-                raise ValueError(f"Lagerachse {name} liegt nicht achsparallel im lokalen KOS")
-            rand += [f"{ref},1,3"] + [f"{ref + 1},{d},{d}" for d in (1, 2, 3) if d != frei]
+            # Drehung nur um die Bohrungsachse: örtliche 1-Achse des Drehknotens = Achse, auch wenn sie schräg liegt
+            z += [f"*TRANSFORM, NSET=D{name}, TYPE=R", ",".join("%.13g" % c for c in (*a.a, *a.s))]
+            rand += [f"{ref},1,3", f"{ref + 1},2,3"]
         refs[name] = ref
         ref += 2
     z += ["*MATERIAL, NAME=GJS", "*ELASTIC", f"{w['E']},{w['nu']}", "*SOLID SECTION, ELSET=TEIL, MATERIAL=GJS", "*BOUNDARY"] + rand
