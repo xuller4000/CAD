@@ -20,6 +20,8 @@ FEIN = dict(
     schritte=9,
     kerbziel=200.0,     # Zielspannung der CalculiX-Schleife in MPa
     kerbrunden=8,
+    spitze=350.0,       # Obergrenze für örtliche Spitzen in MPa (Rp0,2), None schaltet die Spitzensenkung ab
+    spitzenrunden=8,
     grenze=267.0,       # zulässige Vergleichsspannung (P99) in MPa
     kante=5.0,          # Kantenlänge der Freiformflächen in mm
     netze=(4.0, 3.0),   # Netzweiten des Nachweises in mm
@@ -115,7 +117,8 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
         stufen.append(dict(netz=w, **e))
         bild = X, E, vm, rk
     b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, grenze=P["grenze"],
-             bestanden=bool(stufen[-1]["p99"] <= P["grenze"]), stand=time.strftime("%Y-%m-%d %H:%M"))
+             spitze=P["spitze"], bestanden=bool(stufen[-1]["p99"] <= P["grenze"] and stufen[-1]["max"] <= (P["spitze"] or np.inf)),
+             stand=time.strftime("%Y-%m-%d %H:%M"))
     (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float))
     return b, m, bild
 
@@ -129,6 +132,14 @@ def alles(pfad, ordner, name="myzel", melde=print, merken=None, grob=None, **kw)
     B, f, _ = feinform(pfad, r, melde=melde, **kw)
     z = nachstraken(B, endform(B, f, 1.0, 5.0, 0), melde=melde)
     g, verlauf, _ = kerbwachstum(B, *z, P["kerbziel"], P["kerbrunden"], ordner=str(Path(ordner) / "ccx"), melde=melde)
-    np.savez_compressed(Path(ordner) / f"{name}_feld.npz", g=g, loch=z[1], bau=z[2], o=z[3], h=z[4])
-    b, m, bild = abliefern(B, (g, *z[1:]), ordner, name, melde, **kw)
+    z = g, *z[1:]
+    if P["spitze"]:
+        from .spitzen import spitzen_senken
+        C = Aufgabe(pfad, max(2.0, B.h))
+        haut.vorbereiten(C)
+        g, bau, mehr = spitzen_senken(C, *z, grenze=P["spitze"], p99=P["grenze"], runden=P["spitzenrunden"],
+                                      ordner=str(Path(ordner) / "ccx"), melde=melde)
+        z, verlauf = (g, z[1], bau, *z[3:]), verlauf + mehr
+    np.savez_compressed(Path(ordner) / f"{name}_feld.npz", g=z[0], loch=z[1], bau=z[2], o=z[3], h=z[4])
+    b, m, bild = abliefern(B, z, ordner, name, melde, **kw)
     return dict(bericht=b, netz=m, bild=bild, kerben=verlauf)

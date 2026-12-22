@@ -25,7 +25,8 @@ def main():
     b = e["bericht"]
     ansicht.aus_nachweis(ordner / f"{name}.html", b, e["bild"], name)
     n = b["nachweis"][-1]
-    melde(f"{'BESTANDEN' if b['bestanden'] else 'NICHT BESTANDEN'}: {b['masse']:.3f} kg, P99 {n['p99']:.0f} von {b['grenze']:.0f} MPa. "
+    melde(f"{'BESTANDEN' if b['bestanden'] else 'NICHT BESTANDEN'}: {b['masse']:.3f} kg, P99 {n['p99']:.0f} von {b['grenze']:.0f} MPa, "
+          f"Spitze {n['max']:.0f}{' von %.0f' % b['spitze'] if b['spitze'] else ''} MPa. "
           f"Ergebnisse in {ordner}")
     return 0 if b["bestanden"] else 1
 

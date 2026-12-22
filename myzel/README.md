@@ -23,6 +23,7 @@ Im Ergebnisordner liegen STEP, STL, eine JSON mit allen Zahlen und eine HTML-Dat
 | Straken | `haut.py: straken` | Beulen verschwinden, die mittlere Dicke bleibt |
 | Formen | `haut.py: formen` | Dicke nach Spannung, als glattes Feld auf der stehenden Fläche |
 | Kerbschleife | `kerben.py` | CalculiX misst die Oberfläche, an Kerben wächst Material nach |
+| Spitzen | `spitzen.py` | Ein adjungierter Gradient zeigt, wo Material die letzten Spitzen senkt oder erhöht. Mulden an der Bauraumgrenze werden gestreckt |
 | CAD | `flaeche.py` | Bézier-Patches, exakte Zylinderbohrungen, STEP |
 | Nachweis | `nachweis.py` | C3D10-Netz vom CAD-Körper, mehrere Netzweiten |
 
@@ -35,5 +36,6 @@ Stellschrauben stehen in `lauf.VOREINSTELLUNG` und `feinform.FEIN`, auf der Komm
 ## Grenzen
 
 - Statik, linear-elastisch. Beulen, Ermüdung und Gießbarkeit (Entformung, Kerne) prüft das Programm nicht.
-- Bewertet wird das 99-%-Quantil der Vergleichsspannung ab 3 mm Abstand zu den Bohrungen. Die Bohrungen sind starr gekoppelt, direkt am Rand entstehen dadurch Spitzen ohne Aussage. P99,9 und Maximum stehen mit Ort in der JSON und gehören angeschaut.
+- Bewertet wird das 99-%-Quantil der Vergleichsspannung ab 3 mm Abstand zu den Bohrungen. Die Bohrungen sind starr gekoppelt, direkt am Rand entstehen dadurch Spitzen ohne Aussage. Zusätzlich muss das Maximum in diesem Bereich unter `spitze` bleiben (Standard 350 MPa, die Streckgrenze von EN-GJS-450-18). Beide Grenzen gehören zum Werkstoff, bei anderem Material also `grenze` und `spitze` anpassen.
+- Auf einem einzelnen groben Netz kann ein Ausreißer auftauchen. Maßgebend ist die feinste Stufe, immer mit der nächstgröberen vergleichen.
 - Glieder unter etwa 5 mm Dicke werden aufgedickt.
