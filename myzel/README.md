@@ -33,6 +33,8 @@ Vorlage ist `aufgaben/kragarm.json`. Einheiten: mm, N, MPa, kg/mm³. Der Bauraum
 
 Stellschrauben stehen in `lauf.VOREINSTELLUNG` und `feinform.FEIN`, auf der Kommandozeile gehen sie als JSON hinein: `--fein '{"kerbziel": 200}'`.
 
+Für deutlich niedrigere Spannungen reicht es nicht, nur `spitze` zu senken: Die Topologie muss mehr Masse bekommen. Ein brauchbarer Startpunkt für 233 MPa am Querlenker (dort in Teilläufen gerechnet, nicht als ein Durchlauf geprüft): `--grob '{"masse": 3.8, "p99": 150}'` und `--fein '{"ziele": [147, 122], "kerbziel": 138, "grenze": 195, "spitze": 233, "spitzen": {"tempo": 0.9, "breit_q": 0.96}}'`. `masse` gehört zum Bauteil und muss angepasst werden.
+
 ## Grenzen
 
 - Statik, linear-elastisch. Beulen, Ermüdung und Gießbarkeit (Entformung, Kerne) prüft das Programm nicht.

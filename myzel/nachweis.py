@@ -300,8 +300,12 @@ def rechne(ordner, name, X, T, satz, vol, auf, last, rk, abstand=3.0, melde=prin
     ordner = Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
     schreibe_inp(ordner / f"{name}.inp", X, T, satz, auf, last)
-    p = subprocess.run([ccx, "-i", name], cwd=ordner, capture_output=True, text=True,
-                       env={**os.environ, "OMP_NUM_THREADS": str(kerne or os.environ.get("OMP_NUM_THREADS", "2"))})
+    frist = max(300, len(X) / 700)      # SPOOLES bleibt mit mehreren Threads selten hängen; üblich ist ein Viertel dieser Zeit
+    try:
+        p = subprocess.run([ccx, "-i", name], cwd=ordner, capture_output=True, text=True, timeout=None if kerne == 1 else frist,
+                           env={**os.environ, "OMP_NUM_THREADS": str(kerne or os.environ.get("OMP_NUM_THREADS", "2"))})
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"CalculiX {name}: nach {frist:.0f} s abgebrochen, der Gleichungslöser hängt") from None
     log = p.stdout + p.stderr
     if p.returncode or "*ERROR" in log or not (ordner / f"{name}.frd").exists():
         raise RuntimeError("CalculiX-Fehler:\n" + "\n".join(z for z in log.splitlines() if "ERROR" in z)[-1500:] + log[-600:])

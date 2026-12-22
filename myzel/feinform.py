@@ -22,6 +22,7 @@ FEIN = dict(
     kerbrunden=8,
     spitze=350.0,       # Obergrenze für örtliche Spitzen in MPa (Rp0,2), None schaltet die Spitzensenkung ab
     spitzenrunden=8,
+    spitzen={},         # weitere Einstellungen für spitzen_senken: tempo, breit_q, mulden, sparen
     grenze=267.0,       # zulässige Vergleichsspannung (P99) in MPa
     kante=5.0,          # Kantenlänge der Freiformflächen in mm
     netze=(4.0, 3.0),   # Netzweiten des Nachweises in mm
@@ -138,7 +139,7 @@ def alles(pfad, ordner, name="myzel", melde=print, merken=None, grob=None, **kw)
         C = Aufgabe(pfad, max(2.0, B.h))
         haut.vorbereiten(C)
         g, bau, mehr = spitzen_senken(C, *z, grenze=P["spitze"], p99=P["grenze"], runden=P["spitzenrunden"],
-                                      ordner=str(Path(ordner) / "ccx"), melde=melde)
+                                      ordner=str(Path(ordner) / "ccx"), melde=melde, **P["spitzen"])
         z, verlauf = (g, z[1], bau, *z[3:]), verlauf + mehr
     np.savez_compressed(Path(ordner) / f"{name}_feld.npz", g=z[0], loch=z[1], bau=z[2], o=z[3], h=z[4])
     b, m, bild = abliefern(B, z, ordner, name, melde, **kw)

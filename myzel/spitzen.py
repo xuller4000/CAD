@@ -75,9 +75,11 @@ def mulden_strecken(bau, fest, o, h, P, vm, erledigt, sigma=8.0, melde=print):
 
 
 def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, h_netz=4.0, breite=4.0, kante=1.8, rmin=2.7,
-                   ordner="ccx", melde=print, merken=None, p99=267.0, p=14.0, bogen=14.0):
+                   ordner="ccx", melde=print, merken=None, p99=267.0, p=14.0, bogen=14.0, tempo=0.6, breit_q=0.995, mulden=True, sparen=0.0):
     """auf: Aufgabe auf dem Rechengitter des schnellen Lösers; g: feines Feld ohne Bohrungen. Rückgabe: Feld,
-    Bauraumfeld (an Innenecken und Mulden zurückgenommen), Verlauf."""
+    Bauraumfeld (an Innenecken und Mulden zurückgenommen), Verlauf.
+    tempo: größter Zuwachs je Schritt in mm; breit_q: je kleiner, desto mehr Fläche wächst mit vollem Tempo; mulden: Mulden an der
+    Bauraumgrenze strecken; sparen > 0: weiterrechnen und kaltes Material abtragen, es gewinnt der leichteste Stand unter der Grenze."""
     n, flaechig = g.shape, 0.94 * p99
     X = np.stack(np.meshgrid(*[o[q] + h * np.arange(n[q], dtype=np.float32) for q in range(3)], indexing="ij"), -1)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0).astype(np.float32)
@@ -114,9 +116,11 @@ def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, 
         verl.append(e)
         melde(f"Spitzen {r}/{runden}  {e['masse']:.3f} kg  u {e['u']:.2f} mm  P99 {e['p99']:.0f}  P99,9 {e['p999']:.0f}  "
               f"max {e['max']:.0f} MPa bei {np.round(e['ort']).astype(int).tolist()}  {time.time() - t0:.0f} s")
-        if best is None or max(e["max"] / grenze, e["p99"] / p99) < best[0]:
-            best = max(e["max"] / grenze, e["p99"] / p99), g.copy(), bau
-        if r == runden or (e["max"] < 0.97 * grenze and e["p99"] < 0.99 * p99):
+        zuviel = max(e["max"] / (0.985 * grenze), e["p99"] / p99)
+        guete = (0, e["masse"]) if zuviel <= 1 else (1, zuviel)      # leichtester Stand, der hält, sonst der mit der kleinsten Spitze
+        if best is None or guete < best[0]:
+            best = guete, g.copy(), bau
+        if r == runden or (not sparen and e["max"] < 0.97 * grenze and e["p99"] < 0.99 * p99):
             break
         t0 = time.time()
         heiss = K[_fern(auf, K) & (vm > ziel)]
@@ -143,18 +147,29 @@ def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, 
                 keil = np.where((x > -3) & (x < 2.5 * bogen), (v * Z_ - a.L / 2 - hub) * 0.8, -1e3)
                 bau = np.maximum(bau, keil).astype(np.float32)
                 melde(f"  Innenecke an {a.name}: Schräge auf Bogen R{bogen:g} zurückgenommen")
-        k = rk[_fern(auf, K[rk])]
-        bau = mulden_strecken(bau, fest, o, h, K[k][vm[k] > 0.95 * grenze], vm[k][vm[k] > 0.95 * grenze], erledigt, melde=melde)
+        k = k_alle = rk[_fern(auf, K[rk])]
+        k = k[vm[k] > (np.inf if not mulden else max(0.95 * grenze, 1.08 * e["p999"]))]        # nur Ausreißer, nicht breit belastete Flächen
+        bau = mulden_strecken(bau, fest, o, h, K[k], vm[k], erledigt, melde=melde)
         V1 = V0 + D[:, None] * N0
         baum = cKDTree(K)
         d, i = cKDTree(K[rk]).query(V1, k=6, workers=-1)
         oben = np.maximum(weich.solve(fl * np.maximum(vm[rk][i].mean(1), 1.0)**6), 1.0)**(1 / 6) / flaechig
         schutz |= oben > 1                                           # wo es einmal heiß war, wird nicht abgetragen
         breit = 0.25 * np.clip(4 * (oben - 1), 0, 1)                 # flächig hohe Spannung hebt P99
-        mager = np.clip(r0 * (oben / 0.8 - 1) / 2.5, -0.02 * r0, 0) / schritte * ~schutz      # kühle Flächen geben Material ab
+        # Bedarf je Strang: Klebt die heiße Seite am Bauraum, müssen die freien Seiten im Umkreis die Dicke liefern
+        gitter = np.round((K[k_alle] - O) / H).astype(int).T
+        summe, zahl = np.zeros(auf.n), np.zeros(auf.n)
+        np.add.at(summe, tuple(gitter), np.maximum(vm[k_alle], 1.0)**8)
+        np.add.at(zahl, tuple(gitter), 1.0)
+        summe, zahl = (ndimage.gaussian_filter(q, 7.0 / H) for q in (summe, zahl))
+        raum = lies((summe / np.maximum(zahl, 1e-9))**0.125, V1, O, H) / flaechig
+        strang = 2.0 / schritte * np.clip(4 * (raum - 1), 0, 1)
+        weit_weg = e["max"] > 1.1 * grenze or e["p99"] > 1.05 * p99
+        mager = 0.0 if weit_weg else np.clip(r0 * (oben / 0.8 - 1) / 2.5, -max(sparen, 0.02) * r0, 0) / schritte * ~schutz      # kühle Flächen geben Material ab
         bau_grob = umfuellen(bau, (o, h), (O, auf.n, H))
         nah = np.clip(1.5 - cKDTree(heiss).query(V1)[0] / 25, 0, 1)      # abtragen nur im Umkreis der Spitzen
         eich, spur, gut = None, [], None
+        schub = tempo * np.clip((e["max"] / grenze - 0.94) / 0.08, 0.05, 1) if sparen else tempo      # nur so viel Zuwachs wie nötig
         for s in range(schritte + 1):
             V = V0 + D[:, None] * N0
             f = np.maximum(kern.netzabstand(V[F], auf.n, O, H, 6 * H), bau_grob)
@@ -178,12 +193,13 @@ def spitzen_senken(auf, g, loch, bau, o, h, grenze=350.0, runden=8, schritte=6, 
             dJ = ndimage.gaussian_filter(np.where(rho > 0.5, dJ, 0), 0.8) / np.maximum(w, 0.05)
             nutzen = -lies(dJ, V - 0.8 * H * N0, O, H)           # > 0: Material hier senkt die Spitze
             nutzen = weich.solve(fl * nutzen) * frei
-            nutzen /= np.quantile(np.abs(nutzen), 0.995)
-            v = np.where(nutzen > 0, 0.6, 0.25 * nah) * np.sign(nutzen) * np.clip((np.abs(nutzen) - 0.12) / 0.88, 0, 1)
+            nutzen /= np.quantile(np.abs(nutzen), breit_q)
+            v = np.where(nutzen > 0, schub, 0.25 * nah) * np.sign(nutzen) * np.clip((np.abs(nutzen) - 0.12) / 0.88, 0, 1)
             v = np.where(nutzen < 0.12, v + mager * frei, v)
             v = np.maximum(v, breit * frei)
+            v = np.where(nutzen > -0.02, np.maximum(v, strang * frei), v)
             v = np.where(lies(bau, V) > -0.3, np.minimum(v, 0), v)
-            unten = -0.15 * r0
+            unten = -(0.15 + 3 * sparen) * r0
             unten = np.maximum(unten, np.minimum(rmin - r0, 0)) * (frei > 0.5)
             D = np.maximum(D + weich.solve(fl * v), unten)
         D = gut[1]
