@@ -1,0 +1,415 @@
+"""Lokaler Server der Oberfläche. Nur 127.0.0.1, jede Anfrage braucht den Sitzungsschlüssel."""
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .. import __version__
+from .pruefung import pruefe
+
+WEB = Path(__file__).parent / "web"
+BEISPIEL = Path(__file__).parent.parent / "aufgaben"
+WERKSTOFFE = [
+    dict(name="EN-GJS-450-18", art="Sphäroguss", E=169000, nu=0.275, rho=7.1e-6, Rp=350, Rm=450),
+    dict(name="EN-GJS-500-14", art="Sphäroguss", E=169000, nu=0.275, rho=7.1e-6, Rp=400, Rm=500),
+    dict(name="S355J2", art="Baustahl", E=210000, nu=0.3, rho=7.85e-6, Rp=355, Rm=470),
+    dict(name="42CrMo4 +QT", art="Vergütungsstahl", E=210000, nu=0.3, rho=7.85e-6, Rp=900, Rm=1100),
+    dict(name="EN AC-42100 T6", art="Aluguss", E=72000, nu=0.33, rho=2.68e-6, Rp=210, Rm=290),
+    dict(name="EN AW-6082 T6", art="Aluminium", E=70000, nu=0.33, rho=2.7e-6, Rp=250, Rm=295),
+    dict(name="AlSi10Mg (L-PBF)", art="3D-Druck", E=70000, nu=0.33, rho=2.67e-6, Rp=230, Rm=350),
+    dict(name="Ti-6Al-4V", art="Titan", E=114000, nu=0.34, rho=4.43e-6, Rp=880, Rm=950),
+    dict(name="PA12 (SLS)", art="3D-Druck", E=1650, nu=0.4, rho=1.01e-6, Rp=40, Rm=48),
+]
+
+
+def sauberer_name(s):
+    s = re.sub(r"[^\w\- ]+", "_", s, flags=re.UNICODE).strip(" ._")[:60]
+    if s.upper().split(".")[0] in {"CON", "PRN", "AUX", "NUL"} | {f"{a}{i}" for a in ("COM", "LPT") for i in range(1, 10)}:
+        s += "_"
+    return s or "Projekt"
+
+
+def rechenbefehl(*args):
+    """Derselbe Rechner, als Unterprozess: im fertigen Programm die Programmdatei selbst, sonst python -m myzel."""
+    kopf = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "myzel"]
+    return kopf + ["rechner", *map(str, args)]
+
+
+class Lauf:
+    def __init__(self, befehl, ordner):
+        self.zeilen, self.ordner, self.ende = [], ordner, None
+        umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+        if not getattr(sys, "frozen", False):
+            umgebung["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).parents[2]), umgebung.get("PYTHONPATH", "")]).rstrip(os.pathsep)
+        extra = dict(creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
+        self.p = subprocess.Popen(befehl, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=umgebung, **extra)
+        threading.Thread(target=self._lies, daemon=True).start()
+
+    def _lies(self):
+        pfad, stelle, rest = self.ordner / "fortschritt.jsonl", 0, b""
+        while True:
+            code = self.p.poll()                                # vor dem Lesen fragen, sonst fehlt das Ende
+            if pfad.is_file():
+                with open(pfad, "rb") as f:
+                    f.seek(stelle)
+                    neu = f.read()
+                stelle += len(neu)
+                *zeilen, rest = (rest + neu).split(b"\n")
+                self.zeilen += [json.loads(z) for z in zeilen if z.strip()]
+            if code is not None:
+                break
+            time.sleep(0.2)
+        if self.ende is None:
+            letzte = next((z for z in reversed(self.zeilen) if "fertig" in z or "fehler" in z), None)
+            if letzte is None:
+                self.zeilen.append(dict(fehler=f"Der Rechenprozess ist unerwartet beendet worden (Code {code}). Oft fehlt Arbeitsspeicher: "
+                                               "andere Programme schließen oder die Stufe „Entwurf“ nehmen."))
+            self.ende = "fertig" if letzte and "fertig" in letzte else "fehler"
+
+    def stopp(self):
+        if self.p.poll() is None:
+            self.ende = "abgebrochen"
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.p.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            else:
+                import signal
+                try:
+                    os.killpg(self.p.pid, signal.SIGTERM)
+                    self.p.wait(3)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+class Werkstatt:
+    """Projekte liegen als Ordner unter ~/Myzel, ein laufender Rechenprozess zur Zeit."""
+
+    def __init__(self, ordner=None):
+        self.ordner = Path(ordner or os.environ.get("MYZEL_ORDNER") or Path.home() / "Myzel")
+        self.ordner.mkdir(parents=True, exist_ok=True)
+        self.offen, self.lauf, self.schloss = None, None, threading.RLock()
+        self.netz = {}
+
+    def pfad(self, name=None):
+        name = name or self.offen
+        if not name or name != sauberer_name(name) or not (self.ordner / name / "projekt.json").is_file():
+            raise FileNotFoundError("Projekt nicht gefunden")
+        return self.ordner / name
+
+    def projekte(self):
+        aus = []
+        for p in self.ordner.glob("*/projekt.json"):
+            e = p.parent / "ergebnis" / "bauteil.json"
+            d = dict(name=p.parent.name, zeit=p.stat().st_mtime)
+            if e.is_file():
+                try:
+                    b = json.loads(e.read_text(encoding="utf-8"))
+                    d.update(masse=b["masse"], bestanden=b["bestanden"])
+                except (ValueError, KeyError):
+                    pass
+            aus.append(d)
+        return sorted(aus, key=lambda d: -d["zeit"])
+
+    def _netz(self, p):
+        from . import erkennen
+        from .rechner import netz_json
+        if self.netz.get("p") != p:
+            V, F, b = erkennen.lies(p)
+            self.netz = dict(p=p, V=V, F=F, b=b, json=netz_json(V, F))
+        return self.netz
+
+    def neu(self, datei, inhalt):
+        endung = Path(datei).suffix.lower()
+        if endung not in (".step", ".stp", ".stl"):
+            raise ValueError("Bitte eine STEP- oder STL-Datei wählen.")
+        basis = name = sauberer_name(Path(datei).stem)
+        i = 2
+        while (self.ordner / name).exists():
+            name, i = f"{basis} {i}", i + 1
+        o = self.ordner / name
+        o.mkdir(parents=True)
+        try:
+            (o / f"bauraum{endung}").write_bytes(inhalt)
+            n = self._netz(o / f"bauraum{endung}")
+        except Exception as e:
+            shutil.rmtree(o, ignore_errors=True)
+            if "geschlossen" in str(e):
+                raise ValueError("Der Körper in der Datei ist nicht geschlossen. Bitte als Volumenkörper exportieren.") from None
+            raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
+        w = {k: v for k, v in WERKSTOFFE[0].items() if k != "art"}
+        d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff={**w, "sicherheit": 1.5, "sigma_zul": round(w["Rp"] / 1.5, 1)}, anschluesse=[], lasten=[])
+        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2))
+        self.offen = name
+        return self.lade(name)
+
+    def beispiel(self):
+        d = json.loads((BEISPIEL / "kragarm.json").read_text(encoding="utf-8"))
+        a = self.neu("Beispiel Kragarm.stl", (BEISPIEL / d["bauraum"]).read_bytes())
+        p = a["projekt"]
+        for q in d["anschluesse"]:
+            q["sitz"] = 50000
+        p["aufgabe"].update(anschluesse=d["anschluesse"], lasten=d["lasten"])
+        self._schreibe(self.pfad(), p)
+        return self.lade(self.offen)
+
+    def _schreibe(self, o, p):
+        tmp = o / "projekt.neu"
+        tmp.write_text(json.dumps(p, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, o / "projekt.json")
+
+    def lade(self, name):
+        o = self.pfad(name)
+        p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
+        n = self._netz(o / p["aufgabe"]["bauraum"])
+        self.offen = name
+        return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), ergebnis=self.ergebnis(), rechnet=bool(self.lauf and not self.lauf.ende))
+
+    def speichere(self, p):
+        o = self.pfad()
+        alt = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
+        p["aufgabe"]["bauraum"], p["bohrungen"] = alt["aufgabe"]["bauraum"], alt["bohrungen"]
+        self._schreibe(o, p)
+        return dict(meldungen=pruefe(p["aufgabe"]))
+
+    def rechnen(self):
+        with self.schloss:
+            if self.lauf and not self.lauf.ende:
+                raise ValueError("Es läuft schon eine Rechnung.")
+            o = self.pfad()
+            p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
+            f = [m["text"] for m in pruefe(p["aufgabe"]) if m["art"] == "fehler"]
+            if f:
+                raise ValueError(f[0])
+            (o / "aufgabe.json").write_text(json.dumps(p["aufgabe"], indent=1, ensure_ascii=False), encoding="utf-8")
+            e = o / "ergebnis"
+            shutil.rmtree(e, ignore_errors=True)
+            e.mkdir(exist_ok=True)
+            self.lauf = Lauf(rechenbefehl(o / "aufgabe.json", e, "bauteil", p.get("stufe", "standard"), p.get("anteil", 0.2)), e)
+            self.lauf.projekt = self.offen
+        return dict(ok=True)
+
+    def stand(self, ab):
+        l = self.lauf
+        if not l:
+            return dict(zustand="leer", zeilen=[], n=0)
+        z = l.zeilen[ab:ab + 500]
+        return dict(zustand=l.ende or "rechnet", zeilen=z, n=ab + len(z), projekt=l.projekt)
+
+    def ergebnis(self):
+        o = self.pfad() / "ergebnis"
+        if not (o / "bauteil.json").is_file() or not (o / "ergebnisnetz.json").is_file():
+            return None
+        b = json.loads((o / "bauteil.json").read_text(encoding="utf-8"))
+        b["dateien"] = [dict(name=q.name, groesse=q.stat().st_size) for q in sorted(o.iterdir()) if q.suffix in (".step", ".stl", ".inp", ".html") and q.is_file()]
+        b["ordner"] = str(o)
+        return b
+
+
+def zeige_ordner(p):
+    if sys.platform == "win32":
+        os.startfile(p)  # noqa: S606
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def mach_server(ordner=None, port=0):
+    W, token = Werkstatt(ordner), secrets.token_urlsafe(18)
+    zuletzt = [time.time()]
+
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_):
+            pass
+
+        def _sende(self, code, inhalt, typ="application/json; charset=utf-8", **kopf):
+            if not isinstance(inhalt, bytes):
+                inhalt = json.dumps(inhalt, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", typ)
+            self.send_header("Content-Length", str(len(inhalt)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in kopf.items():
+                self.send_header(k.replace("_", "-"), v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(inhalt)
+
+        def _erlaubt(self, u):
+            wirt = self.headers.get("Host", "").rsplit(":", 1)[0]
+            q = urllib.parse.parse_qs(u.query)
+            return wirt in ("127.0.0.1", "localhost") and secrets.compare_digest(self.headers.get("X-Myzel") or q.get("t", [""])[0], token)
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            zuletzt[0] = time.time()
+            try:
+                if not u.path.startswith("/api/"):
+                    f = (WEB / (u.path.lstrip("/") or "index.html")).resolve()
+                    if WEB.resolve() not in f.parents or not f.is_file():
+                        return self._sende(404, b"", "text/plain")
+                    typ = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml"}.get(f.suffix) or mimetypes.guess_type(f.name)[0]
+                    return self._sende(200, f.read_bytes(), f"{typ}; charset=utf-8", Content_Security_Policy="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:")
+                if not self._erlaubt(u):
+                    return self._sende(403, dict(fehler="Sitzung abgelaufen. Bitte Myzel neu starten."))
+                a = u.path[5:]
+                if a == "start":
+                    from .. import direkt, nachweis
+                    l = W.lauf
+                    return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=WERKSTOFFE, loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
+                                                 kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None))
+                if a == "stand":
+                    return self._sende(200, W.stand(max(0, int(q.get("ab", 0)))))
+                if a in ("vorschau", "ergebnisnetz"):
+                    f = W.pfad() / "ergebnis" / f"{a}.json"
+                    return self._sende(200, f.read_bytes()) if f.is_file() else self._sende(404, dict(fehler="noch nichts da"))
+                if a == "ergebnis":
+                    return self._sende(200, dict(ergebnis=W.ergebnis()))
+                if a == "datei":
+                    f = W.pfad() / "ergebnis" / Path(q["name"]).name
+                    if f.suffix not in (".step", ".stl", ".inp", ".html", ".json") or not f.is_file():
+                        return self._sende(404, dict(fehler="Datei nicht gefunden"))
+                    ziel = urllib.parse.quote(f"{W.offen}{f.name.removeprefix('bauteil')}")
+                    art = "inline" if q.get("zeigen") else "attachment"
+                    return self._sende(200, f.read_bytes(), "text/html; charset=utf-8" if f.suffix == ".html" else "application/octet-stream",
+                                       Content_Disposition=f"{art}; filename*=UTF-8''{ziel}")
+                self._sende(404, dict(fehler="unbekannt"))
+            except FileNotFoundError as e:
+                self._sende(404, dict(fehler=str(e)))
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception as e:
+                self._sende(500, dict(fehler=f"{type(e).__name__}: {e}"))
+
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            zuletzt[0] = time.time()
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 300e6:
+                self.close_connection = True
+                return self._sende(413, dict(fehler="Die Datei ist größer als 300 MB."))
+            daten = self.rfile.read(n)
+            if not self._erlaubt(u):
+                return self._sende(403, dict(fehler="Sitzung abgelaufen. Bitte Myzel neu starten."))
+            try:
+                a = u.path[5:]
+                with W.schloss:
+                    if a == "bauraum":
+                        r = W.neu(q["name"], daten)
+                    elif a == "beispiel":
+                        r = W.beispiel()
+                    elif a == "oeffnen":
+                        r = W.lade(json.loads(daten)["name"])
+                    elif a == "projekt":
+                        r = W.speichere(json.loads(daten))
+                    elif a == "rechnen":
+                        r = W.rechnen()
+                    elif a == "stopp":
+                        if W.lauf:
+                            W.lauf.stopp()
+                        r = dict(ok=True)
+                    elif a == "ordner":
+                        zeige_ordner(W.pfad() / "ergebnis" if (W.pfad() / "ergebnis").is_dir() else W.pfad())
+                        r = dict(ok=True)
+                    elif a == "puls":
+                        r = dict(ok=True)
+                    else:
+                        return self._sende(404, dict(fehler="unbekannt"))
+                self._sende(200, r)
+            except (ValueError, KeyError, FileNotFoundError) as e:
+                self._sende(400, dict(fehler=str(e)))
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+            except Exception as e:
+                self._sende(500, dict(fehler=f"{type(e).__name__}: {e}"))
+
+    class S(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = os.name != "nt"
+    s = S(("127.0.0.1", port), H)
+    s.werkstatt, s.token, s.zuletzt = W, token, zuletzt
+    s.adresse = f"http://127.0.0.1:{s.server_address[1]}/#{token}"
+    return s
+
+
+def fenster(adresse):
+    """Eigenes Fenster über Edge oder Chrome, sonst ein Reiter im Standardbrowser."""
+    wege = []
+    if sys.platform == "win32":
+        for v in ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData"):
+            b = os.environ.get(v)
+            if b:
+                wege += [Path(b) / "Microsoft/Edge/Application/msedge.exe", Path(b) / "Google/Chrome/Application/chrome.exe"]
+    elif sys.platform == "darwin":
+        wege = [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"), Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
+    for w in wege:
+        if w.is_file():
+            try:
+                subprocess.Popen([str(w), f"--app={adresse}", "--window-size=1440,920"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except OSError:
+                pass
+    webbrowser.open(adresse)
+
+
+def laeuft_schon(merk):
+    """Adresse eines schon laufenden Myzel mit demselben Projektordner."""
+    try:
+        a = json.loads(merk.read_text(encoding="utf-8"))["adresse"]
+        basis, t = a.split("#")
+        r = urllib.request.Request(basis + "api/puls", b"{}", {"X-Myzel": t})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=2) as q:
+            return a if q.status == 200 else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def starte(port=0, zeigen=True, ordner=None, ruhe=200):
+    """Läuft, bis das Fenster zu ist: ohne Lebenszeichen der Oberfläche und ohne laufende Rechnung nach `ruhe` Sekunden Schluss."""
+    s = mach_server(ordner, port)
+    merk = s.werkstatt.ordner / ".myzel.json"
+    if zeigen:
+        a = laeuft_schon(merk)
+        if a:
+            return fenster(a)
+    merk.write_text(json.dumps(dict(adresse=s.adresse)), encoding="utf-8")
+    os.chmod(merk, 0o600)
+    print(f"Myzel läuft: {s.adresse}\nProjekte: {s.werkstatt.ordner}\nBeenden mit Strg+C oder durch Schließen dieses Fensters.", flush=True)
+    if zeigen:
+        threading.Timer(0.3, fenster, [s.adresse]).start()
+
+    def wache():
+        while True:
+            time.sleep(5)
+            l = s.werkstatt.lauf
+            if l and not l.ende:
+                s.zuletzt[0] = time.time()
+            if ruhe and time.time() - s.zuletzt[0] > ruhe:
+                s.shutdown()
+                return
+    threading.Thread(target=wache, daemon=True).start()
+    try:
+        s.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if s.werkstatt.lauf:
+            s.werkstatt.lauf.stopp()
+        merk.unlink(missing_ok=True)

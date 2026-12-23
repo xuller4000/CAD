@@ -4,12 +4,16 @@ Myzel lässt aus Bauraum, Lagern und Lasten ein leichtes Bauteil wachsen, so wie
 
 ```
 pip install -r myzel/requirements.txt
-python -m myzel myzel/aufgaben/kragarm.json -o ergebnis
+python -m myzel                                                      # Oberfläche
+python -m myzel myzel/aufgaben/kragarm.json -o ergebnis --stufe standard   # ohne Oberfläche
+python -m myzel selbsttest                                           # rechnet das Beispiel durch und prüft alles
 ```
 
-Der C++-Kern baut sich beim ersten Start selbst. Fehlt ein Compiler (typisch unter Windows), reicht `pip install ziglang`. CalculiX muss als `ccx` im Pfad liegen, sonst den Pfad in die Umgebungsvariable `CCX` schreiben.
+Der C++-Kern baut sich beim ersten Start selbst. Fehlt ein Compiler (typisch unter Windows), reicht `pip install ziglang`. CalculiX ist freiwillig: Liegt `ccx` im Pfad oder steht sein Ort in der Umgebungsvariable `CCX`, rechnet es den schärfsten Lastfall zur Kontrolle nach. Ohne CalculiX rechnet der eigene Löser (PARDISO, auf dem Mac Accelerate), dieselben Elemente und Randbedingungen.
 
-Im Ergebnisordner liegen STEP, STL, eine JSON mit allen Zahlen und eine HTML-Datei mit drehbarem Modell und Spannungsfarben, die ohne Internet läuft. Der Rückgabewert ist 0, wenn der Nachweis bestanden ist, sonst 1.
+Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit allen Zahlen und eine HTML-Datei mit drehbarem Modell und Spannungsfarben, die ohne Internet läuft. Der Rückgabewert ist 0, wenn der Nachweis bestanden ist, sonst 1.
+
+`--stufe entwurf` braucht für das Beispiel rund 2 Minuten auf 4 Kernen und zeigt die Richtung. `standard` und `fein` rechnen mit feineren Netzen und mehr Runden.
 
 ## Ablauf
 
@@ -23,13 +27,24 @@ Im Ergebnisordner liegen STEP, STL, eine JSON mit allen Zahlen und eine HTML-Dat
 | Straken | `haut.py: straken` | Beulen verschwinden, die mittlere Dicke bleibt |
 | Formen | `haut.py: formen` | Dicke nach Spannung, als glattes Feld auf der stehenden Fläche |
 | Kerbschleife | `kerben.py` | CalculiX misst die Oberfläche, an Kerben wächst Material nach |
-| Spitzen | `spitzen.py` | Ein adjungierter Gradient zeigt, wo Material die letzten Spitzen senkt oder erhöht. Mulden an der Bauraumgrenze werden gestreckt |
+| Umlagern | `umlage.py` | Tetraedernetz und adjungierte Rechnung: Material wandert dorthin, wo es die Spitze am stärksten senkt, bis jeder Knoten hält, auch am Bohrungsrand |
+| Spitzen (älter) | `spitzen.py` | Ein adjungierter Gradient zeigt, wo Material die letzten Spitzen senkt oder erhöht. Mulden an der Bauraumgrenze werden gestreckt |
 | CAD | `flaeche.py` | Bézier-Patches, exakte Zylinderbohrungen, STEP |
 | Nachweis | `nachweis.py` | C3D10-Netz vom CAD-Körper, mehrere Netzweiten |
 
+`ablauf.py` ruft das alles auf und leitet die Einstellungen aus Bauraumgröße, zulässiger Spannung und Stufe ab. Sehr kleine und sehr große Teile rechnet es auf Normalgröße umskaliert.
+
+## Oberfläche
+
+`app/server.py` ist ein kleiner Webserver, der nur auf 127.0.0.1 hört und jede Anfrage mit einem Sitzungsschlüssel prüft. Die Seite liegt in `app/web`, ohne Fremdbibliotheken. Jeder Rechenlauf ist ein eigener Prozess (`app/rechner.py`), Abbrechen beendet ihn sofort. Projekte liegen unter `~/Myzel`. `app/erkennen.py` findet Bohrungen, Langlöcher und offene Nuten im Bauraum, `app/pruefung.py` prüft die Eingaben, darunter ob die Lager das Teil überhaupt halten.
+
+## Fertiges Programm bauen
+
+`pip install -r paket/requirements.txt` und `python paket/bauen.py` legen ein ZIP für das eigene System nach `dist/`. Auf GitHub baut `.github/workflows/pakete.yml` Windows, macOS (Apple Silicon und Intel) und Linux und lässt jedes fertige Programm einmal komplett rechnen.
+
 ## Aufgabe beschreiben
 
-Vorlage ist `aufgaben/kragarm.json`. Einheiten: mm, N, MPa, kg/mm³. Der Bauraum kommt als STEP oder geschlossene STL und muss die Bohrungen schon enthalten. `anschluesse` kennt die Typen `lager` (alle Verschiebungen fest, Drehung um die Bohrungsachse frei), `last` und `frei`. Mit `wand` legst du die Mindestwanddicke des Auges fest. Unter `sperrzonen_loeschen` lassen sich Durchgangslöcher im Bauraum schließen, die nicht frei bleiben müssen.
+Vorlage ist `aufgaben/kragarm.json`. Einheiten: mm, N, MPa, kg/mm³. Der Bauraum kommt als STEP oder geschlossene STL und muss die Bohrungen schon enthalten. `anschluesse` kennt die Typen `lager` (alle Verschiebungen fest, Drehung um die Bohrungsachse frei), `last` und `frei`. `"dreht": false` spannt ein Lager fest ein. `sitz` ist die Bettung zwischen Bohrung und Lager in N/mm³: 50000 entspricht etwa einem 5 mm dicken Stahlring, ohne Angabe ist der Sitz starr. `fase` 0 lässt die Kante scharf, `stirn` hält den Raum über der Ringfläche frei: `[Rand, Radius, Steigung]`. Mit `wand` legst du die Mindestwanddicke des Auges fest. Unter `sperrzonen_loeschen` lassen sich Durchgangslöcher im Bauraum schließen, die nicht frei bleiben müssen.
 
 Stellschrauben stehen in `lauf.VOREINSTELLUNG` und `feinform.FEIN`, auf der Kommandozeile gehen sie als JSON hinein: `--fein '{"kerbziel": 200}'`.
 
@@ -38,6 +53,6 @@ Für deutlich niedrigere Spannungen reicht es nicht, nur `spitze` zu senken: Die
 ## Grenzen
 
 - Statik, linear-elastisch. Beulen, Ermüdung und Gießbarkeit (Entformung, Kerne) prüft das Programm nicht.
-- Bewertet wird das 99-%-Quantil der Vergleichsspannung ab 3 mm Abstand zu den Bohrungen. Die Bohrungen sind starr gekoppelt, direkt am Rand entstehen dadurch Spitzen ohne Aussage. Zusätzlich muss das Maximum in diesem Bereich unter `spitze` bleiben (Standard 350 MPa, die Streckgrenze von EN-GJS-450-18). Beide Grenzen gehören zum Werkstoff, bei anderem Material also `grenze` und `spitze` anpassen.
+- Bei starrem Sitz zählt die Spannung ab 3 mm Abstand zur Bohrung, direkt am Rand entstehen Spitzen ohne Aussage. Mit elastischem Sitz (`sitz`) zählt jeder Knoten bis an den Bohrungsrand. Zusätzlich muss das Maximum in diesem Bereich unter `spitze` bleiben (Standard 350 MPa, die Streckgrenze von EN-GJS-450-18). Beide Grenzen gehören zum Werkstoff, bei anderem Material also `grenze` und `spitze` anpassen.
 - Auf einem einzelnen groben Netz kann ein Ausreißer auftauchen. Maßgebend ist die feinste Stufe, immer mit der nächstgröberen vergleichen.
 - Glieder unter etwa 5 mm Dicke werden aufgedickt.

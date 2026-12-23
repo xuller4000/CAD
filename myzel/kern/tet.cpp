@@ -151,6 +151,40 @@ EXPORT void mz_tet_spannung(int64_t ne, const int64_t *T, const double *X, int64
     for (int64_t k = 0; k < nk; k++) if (n[k]) for (int q = 0; q < 6; q++) S[6 * k + q] /= n[k];
 }
 
+// Spitzenmaß: Summe (Vergleichsspannung / bezug)^p über alle Integrationspunkte und ihre Ableitung nach den Knotenverschiebungen.
+// gew: Gewicht je Element. Rückgabe: Summe, f (nk x 3) = Ableitung.
+EXPORT double mz_tet_spitze(int64_t ne, const int64_t *T, const double *X, int64_t nk, const double *u, const double *gew, double lam, double mu,
+                            double bezug, double p, double *f) {
+    std::fill(f, f + 3 * nk, 0.0);
+    std::vector<double> F(30 * ne, 0.0), J(ne, 0.0);
+    teile(ne, [&](int64_t a0, int64_t b0) {
+        for (int64_t e = a0; e < b0; e++) if (gew[e] > 0) {
+            const int64_t *t = T + 10 * e;
+            for (int g = 0; g < 4; g++) {
+                double D[10][3], G[3][3] = {}, s[3][3], Q[3][3];
+                ableitung(X, t, g, D);
+                for (int a = 0; a < 10; a++) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) G[i][j] += u[3 * t[a] + i] * D[a][j];
+                double q = lam * (G[0][0] + G[1][1] + G[2][2]);
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) s[i][j] = mu * (G[i][j] + G[j][i]) + (i == j ? q : 0);
+                double m = (s[0][0] + s[1][1] + s[2][2]) / 3, v = 0;
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { Q[i][j] = s[i][j] - (i == j ? m : 0); v += 1.5 * Q[i][j] * Q[i][j]; }
+                v = std::sqrt(v);
+                if (v < 1e-12) continue;
+                double w = gew[e] * std::pow(v / bezug, p);
+                J[e] += w;
+                double k = w * p / (v * v) * 1.5 * 2 * mu;          // d vm / d G = 1.5 dev / vm * 2 mu
+                for (int a = 0; a < 10; a++) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) F[30 * e + 3 * a + i] += k * Q[i][j] * D[a][j];
+            }
+        }
+    });
+    double S = 0;
+    for (int64_t e = 0; e < ne; e++) if (J[e] > 0) {
+        S += J[e];
+        for (int a = 0; a < 10; a++) for (int i = 0; i < 3; i++) f[3 * T[10 * e + a] + i] += F[30 * e + 3 * a + i];
+    }
+    return S;
+}
+
 // Je Element kleinste Jacobi-Determinante an Ecken und Integrationspunkten (bezogen aufs gerade Element) und Volumen
 EXPORT void mz_tet_guete(int64_t ne, const int64_t *T, const double *X, double *klein, double *vol) {
     teile(ne, [&](int64_t a0, int64_t b0) {

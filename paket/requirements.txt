@@ -1,0 +1,10 @@
+numpy
+scipy
+scikit-image
+trimesh
+tetgen
+cadquery-ocp-novtk>=7.8
+pypardiso; platform_machine == "x86_64" or platform_machine == "AMD64"
+ziglang; platform_system == "Windows"
+pillow
+pyinstaller

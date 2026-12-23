@@ -1,0 +1,74 @@
+name: Pakete
+# Baut das fertige Programm für Windows, macOS und Linux und lässt es auf jedem System einmal komplett rechnen.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths: ["myzel/**", "paket/**", ".github/workflows/pakete.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pakete-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bauen:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: Myzel-Windows-x64, start: Myzel/Myzel.exe }
+          - { os: macos-15, name: Myzel-macOS-AppleSilicon, start: Myzel-macOS-AppleSilicon/Myzel.app/Contents/MacOS/Myzel }
+          - { os: macos-15-intel, name: Myzel-macOS-Intel, start: Myzel-macOS-Intel/Myzel.app/Contents/MacOS/Myzel }
+          - { os: ubuntu-22.04, name: Myzel-Linux-x64, start: Myzel/Myzel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: paket/requirements.txt
+      - run: pip install -r paket/requirements.txt
+      - run: python paket/bauen.py
+      - name: Paket an einem anderen Ort auspacken
+        run: |
+          mkdir "$RUNNER_TEMP/Aus gepackt"
+          cd "$RUNNER_TEMP/Aus gepackt"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Expand-Archive '$(cygpath -w "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip")' ."
+          elif [ "$RUNNER_OS" = macOS ]; then ditto -x -k "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip" .
+          else unzip -q "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip"; fi
+          ls
+      - name: Fertiges Programm komplett rechnen lassen
+        timeout-minutes: 25
+        run: |
+          mkdir -p "$RUNNER_TEMP/test"
+          unset pythonLocation Python_ROOT_DIR Python3_ROOT_DIR PYTHONPATH
+          T="$RUNNER_TEMP/test"; [ "$RUNNER_OS" = Windows ] && T=$(cygpath -m "$T")
+          code=0; "$RUNNER_TEMP/Aus gepackt/${{ matrix.start }}" selbsttest "$T" || code=$?
+          cat "$T/selbsttest.log" || true
+          [ $code = 0 ] && grep -q "ALLES IN ORDNUNG" "$T/selbsttest.log"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ matrix.name }}.zip
+          archive: false
+          retention-days: 90
+  veroeffentlichen:
+    # Ein Tag wie v1.0.0 stellt die vier geprüften Pakete unter "Releases" zum Herunterladen bereit
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: bauen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: pakete
+          skip-decompress: true
+      - run: gh release create "$GITHUB_REF_NAME" $(find pakete -name '*.zip') --repo "$GITHUB_REPOSITORY" --title "Myzel ${GITHUB_REF_NAME#v}" --notes-file /dev/stdin <<< "ZIP für das eigene System laden, entpacken, starten. Anleitung in LIESMICH.txt."
+        env:
+          GH_TOKEN: ${{ github.token }}

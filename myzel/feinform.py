@@ -116,7 +116,9 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
         stufen.append(dict(netz=w, **e))
         bild = X, E, vm, rk
     probe = None
-    if stufen[0]["loeser"] != "CalculiX":                      # unabhängige Gegenprobe: schärfster Lastfall, gröbstes Netz
+    if stufen[0]["loeser"] != "CalculiX" and not nachweis.finde_ccx():
+        melde("Gegenprobe entfällt, CalculiX ist auf diesem Rechner nicht installiert")
+    elif stufen[0]["loeser"] != "CalculiX":                    # unabhängige Gegenprobe: schärfster Lastfall, gröbstes Netz
         i = int(np.argmax([f["max"] for f in stufen[0]["faelle"]]))
         probe = nachweis.rechne_sicher(ordner / "ccx", f"{name}_probe", m, P["netze"][0], auf, [auf.nachweise[i]], melde, "calculix")[0]
         d = abs(probe["max"] / stufen[0]["faelle"][i]["max"] - 1)
@@ -126,7 +128,7 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, gegenprobe=probe, grenze=P["grenze"],
              spitze=P["spitze"], bestanden=bool(stufen[-1]["p99"] <= P["grenze"] and stufen[-1]["max"] <= (P["spitze"] or np.inf)),
              stand=time.strftime("%Y-%m-%d %H:%M"))
-    (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float))
+    (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     return b, m, bild
 
 

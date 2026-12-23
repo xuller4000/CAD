@@ -9,3 +9,5 @@ ergebnis*/
 myzel/aufgaben/*
 !myzel/aufgaben/kragarm.json
 !myzel/aufgaben/kragarm_bauraum.stl
+build/
+dist/

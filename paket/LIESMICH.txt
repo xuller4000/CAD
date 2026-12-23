@@ -1,0 +1,18 @@
+Myzel
+=====
+
+Starten
+  Windows: ZIP entpacken (Rechtsklick, "Alle extrahieren"), dann Myzel.exe im Ordner doppelklicken.
+           Meldet sich "Der Computer wurde durch Windows geschützt": Weitere Informationen, Trotzdem ausführen.
+  macOS:   ZIP doppelklicken, Myzel.app in den Ordner Programme ziehen und öffnen.
+           Verweigert macOS den Start: Systemeinstellungen, Datenschutz & Sicherheit, ganz unten "Dennoch öffnen".
+  Linux:   ZIP entpacken, ./Myzel/Myzel starten.
+
+Die Oberfläche öffnet sich in einem eigenen Fenster (Edge oder Chrome) oder im Standardbrowser.
+Gerechnet wird nur auf diesem Rechner, es geht nichts ins Internet.
+
+Projekte und Ergebnisse liegen im Benutzerordner unter "Myzel".
+Fenster zu heißt Programm aus (nach etwa drei Minuten). Eine laufende Rechnung rechnet vorher fertig.
+
+Rechnen ohne Oberfläche:  Myzel aufgabe.json -o ergebnis --stufe standard
+Alles prüfen:             Myzel selbsttest ordner    (Protokoll in ordner/selbsttest.log)

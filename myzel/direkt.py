@@ -4,7 +4,9 @@ Bohrungen und Lastflächen hängen starr oder über eine elastische Schicht (Lag
 aus der Matrix heraus; gelöst wird einmal mit Einheitszuständen (6 am Lastpunkt, je 1 Drehung um die Lagerachse). Jeder Lastfall
 ist danach nur noch eine Überlagerung davon."""
 import ctypes as ct
+import os
 import sys
+from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
@@ -13,7 +15,14 @@ from . import kern
 from .kern import lib, zeiger
 
 _p, _i = ct.c_void_p, ct.c_int64
+if getattr(sys, "frozen", False) and "PYPARDISO_MKL_RT" not in os.environ:     # fertiges Programm: MKL liegt bei
+    for q in Path(sys._MEIPASS).rglob("*mkl_rt*"):
+        os.environ["PYPARDISO_MKL_RT"] = str(q)
+        if sys.platform == "win32":
+            os.add_dll_directory(str(q.parent))
 lib.mz_tet_matrix.argtypes = [_i, _p, _p, _i, _p, _i, _p, _i, ct.c_double, ct.c_double] + [_p] * 5
+lib.mz_tet_spitze.restype = ct.c_double
+lib.mz_tet_spitze.argtypes = [_i, _p, _p, _i, _p, _p] + [ct.c_double] * 4 + [_p]
 lib.mz_tet_spannung.argtypes = [_i, _p, _p, _i, _p, ct.c_double, ct.c_double, _p]
 if hasattr(lib, "ap_zerlege"):
     lib.ap_zerlege.restype = _p
@@ -107,90 +116,138 @@ def knotenflaeche(X, T, k):
     return A[k]
 
 
+class System:
+    """Zerlegtes Gleichungssystem eines Netzes. Alle Lastfälle greifen an denselben Flächen (an) und am selben Punkt p an.
+    Anschluss.sitz = Steifigkeit der Sitzschicht in N/mm³, None = starr."""
+
+    def __init__(self, X, T, satz, auf, an, p):
+        self.X, self.T = X, T = kern.feld(X, np.float64), kern.feld(T, np.int64)
+        lager = [a for a in auf.anschluesse if a.typ == "lager"]
+        dreht = [a for a in lager if getattr(a, "dreht", True)]
+        self.m = m = 6 + len(dreht)                             # Unbekannte: Bewegung des Lastpunkts, je Drehlager ein Winkel
+        starr, weich = [], []
+
+        def dazu(k, r, sitz):
+            if sitz:
+                weich.append((k, r, knotenflaeche(X, T, k) * sitz))
+            else:
+                starr.append((k, r))
+        for a in lager:
+            k = np.unique(satz[a.name])
+            if not len(k):
+                raise RuntimeError(f"Lager {a.name}: keine Netzknoten auf der Bohrung gefunden")
+            r = np.zeros((len(k), 3, m))
+            if a in dreht:
+                r[:, :, 6 + dreht.index(a)] = _hebel(X[k] - a.p) @ a.a
+            dazu(k, r, getattr(a, "sitz", None))
+        nach = {a.name: getattr(a, "sitz", None) or 0 for a in auf.anschluesse if hasattr(a, "name")}
+        for q in sorted({nach.get(n, 0) for n in an}):
+            k = np.unique(np.concatenate([satz[n] for n in an if nach.get(n, 0) == q]))
+            if not len(k):
+                raise RuntimeError(f"Lastfläche {an}: keine Netzknoten gefunden")
+            r = np.zeros((len(k), 3, m))
+            r[:, :, :3], r[:, :, 3:6] = np.eye(3), _hebel(X[k] - p)
+            dazu(k, r, q)
+        nr, R, vergeben, z = np.zeros(len(X), np.int64), [np.zeros((0, 3, m))], np.zeros(len(X), bool), 0
+        for k, r in starr:
+            neu = ~vergeben[k]
+            k, r = k[neu], r[neu]
+            vergeben[k] = True
+            nr[k] = -1 - np.arange(z, z + len(k))
+            z += len(k)
+            R.append(r)
+        self.R, self.fest = np.ascontiguousarray(np.concatenate(R)), vergeben
+        self.frei = frei = np.nonzero(~vergeben)[0]
+        nr[frei] = np.arange(len(frei))
+        self.nr = nr
+        N = 3 * len(frei)
+        self.E, self.nu = E, nu = auf.werkstoff["E"], auf.werkstoff["nu"]
+        self.lam, self.mu = E * nu / (1 + nu) / (1 - 2 * nu), E / 2 / (1 + nu)
+        zeile, KR, S = np.zeros(N + 1, np.int32), np.zeros((N, m)), np.zeros((m, m))
+        R1 = self.R if len(self.R) else np.zeros((1, 3, m))
+
+        def fuelle(spalte, wert):
+            lib.mz_tet_matrix(len(T), zeiger(T), zeiger(X), len(X), zeiger(nr), len(frei), zeiger(R1), m, self.lam, self.mu, zeiger(zeile),
+                              spalte, wert, zeiger(KR), zeiger(S))
+        fuelle(None, None)
+        spalte, wert = np.zeros(zeile[-1], np.int32), np.zeros(zeile[-1])
+        fuelle(zeiger(spalte), zeiger(wert))
+        K = sp.csr_matrix((wert, spalte, zeile), (N, N), copy=False)
+        K.has_sorted_indices = K.has_canonical_format = True
+        dg = K.indptr[:-1]                                      # obere Hälfte: der erste Eintrag jeder Zeile ist die Diagonale
+        for k, r, f in weich:
+            o = ~vergeben[k]                                    # Knoten, die schon starr hängen, brauchen keine Feder
+            i, r, f = nr[k[o]], r[o], f[o]
+            for c in range(3):
+                K.data[dg[3 * i + c]] += f
+                KR[3 * i + c] -= f[:, None] * r[:, c]
+            S += np.einsum("n,ncm,ncq->mq", f, r, r)
+        self.K = K
+        self.lo = Zerlegung(K, oben=True, gross=True)
+        self.Y = self.lo.solve(-KR)
+        self.rest = K @ self.Y + K.T @ self.Y - K.diagonal()[:, None] * self.Y + KR
+        if self.lo.art == "Accelerate":                         # ein Schritt Nachbesserung kostet fast nichts
+            self.Y = self.Y - self.lo.solve(self.rest)
+            self.rest = K @ self.Y + K.T @ self.Y - K.diagonal()[:, None] * self.Y + KR
+        self.rest = float(np.linalg.norm(self.rest) / np.linalg.norm(KR))
+        if not self.rest < 1e-6:
+            self.zu()
+            raise RuntimeError(f"Direktlöser: Restfehler {self.rest:.1e}, Bauteil vermutlich nicht ausreichend gelagert")
+        self.S = S + KR.T @ self.Y
+
+    def _voll(self, uf, q):
+        u = np.zeros((len(self.X), 3))
+        u[self.frei] = uf.reshape(-1, 3)
+        if len(self.R):
+            u[self.fest] = (self.R @ q)[-1 - self.nr[self.fest]]
+        return u
+
+    def verschiebung(self, last):
+        """(Knotenverschiebungen, Bewegung des Lastpunkts)."""
+        q = np.linalg.solve(self.S, np.r_[last["F"], last["M"], np.zeros(self.m - 6)])
+        return self._voll(self.Y @ q, q), q[:3]
+
+    def antwort(self, f):
+        """Verschiebungen unter beliebigen Knotenkräften f (n, 3), für die adjungierte Rechnung."""
+        ff = f[self.frei].ravel()
+        fq = self.Y.T @ ff
+        if len(self.R):
+            fq = fq + np.einsum("ncm,nc->m", self.R[-1 - self.nr[self.fest]], f[self.fest])
+        q = np.linalg.solve(self.S, fq)
+        return self._voll(self.lo.solve(ff) + self.Y @ q, q)
+
+    def spannung(self, u):
+        s = np.zeros((len(self.X), 6))
+        lib.mz_tet_spannung(len(self.T), zeiger(self.T), zeiger(self.X), len(self.X), zeiger(kern.feld(u, np.float64)), self.lam, self.mu, zeiger(s))
+        return s
+
+    def spitzengefaelle(self, u, bezug, gewicht, p=40.0):
+        """(Spitzenmaß, G): G je Knoten = relative Abnahme der Spannungsspitze je mm³ Material, das dort an der Oberfläche dazukommt.
+        Negatives G heißt: Material an dieser Stelle verschlechtert die Spitze."""
+        f = np.zeros((len(self.X), 3))
+        J = lib.mz_tet_spitze(len(self.T), zeiger(self.T), zeiger(self.X), len(self.X), zeiger(kern.feld(u, np.float64)),
+                              zeiger(kern.feld(gewicht, np.float64)), self.lam, self.mu, bezug, p, zeiger(f))
+        if J <= 0:
+            return 0.0, np.zeros(len(self.X))
+        a, b = self.spannung(u), self.spannung(self.antwort(f))
+        arbeit = ((1 + self.nu) * ((a[:, :3] * b[:, :3]).sum(1) + 2 * (a[:, 3:] * b[:, 3:]).sum(1)) - self.nu * a[:, :3].sum(1) * b[:, :3].sum(1)) / self.E
+        return J**(1 / p), arbeit / (p * J)
+
+    def zu(self):
+        self.lo.frei()
+
+
 def loese(X, T, satz, auf, lasten):
-    """Liste je Lastfall: (Knotenspannungen (n,6), Verschiebung am Lastpunkt, Restfehler). Alle Lastfälle greifen an
-    denselben Flächen und am selben Punkt an. Anschluss.sitz = Steifigkeit der Sitzschicht in N/mm³, None = starr."""
-    X, T = kern.feld(X, np.float64), kern.feld(T, np.int64)
+    """Liste je Lastfall: (Knotenspannungen (n,6), Verschiebung am Lastpunkt, Restfehler)."""
     an, p = lasten[0]["an"], lasten[0]["p"]
     if any(sorted(l["an"]) != sorted(an) or not np.allclose(l["p"], p) for l in lasten):
         raise ValueError("Lastfälle mit verschiedenen Angriffsflächen brauchen getrennte Rechnungen")
-    lager = [a for a in auf.anschluesse if a.typ == "lager"]
-    m = 6 + len(lager)
-    starr, weich = [], []
-
-    def dazu(k, r, sitz):
-        if sitz:
-            weich.append((k, r, knotenflaeche(X, T, k) * sitz))
-        else:
-            starr.append((k, r))
-    for j, a in enumerate(lager):
-        k = np.unique(satz[a.name])
-        if not len(k):
-            raise RuntimeError(f"Lager {a.name}: keine Netzknoten auf der Bohrung gefunden")
-        r = np.zeros((len(k), 3, m))
-        r[:, :, 6 + j] = _hebel(X[k] - a.p) @ a.a
-        dazu(k, r, getattr(a, "sitz", None))
-    nach = {a.name: getattr(a, "sitz", None) for a in auf.anschluesse if hasattr(a, "name")}
-    for q in sorted({nach.get(q) or 0 for q in an}):
-        k = np.unique(np.concatenate([satz[n] for n in an if (nach.get(n) or 0) == q]))
-        if not len(k):
-            raise RuntimeError(f"Lastfläche {an}: keine Netzknoten gefunden")
-        r = np.zeros((len(k), 3, m))
-        r[:, :, :3], r[:, :, 3:6] = np.eye(3), _hebel(X[k] - p)
-        dazu(k, r, q)
-    nr, R, vergeben, z = np.zeros(len(X), np.int64), [np.zeros((0, 3, m))], np.zeros(len(X), bool), 0
-    for k, r in starr:
-        neu = ~vergeben[k]
-        k, r = k[neu], r[neu]
-        vergeben[k] = True
-        nr[k] = -1 - np.arange(z, z + len(k))
-        z += len(k)
-        R.append(r)
-    R = np.ascontiguousarray(np.concatenate(R))
-    frei = np.nonzero(~vergeben)[0]
-    nr[frei] = np.arange(len(frei))
-    N = 3 * len(frei)
-    E, nu = auf.werkstoff["E"], auf.werkstoff["nu"]
-    lam, mu = E * nu / (1 + nu) / (1 - 2 * nu), E / 2 / (1 + nu)
-    zeile, KR, S = np.zeros(N + 1, np.int32), np.zeros((N, m)), np.zeros((m, m))
-    R1 = R if len(R) else np.zeros((1, 3, m))
-
-    def fuelle(spalte, wert):
-        lib.mz_tet_matrix(len(T), zeiger(T), zeiger(X), len(X), zeiger(nr), len(frei), zeiger(R1), m, lam, mu, zeiger(zeile),
-                          spalte, wert, zeiger(KR), zeiger(S))
-    fuelle(None, None)
-    spalte, wert = np.zeros(zeile[-1], np.int32), np.zeros(zeile[-1])
-    fuelle(zeiger(spalte), zeiger(wert))
-    K = sp.csr_matrix((wert, spalte, zeile), (N, N), copy=False)
-    K.has_sorted_indices = K.has_canonical_format = True
-    dg = K.indptr[:-1]                                          # obere Hälfte: der erste Eintrag jeder Zeile ist die Diagonale
-    for k, r, f in weich:
-        o = ~vergeben[k]                                        # Knoten, die schon starr hängen, brauchen keine Feder
-        i, r, f = nr[k[o]], r[o], f[o]
-        for c in range(3):
-            K.data[dg[3 * i + c]] += f
-            KR[3 * i + c] -= f[:, None] * r[:, c]
-        S += np.einsum("n,ncm,ncq->mq", f, r, r)
-    lo = Zerlegung(K, oben=True, gross=True)
+    y = System(X, T, satz, auf, an, p)
     try:
-        Y = lo.solve(-KR)
-        rest = K @ Y + K.T @ Y - K.diagonal()[:, None] * Y + KR
-        if lo.art == "Accelerate":                              # ein Schritt Nachbesserung kostet fast nichts
-            Y = Y - lo.solve(rest)
-            rest = K @ Y + K.T @ Y - K.diagonal()[:, None] * Y + KR
+        aus = []
+        for l in lasten:
+            u, uq = y.verschiebung(l)
+            aus.append((y.spannung(u), uq, y.rest))
+        return aus
     finally:
-        lo.frei()
-    rest = np.linalg.norm(rest) / np.linalg.norm(KR)
-    if not rest < 1e-6:
-        raise RuntimeError(f"Direktlöser: Restfehler {rest:.1e}, Bauteil vermutlich nicht ausreichend gelagert")
-    S = S + KR.T @ Y
-    aus = []
-    for l in lasten:
-        q = np.linalg.solve(S, np.r_[l["F"], l["M"], np.zeros(len(lager))])
-        u = np.zeros((len(X), 3))
-        u[frei] = (Y @ q).reshape(-1, 3)
-        u[vergeben] = (R @ q)[-1 - nr[vergeben]]
-        s = np.zeros((len(X), 6))
-        lib.mz_tet_spannung(len(T), zeiger(T), zeiger(X), len(X), zeiger(kern.feld(u, np.float64)), lam, mu, zeiger(s))
-        aus.append((s, q[:3], float(rest)))
-    return aus
+        y.zu()

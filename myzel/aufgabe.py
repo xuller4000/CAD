@@ -69,18 +69,19 @@ def kehl_max(a, b, r, h):
 class Anschluss:
     """Bohrung oder Langloch: Prisma um eine Strecke (Halblänge l entlang s), Achse a, Radius R, Länge L."""
 
-    def __init__(self, d, zu_lokal, drehe):
+    def __init__(self, d, zu_lokal, drehe, m=1.0):
         self.name, self.typ = d["name"], d["typ"]          # lager | last | frei
         self.p = zu_lokal(d["mitte"])
         self.a = einheit(drehe(d["achse"]))
-        self.R, self.L = float(d["radius"]), float(d["laenge"])
-        self.wand = float(d.get("wand", 6))
-        self.l = float(d.get("halblaenge", 0))
+        self.R, self.L = float(d["radius"]) / m, float(d["laenge"]) / m
+        self.wand = float(d.get("wand", 6 * m)) / m
+        self.l = float(d.get("halblaenge", 0)) / m
         self.kante = 0.45 * self.wand if self.R >= 15 else 1.5   # Außenradius des Auges
-        self.fase = float(d.get("fase", 1.0 if self.R >= 15 else 0.8))   # Einführfase; am hoch belasteten Sitz kleiner wählen
+        self.fase = float(d["fase"]) / m if d.get("fase") is not None else 1.0 if self.R >= 15 else 0.8   # Einführfase; am hoch belasteten Sitz kleiner wählen
         q = d.get("sitz")
-        self.sitz = float(q) if q else None                      # N/mm³: elastische Schicht zwischen Bohrung und Lager, None = starr
-        self.stirn = tuple(map(float, d["stirn"])) if d.get("stirn") else None    # freier Raum über der Ringfläche, siehe umlage.stirnraum
+        self.sitz = float(q) * m if q else None                      # N/mm³: elastische Schicht zwischen Bohrung und Lager, None = starr
+        self.dreht = bool(d.get("dreht", True))                  # Lager: Drehung um die Bohrungsachse frei, False = fest eingespannt
+        self.stirn = (d["stirn"][0] / m, d["stirn"][1] / m, float(d["stirn"][2])) if d.get("stirn") else None    # freier Raum über der Ringfläche, siehe umlage.stirnraum
         s = drehe(d["richtung"]) if self.l else np.cross(self.a, [0.3, 0.5, 0.81])
         self.s = einheit(s - self.a * (s @ self.a))
         self.t = np.cross(self.a, self.s)
@@ -139,17 +140,20 @@ def loch_schliessen(T, p, a, R):
 class Aufgabe:
     def __init__(self, pfad, h=2.0):
         self.pfad = Path(pfad)
-        d = self.d = json.loads(self.pfad.read_text())
+        d = self.d = json.loads(self.pfad.read_text(encoding="utf-8"))
         k = d.get("kos", {"ursprung": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]})
         self.o = np.array(k["ursprung"], float)
         z = einheit(k["z"])
         x = einheit(np.array(k["x"]) - z * (np.array(k["x"]) @ z))
         self.Q = np.array([x, np.cross(z, x), z])           # lokal = Q (global - o)
-        self.werkstoff = d["werkstoff"]
-        self.tri = (lade_netz(self.pfad.parent / d["bauraum"]) - self.o) @ self.Q.T
+        # Ähnlichkeit: sehr kleine und sehr große Teile werden auf Normalgröße gerechnet. Kräfte gehen mit dem Quadrat des Maßstabs mit,
+        # Spannungen und Masse bleiben dadurch die des wirklichen Teils. global_() rechnet auf echte Maße zurück.
+        self.m = m = float(d.get("massstab", 1))
+        self.werkstoff = {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}
+        self.tri = (lade_netz(self.pfad.parent / d["bauraum"], 0.05 * m) - self.o) @ self.Q.T / m
         for l in d.get("sperrzonen_loeschen", []):             # Angaben im lokalen KOS
-            self.tri = loch_schliessen(self.tri, np.array(l["mitte_lokal"], float), einheit(l["achse_lokal"]), float(l["radius"]))
-        self.anschluesse = [Anschluss(a, self.lokal, lambda v: self.Q @ np.asarray(v, float)) for a in d["anschluesse"]]
+            self.tri = loch_schliessen(self.tri, np.array(l["mitte_lokal"], float) / m, einheit(l["achse_lokal"]), float(l["radius"]) / m)
+        self.anschluesse = [Anschluss(a, self.lokal, lambda v: self.Q @ np.asarray(v, float), m) for a in d["anschluesse"]]
         # Bauraum ohne die Anschlussbohrungen: die Endform bekommt sie als exakte Zylinder
         self.tri_zu = self.tri
         for a in self.anschluesse:
@@ -160,18 +164,18 @@ class Aufgabe:
                 except (ValueError, KeyError, RuntimeError):      # offene Nut: bleibt Teil des Bauraums
                     pass
         dreh = np.eye(3) if d.get("lasten_im_lokalen_kos") else self.Q
-        self.lasten = [dict(name=l["name"], p=self.lokal(l["punkt"]), F=dreh @ np.array(l["kraft"], float),
-                            M=dreh @ np.array(l.get("moment", [0, 0, 0]), float), an=l["an"],
+        self.lasten = [dict(name=l["name"], p=self.lokal(l["punkt"]), F=dreh @ np.array(l["kraft"], float) / m**2,
+                            M=dreh @ np.array(l.get("moment", [0, 0, 0]), float) / m**3, an=l["an"],
                             gewicht=float(l.get("gewicht", 1)), nachweis=bool(l.get("nachweis", len(d["lasten"]) == 1)))
                        for l in d["lasten"]]
         self.nachweise = [l for l in self.lasten if l["nachweis"]] or self.lasten[:1]
         self.gitter(h)
 
     def lokal(self, p):
-        return self.Q @ (np.asarray(p, float) - self.o)
+        return self.Q @ (np.asarray(p, float) - self.o) / self.m
 
     def global_(self, X):
-        return np.asarray(X) @ self.Q + self.o
+        return np.asarray(X) * self.m @ self.Q + self.o
 
     def gitter(self, h, rand=3):
         """Knotengitter, Ursprung des lokalen KOS liegt auf einem Knoten."""
@@ -240,6 +244,11 @@ class Aufgabe:
             if a.typ != "lager":
                 continue
             r, z = a.radial(X)
+            if not a.dreht:                                      # eingespannt: der ganze Dorn hält
+                n = np.nonzero(((r < a.R - self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
+                kn.append(n)
+                k.append(np.full((len(n), 3), 10.0 * self.werkstoff["E"] * self.h))
+                continue
             n = np.nonzero(((r < 0.9 * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
             # je Gitterschicht nur der achsnächste Knoten: zwei Reihen nebeneinander würden die Drehung sperren
             q = int(np.abs(a.a).argmax())

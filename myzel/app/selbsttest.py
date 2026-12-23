@@ -1,0 +1,92 @@
+"""python -m myzel selbsttest [ordner]: prüft auf diesem Rechner Kern, Löser, Server und einen ganzen Rechenlauf wie aus der Oberfläche."""
+import json
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+
+def main(args=()):
+    try:
+        return _pruefe(args)
+    except BaseException:
+        import traceback
+        with open(Path(args[0]) / "selbsttest.log" if args else Path.home() / "myzel_selbsttest.log", "a", encoding="utf-8") as f:
+            traceback.print_exc(file=f)
+        raise
+
+
+def _pruefe(args):
+    t0 = time.time()
+    log = open(Path(args[0]) / "selbsttest.log" if args else Path.home() / "myzel_selbsttest.log", "w", encoding="utf-8", buffering=1)
+
+    def sag(s):
+        for ziel in (sys.stdout, log):                          # im Windows-Programm gibt es keine Konsole
+            if ziel:
+                print(f"{time.time() - t0:6.1f} s  {s}", file=ziel, flush=True)
+    from .. import direkt, kern
+    from . import server
+    sag(f"Rechenkern {Path(kern.lib._name).name}, Direktlöser {direkt.art() or 'SuperLU'}")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        ordner = Path(args[0]) if args else Path(tmp)
+        s = server.mach_server(ordner / "Prüf Ördner")          # Umlaute und Leerzeichen im Pfad gehören dazu
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        basis = s.adresse.split("#")[0]
+
+        def hol(weg, inhalt=None, roh=False, token=s.token):
+            d = inhalt if inhalt is None or isinstance(inhalt, bytes) else json.dumps(inhalt).encode()
+            r = urllib.request.Request(basis + "api/" + weg, d, {"X-Myzel": token})
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=300) as a:
+                b = a.read()
+            return b if roh else json.loads(b)
+        try:
+            hol("start", token="falsch")
+            raise SystemExit("FEHLER: Server lässt fremde Anfragen durch")
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+        for f in ("", "app.js", "ansicht.js", "app.css", "zeichen.svg"):
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(basis + f, timeout=20) as a:
+                assert len(a.read()) > 300, f
+        d = hol("beispiel", {})
+        p = d["projekt"]
+        assert len(p["bohrungen"]) == 3 and not [m for m in d["meldungen"] if m["art"] == "fehler"], d["meldungen"]
+        sag(f"Server und Beispiel in Ordnung, Projekt „{d['name']}“")
+        p["stufe"] = "entwurf"
+        hol("projekt", p)
+        hol("rechnen", {})
+        ab, bilder, phase = 0, 0, None
+        while True:
+            r = hol(f"stand?ab={ab}")
+            ab = r["n"]
+            for z in r["zeilen"]:
+                bilder += "vorschau" in z
+                if z.get("phase", phase) != phase:
+                    phase = z["phase"]
+                    sag(f"{100 * z['anteil']:3.0f} %  {z['phase']}")
+                if "fehler" in z:
+                    sag((s.werkstatt.pfad() / "ergebnis" / "rechnung.log").read_text(encoding="utf-8", errors="replace")[-4000:])
+                    raise SystemExit("FEHLER: " + z["fehler"])
+            if r["zustand"] != "rechnet":
+                break
+            time.sleep(0.5)
+        assert r["zustand"] == "fertig" and bilder > 3, (r["zustand"], bilder)
+        e = hol("ergebnis")["ergebnis"]
+        endungen = {Path(q["name"]).suffix for q in e["dateien"]}
+        assert endungen == {".step", ".stl", ".inp", ".html"}, endungen
+        assert 0.3 < e["masse"] < 1.5 and e["nachweis"][-1]["max"] < 2 * e["grenze"], (e["masse"], e["nachweis"][-1]["max"])
+        assert json.loads(hol("ergebnisnetz", roh=True))["s"]
+        for q in e["dateien"]:
+            assert len(hol("datei?name=" + urllib.parse.quote(q["name"]), roh=True)) == q["groesse"] > 1000
+        # die geschriebene STEP muss sich wieder öffnen lassen und dieselbe Masse haben
+        from ..ablauf import volumen
+        from ..aufgabe import lade_netz
+        masse = volumen(lade_netz(Path(e["ordner"]) / "bauteil.step")) * p["aufgabe"]["werkstoff"]["rho"]
+        assert abs(masse / e["masse"] - 1) < 0.01, (masse, e["masse"])
+        s.shutdown()
+        sag(f"Entwurf {e['masse']:.3f} kg, Spitze {e['nachweis'][-1]['max']:.0f} von {e['grenze']:.0f} MPa, STEP wieder eingelesen: {masse:.3f} kg")
+    sag("ALLES IN ORDNUNG")
+    return 0

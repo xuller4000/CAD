@@ -1,0 +1,177 @@
+// 3D-Ansicht in WebGL2, ohne Fremdbibliothek.
+const FARBE = `vec3 k(float t){const vec4 r=vec4(.13572138,4.6153926,-42.66032258,132.13108234),g=vec4(.09140261,2.19418839,4.84296658,-14.18503333),b=vec4(.1066733,12.64194608,-60.58204836,110.36276771);
+const vec2 r2=vec2(-152.94239396,59.28637943),g2=vec2(4.27729857,2.82956604),b2=vec2(-89.90310912,27.34824973);
+t=clamp(t,0.,1.);vec4 v=vec4(1,t,t*t,t*t*t);vec2 w=v.zw*v.z;return vec3(dot(v,r)+dot(w,r2),dot(v,g)+dot(w,g2),dot(v,b)+dot(w,b2));}`;
+const ECKE = `#version 300 es
+layout(location=0) in vec3 a;layout(location=1) in vec3 q;layout(location=2) in float s;
+uniform mat3 R;uniform vec3 M;uniform vec4 z;uniform float tiefe;out vec3 m;out float t;
+void main(){vec3 v=R*(a-M);m=R*q;t=s;gl_Position=vec4((v.xy+z.zw)*z.xy,-v.z*tiefe,1.);}`;
+const PIXEL = `#version 300 es
+precision highp float;in vec3 m;in float t;uniform vec4 c;uniform float smax,licht;out vec4 o;${FARBE}
+void main(){if(licht<.5){o=c;return;}
+vec3 n=normalize(m);if(!gl_FrontFacing)n=-n;
+float d=max(dot(n,normalize(vec3(.35,.55,.85))),0.),e=max(dot(n,normalize(vec3(-.8,-.1,.45))),0.),h=.5+.5*n.y,f=pow(1.-max(n.z,0.),3.);
+vec3 g=smax>0.?k(t/smax):c.rgb;o=vec4(g*(.30+.16*h+.52*d+.16*e)+vec3(.10)*f+vec3(.16)*pow(max(dot(n,normalize(vec3(.2,.35,1.))),0.),48.),c.a);}`;
+
+export const zerlege = (s, T) => new T(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
+
+function normalen(V, I) {
+  const Q = new Float32Array(V.length);
+  for (let i = 0; i < I.length; i += 3) {
+    const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3;
+    const x = V[b] - V[a], y = V[b + 1] - V[a + 1], z = V[b + 2] - V[a + 2], u = V[c] - V[a], v = V[c + 1] - V[a + 1], w = V[c + 2] - V[a + 2];
+    const p = y * w - z * v, q = z * u - x * w, r = x * v - y * u;
+    for (const k of [a, b, c]) { Q[k] += p; Q[k + 1] += q; Q[k + 2] += r; }
+  }
+  return Q;
+}
+// Kanten mit Knick über ~28 Grad behalten: harte Schattierung und Umrisslinien
+export function kantig(V, I) {
+  const n = I.length / 3, N = new Float32Array(3 * n), an = new Map(), L = [], P = new Float32Array(9 * n), Q = new Float32Array(9 * n);
+  for (let t = 0; t < n; t++) {
+    const [a, b, c] = [0, 1, 2].map(k => I[3 * t + k] * 3);
+    const x = V[b] - V[a], y = V[b + 1] - V[a + 1], z = V[b + 2] - V[a + 2], u = V[c] - V[a], v = V[c + 1] - V[a + 1], w = V[c + 2] - V[a + 2];
+    N.set([y * w - z * v, z * u - x * w, x * v - y * u], 3 * t);
+    for (let k = 0; k < 3; k++) { const i = I[3 * t + k], j = I[3 * t + (k + 1) % 3], s = i < j ? i * 16777216 + j : j * 16777216 + i; an.has(s) ? an.get(s).push(t) : an.set(s, [t]); }
+  }
+  const lg = t => Math.hypot(N[3 * t], N[3 * t + 1], N[3 * t + 2]) || 1;
+  const cos = (s, t) => (N[3 * s] * N[3 * t] + N[3 * s + 1] * N[3 * t + 1] + N[3 * s + 2] * N[3 * t + 2]) / lg(s) / lg(t);
+  for (const [s, t] of an) if (t.length == 2 && cos(t[0], t[1]) < .88) for (const i of [Math.floor(s / 16777216), s % 16777216]) L.push(V[3 * i], V[3 * i + 1], V[3 * i + 2]);
+  const um = Array.from({ length: V.length / 3 }, () => []);
+  for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) um[I[3 * t + k]].push(t);
+  for (let t = 0; t < n; t++) for (let k = 0; k < 3; k++) {
+    const i = I[3 * t + k], o = 9 * t + 3 * k; let x = 0, y = 0, z = 0;
+    for (const s of um[i]) if (s == t || cos(s, t) > .88) { x += N[3 * s]; y += N[3 * s + 1]; z += N[3 * s + 2]; }
+    P.set(V.subarray(3 * i, 3 * i + 3), o); Q.set([x, y, z], o);
+  }
+  return { P, Q, L: new Float32Array(L) };
+}
+const senk = a => { const b = Math.abs(a[2]) < .9 ? [0, 0, 1] : [1, 0, 0], u = kreuz(a, b), l = Math.hypot(...u); const s = u.map(x => x / l); return [s, kreuz(a, s)]; };
+const kreuz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+// Dreiecke eines Drehkörpers um p + z a; profil = [[z, r], ...]
+function drehkoerper(p, a, profil, n = 48, s0 = 0, zug = null) {
+  const [s, t] = senk(a), V = [], I = [];
+  for (const [z, r] of profil) for (let i = 0; i < n; i++) {
+    const w = 2 * Math.PI * i / n; let e = [0, 1, 2].map(k => r * (Math.cos(w) * s[k] + Math.sin(w) * t[k]));
+    if (zug) { const q = e[0] * zug.d[0] + e[1] * zug.d[1] + e[2] * zug.d[2]; e = e.map((x, k) => x + (q >= 0 ? 1 : -1) * zug.l * zug.d[k]); }
+    V.push(...[0, 1, 2].map(k => p[k] + z * a[k] + e[k]));
+  }
+  for (let j = 0; j + 1 < profil.length; j++) for (let i = 0; i < n; i++) { const b = j * n + i, c = j * n + (i + 1) % n; I.push(b, c, c + n, b, c + n, b + n); }
+  return { V, I };
+}
+
+export class Ansicht {
+  constructor(c, schilder) {
+    this.c = c; this.schilder = schilder; this.teile = new Map(); this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; this.M = [0, 0, 0]; this.g = 100; this.zoom = 1; this.s = [0, 0]; this.namen = []; this.waehlbar = [];
+    this.smax = 0; this.rand = { l: 0, r: 0, o: 0, u: 0 };
+    const gl = this.gl = c.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false });
+    if (!gl) throw new Error('Dieser Browser zeigt kein WebGL2. Bitte Chrome, Edge, Firefox oder Safari ab Version 15 nehmen.');
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+    const p = this.p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, ECKE)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, PIXEL)); gl.linkProgram(p);
+    this.U = Object.fromEntries(['R', 'M', 'z', 'tiefe', 'c', 'smax', 'licht'].map(k => [k, gl.getUniformLocation(p, k)]));
+    this.dreh(-.6, 0); this.dreh(0, -1.0);
+    this.maus(); new ResizeObserver(() => this.neu()).observe(c);
+  }
+  // teil: {P, Q, I?, S?, farbe, deckt, linien}
+  setze(name, t) {
+    const gl = this.gl, alt = this.teile.get(name);
+    if (alt) { gl.deleteVertexArray(alt.vao); alt.puffer.forEach(b => gl.deleteBuffer(b)); this.teile.delete(name); }
+    if (t) {
+      const vao = gl.createVertexArray(), puffer = []; gl.bindVertexArray(vao);
+      const lege = (d, i, k) => { if (!d) return; const b = gl.createBuffer(); puffer.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, k, gl.FLOAT, false, 0, 0); };
+      lege(t.P, 0, 3); lege(t.Q, 1, 3); lege(t.S, 2, 1);
+      if (t.I) { const b = gl.createBuffer(); puffer.push(b); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, t.I, gl.STATIC_DRAW); }
+      gl.bindVertexArray(null);
+      this.teile.set(name, { vao, puffer, n: t.I ? t.I.length : t.P.length / 3, indiziert: !!t.I, spannung: !!t.S, farbe: t.farbe, deckt: t.deckt ?? 1, linien: t.linien, sichtbar: t.sichtbar ?? true });
+    }
+    this.neu();
+  }
+  zeige(name, an) { const t = this.teile.get(name); if (t) { t.sichtbar = an; this.neu(); } }
+  netz(name, d, wie) { const P = zerlege(d.p, Float32Array), I = zerlege(d.i, Uint32Array); this.setze(name, { P, I, Q: normalen(P, I), S: d.s ? zerlege(d.s, Float32Array) : null, ...wie }); return { P, I }; }
+  koerper(name, liste, farbe, deckt = 1) {
+    if (!liste.length) return this.setze(name, null);
+    const V = [], I = []; for (const k of liste) { const o = V.length / 3; for (const x of k.V) V.push(x); for (const i of k.I) I.push(i + o); }
+    const h = kantig(new Float32Array(V), new Uint32Array(I)); this.setze(name, { P: h.P, Q: h.Q, farbe, deckt });
+  }
+  static zylinder(p, a, R, L, zug) { return drehkoerper(p, a, [[-L / 2, .001], [-L / 2, R], [L / 2, R], [L / 2, .001]], 56, 0, zug); }
+  static pfeil(von, nach, d) {
+    const a = nach.map((x, k) => x - von[k]), l = Math.hypot(...a), e = a.map(x => x / l), k = Math.min(4.2 * d, .5 * l);
+    return drehkoerper(von, e, [[0, .001], [0, d], [l - k, d], [l - k, 2.3 * d], [l, .001]], 28);
+  }
+  static ring(p, a, R, d, bogen = 5.2) {      // Drehpfeil um a
+    const [s, t] = senk(a), V = [], I = [], n = 40, m = 14, spitze = 6;
+    for (let i = 0; i <= n; i++) {
+      const w = bogen * i / n, r = i > n - spitze ? d * 2.6 * (n - i) / spitze + .001 : d, c = [0, 1, 2].map(k => Math.cos(w) * s[k] + Math.sin(w) * t[k]);
+      for (let j = 0; j < m; j++) { const q = 2 * Math.PI * j / m; V.push(...[0, 1, 2].map(k => p[k] + (R + r * Math.cos(q)) * c[k] + r * Math.sin(q) * a[k])); }
+    }
+    for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const b = i * m + j, c = i * m + (j + 1) % m; I.push(b, c + m, c, b, b + m, c + m); }
+    return { V, I };
+  }
+  einpassen(V) {
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < V.length; i++) { const k = i % 3; if (V[i] < lo[k]) lo[k] = V[i]; if (V[i] > hi[k]) hi[k] = V[i]; }
+    this.M = lo.map((x, k) => (x + hi[k]) / 2); this.g = Math.hypot(...hi.map((x, k) => x - lo[k])); this.box = [lo, hi]; this.mitte();
+  }
+  mitte() { this.zoom = 1; this.s = [0, 0]; this.neu(); }
+  mul(a, b) { const o = []; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) o.push(a[i] * b[j * 3] + a[i + 3] * b[j * 3 + 1] + a[i + 6] * b[j * 3 + 2]); return o; }
+  dreh(dx, dy) { const a = Math.cos(dx), b = Math.sin(dx), e = Math.cos(dy), f = Math.sin(dy); this.R = this.mul([1, 0, 0, 0, e, f, 0, -f, e], this.mul([a, 0, -b, 0, 1, 0, b, 0, a], this.R)); this.neu(); }
+  richtung(name) {
+    // Spalten: Bild der Achsen x, y, z
+    const w = { X: [0, 0, 1, 1, 0, 0, 0, 1, 0], Y: [-1, 0, 0, 0, 0, 1, 0, 1, 0], Z: [1, 0, 0, 0, 1, 0, 0, 0, 1] }[name];
+    if (w) this.R = w; else { this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; const a = Math.PI / 4, c = Math.cos(a), s = Math.sin(a), e = .62, f = Math.sqrt(1 - e * e); this.R = this.mul([1, 0, 0, 0, e, -f, 0, f, e], [c, -s, 0, s, c, 0, 0, 0, 1]); }
+    this.neu();
+  }
+  masse() {
+    const w = this.c.clientWidth || 1, h = this.c.clientHeight || 1, r = this.rand, fw = Math.max(w - r.l - r.r, 160), fh = Math.max(h - r.o - r.u, 160);
+    const k = this.zoom * 1.72 / this.g * Math.min(fw, fh * 1.25), mx = (r.l - r.r) / k, my = (r.u - r.o) / k;
+    return { w, h, k, x: k / w, y: k / h, ox: this.s[0] + mx, oy: this.s[1] + my };
+  }
+  auf(p) { const R = this.R, q = p.map((x, i) => x - this.M[i]), m = this.masse(), v = [0, 1].map(i => R[i] * q[0] + R[i + 3] * q[1] + R[i + 6] * q[2]); return [m.w * (.5 + .5 * (v[0] + m.ox) * m.x), m.h * (.5 - .5 * (v[1] + m.oy) * m.y)]; }
+  strahl(x, y) {
+    const m = this.masse(), R = this.R, u = (2 * x / m.w - 1) / m.x - m.ox, v = (1 - 2 * y / m.h) / m.y - m.oy, w = 2 * this.g;
+    return { p: [0, 1, 2].map(i => this.M[i] + R[3 * i] * u + R[3 * i + 1] * v + R[3 * i + 2] * w), d: [0, 1, 2].map(i => -R[3 * i + 2]) };
+  }
+  // Nächste Bohrung unter dem Zeiger (Zylinder mit etwas Zugabe), index in this.waehlbar
+  treffer(x, y) {
+    const { p, d } = this.strahl(x, y); let best = -1, tb = 1e18;
+    this.waehlbar.forEach((b, i) => {
+      const a = b.achse, R = b.radius + Math.max(1, .012 * this.g), q = p.map((v, k) => v - b.mitte[k]), da = d[0] * a[0] + d[1] * a[1] + d[2] * a[2], qa = q[0] * a[0] + q[1] * a[1] + q[2] * a[2];
+      const D = d.map((v, k) => v - da * a[k]), Q = q.map((v, k) => v - qa * a[k]), A = D[0] ** 2 + D[1] ** 2 + D[2] ** 2, B = D[0] * Q[0] + D[1] * Q[1] + D[2] * Q[2], C = Q[0] ** 2 + Q[1] ** 2 + Q[2] ** 2 - R * R;
+      const pruef = t => { const z = qa + t * da, r = Math.hypot(...Q.map((v, k) => v + t * D[k])); if (Math.abs(z) <= b.laenge / 2 + .5 && r <= R * 1.001 && t < tb) { tb = t; best = i; } };
+      const di = B * B - A * C; if (A > 1e-9 && di >= 0) for (const s of [-1, 1]) pruef((-B + s * Math.sqrt(di)) / A);
+      if (Math.abs(da) > 1e-6) for (const s of [-1, 1]) pruef((s * b.laenge / 2 - qa) / da);
+    });
+    return best;
+  }
+  neu() { if (!this.soll) { this.soll = true; requestAnimationFrame(() => this.bild()); } }
+  bild() {
+    this.soll = false; const { gl, c, U } = this, d = Math.min(devicePixelRatio || 1, 2), W = Math.round(c.clientWidth * d), H = Math.round(c.clientHeight * d);
+    if (c.width != W || c.height != H) { c.width = W; c.height = H; }
+    const m = this.masse(); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(this.p); gl.enable(gl.DEPTH_TEST);
+    gl.uniformMatrix3fv(U.R, false, this.R); gl.uniform3fv(U.M, this.M); gl.uniform4f(U.z, m.x, m.y, m.ox, m.oy); gl.uniform1f(U.tiefe, 1 / (2.2 * this.g));
+    const male = t => { gl.uniform4f(U.c, ...t.farbe, t.deckt); gl.uniform1f(U.smax, t.spannung ? this.smax : 0); gl.uniform1f(U.licht, t.linien ? 0 : 1); gl.bindVertexArray(t.vao); const a = t.linien ? gl.LINES : gl.TRIANGLES; t.indiziert ? gl.drawElements(a, t.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(a, 0, t.n); };
+    const T = [...this.teile.values()].filter(t => t.sichtbar);
+    gl.disable(gl.BLEND); gl.depthMask(true); T.filter(t => t.deckt >= 1).forEach(male);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    T.filter(t => t.deckt < 1 && !t.linien).forEach(t => { gl.enable(gl.CULL_FACE); for (const s of [gl.FRONT, gl.BACK]) { gl.cullFace(s); male(t); } gl.disable(gl.CULL_FACE); });
+    T.filter(t => t.deckt < 1 && t.linien).forEach(male); gl.depthMask(true); gl.bindVertexArray(null);
+    this.namen.forEach(n => { const [x, y] = this.auf(n.p); n.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; });
+  }
+  beschrifte(liste) { this.schilder.replaceChildren(); this.namen = liste.map(n => { const el = document.createElement('b'); el.textContent = n.text; el.className = n.art; this.schilder.append(el); return { ...n, el }; }); this.neu(); }
+  maus() {
+    const c = this.c, z = new Map(); let ab = 0, weg = 0;
+    c.onpointerdown = e => { c.setPointerCapture(e.pointerId); z.set(e.pointerId, [e.clientX, e.clientY]); ab = 0; weg = 0; };
+    const los = e => { z.delete(e.pointerId); ab = 0; };
+    c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY)); };
+    c.onpointercancel = los;
+    c.onpointermove = e => {
+      const a = z.get(e.pointerId); if (!a) { c.classList.toggle('zeigt', this.treffer(e.clientX, e.clientY) >= 0); return; }
+      const dx = e.clientX - a[0], dy = e.clientY - a[1]; weg += Math.abs(dx) + Math.abs(dy); z.set(e.pointerId, [e.clientX, e.clientY]); const m = this.masse().k / 2;
+      if (z.size == 2) { const [q, r] = [...z.values()], l = Math.hypot(q[0] - r[0], q[1] - r[1]); if (ab) this.zoom *= l / ab; ab = l; this.s[0] += dx / 2 / m; this.s[1] -= dy / 2 / m; this.neu(); }
+      else if (e.buttons == 2 || e.buttons == 4 || e.shiftKey) { this.s[0] += dx / m; this.s[1] -= dy / m; this.neu(); }
+      else this.dreh(dx * .008, dy * .008);
+    };
+    c.oncontextmenu = e => e.preventDefault(); c.ondblclick = () => this.mitte();
+    c.addEventListener('wheel', e => { e.preventDefault(); const f = Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * .0016), z1 = Math.min(60, Math.max(.2, this.zoom * f)), m = this.masse(), u = (2 * e.clientX / m.w - 1) / m.x, v = (1 - 2 * e.clientY / m.h) / m.y, q = this.zoom / z1; this.zoom = z1; const n = this.masse(); this.s[0] += u * q - u + m.ox - n.ox; this.s[1] += v * q - v + m.oy - n.oy; this.neu(); }, { passive: false });
+  }
+}

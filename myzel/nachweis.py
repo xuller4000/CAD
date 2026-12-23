@@ -207,14 +207,20 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
             break
         kn_ = np.unique(T10[schlecht, 4:])
         X[kn_] = 0.5 * X[kn_] + 0.5 * gerade[kn_]
-    satz = {}
-    for a in auf.anschluesse:
-        r, z = a.radial(X[rk])
-        satz[a.name] = rk[(np.abs(r - a.R) < 0.02 + 0.6 * h * h / 8 / a.R) & (np.abs(z) < a.L / 2 + 0.3)]
+    satz = saetze(X, rk, h, auf)
     vol = _guete(X, T10)[1]                                     # Volumen der gekrümmten Elemente
     melde(f"C3D10-Netz h={h}: {len(X)} Knoten, {len(T)} Elemente, kleinstes Volumen {vol.min():.1e} mm3, "
           + ", ".join(f"{k} {len(v)}" for k, v in satz.items()))
     return X, T10, satz, vol, rk
+
+
+def saetze(X, rk, h, auf):
+    """Je Anschluss die Randknoten auf seiner Mantelfläche."""
+    satz = {}
+    for a in auf.anschluesse:
+        r, z = a.radial(X[rk])
+        satz[a.name] = rk[(np.abs(r - a.R) < 0.02 + 0.6 * h * h / 8 / a.R) & (np.abs(z) < a.L / 2 + 0.3)]
+    return satz
 
 
 def _guete(X, T):
@@ -281,7 +287,7 @@ def schreibe_inp(pfad, X, T, satz, auf, last):
         if a is not None:
             # Drehung nur um die Bohrungsachse: örtliche 1-Achse des Drehknotens = Achse, auch wenn sie schräg liegt
             z += [f"*TRANSFORM, NSET=D{name}, TYPE=R", ",".join("%.13g" % c for c in (*a.a, *a.s))]
-            rand += [f"{ref},1,3", f"{ref + 1},2,3"]
+            rand += [f"{ref},1,3", f"{ref + 1},{2 if a.dreht else 1},3"]
         refs[name] = ref
     if "LASTB" in refs:                                         # starre und elastische Lastflächen folgen demselben Punkt
         z.append("*EQUATION")
@@ -295,13 +301,13 @@ def schreibe_inp(pfad, X, T, satz, auf, last):
         if a.typ == "lager":
             z += [f"*NODE PRINT, NSET=R{a.name}", "RF"]
     z += ["*NODE PRINT, NSET=RLAST", "U", "*END STEP"]
-    Path(pfad).write_text("\n".join(z) + "\n")
+    Path(pfad).write_text("\n".join(z) + "\n", encoding="utf-8")
     return refs
 
 
 def lies_frd(pfad, name, n):
     aus, an = [], False
-    for l in open(pfad):
+    for l in open(pfad, encoding="ascii", errors="replace"):
         if l.startswith(" -4"):
             an = l[5:13].strip() == name
         elif l.startswith(" -3"):
@@ -311,9 +317,13 @@ def lies_frd(pfad, name, n):
     return np.array(aus)
 
 
+def finde_ccx():
+    return os.environ.get("CCX") or shutil.which("ccx") or shutil.which("ccx_dynamic")
+
+
 def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
     """Ein Lastfall mit CalculiX: (Knotenspannungen, Verschiebung am Lastpunkt, Lagerkräfte, Gleichgewichtsfehler)."""
-    ccx = os.environ.get("CCX") or shutil.which("ccx") or shutil.which("ccx_dynamic")
+    ccx = finde_ccx()
     if not ccx:
         raise RuntimeError("CalculiX (ccx) nicht gefunden; Pfad in der Umgebungsvariable CCX angeben")
     ordner = Path(ordner)
@@ -333,7 +343,7 @@ def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
     k = S[:, 0].astype(int) - 1
     ok = k < len(X)
     s[k[ok]] = S[ok, 1:]
-    dat = (ordner / f"{name}.dat").read_text()
+    dat = (ordner / f"{name}.dat").read_text(encoding="ascii", errors="replace")
     zahl = [[float(v) for v in l.split()] for l in dat.splitlines() if re.match(r"^\s+\d+\s+[-\d.]", l)]
     lager = [a.name for a in auf.anschluesse if a.typ == "lager"]
     RF = {n: np.array(z[1:4]) for n, z in zip(lager, zahl)}
@@ -364,7 +374,7 @@ def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, 
     """Alle Lastfälle auf einem Netz. Rückgabe: Kennwerte (Einhüllende und je Fall), größte Vergleichsspannung je Knoten."""
     from . import direkt
     from .kern import mises
-    schnell = loeser == "direkt" or loeser == "auto" and direkt.vorhanden()
+    schnell = loeser == "direkt" or loeser == "auto" and (direkt.vorhanden() or not finde_ccx())
     if schnell:
         roh = [(s, u, None, f) for s, u, f in direkt.loese(X, T, satz, auf, lasten)]
     else:
@@ -375,7 +385,7 @@ def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, 
         huelle = np.maximum(huelle, vm)
         faelle.append(dict(name=l["name"], kraft=np.asarray(l["F"]).tolist(), u=float(np.linalg.norm(u)), u_vektor=np.asarray(u).tolist(), **auswerten(X, T, vol, auf, vm),
                            reaktionen=None if RF is None else {k: v.tolist() for k, v in RF.items()}, fehler=fehler))
-    aus = dict(loeser=direkt.art() if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
+    aus = dict(loeser=(direkt.art() or "SuperLU") if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
                u=max(f["u"] for f in faelle), **auswerten(X, T, vol, auf, huelle), faelle=faelle)
     melde(f"{aus['loeser']} {name}: {aus['masse']:.3f} kg  u {aus['u']:.2f} mm  P99 {aus['p99']:.0f}  P99,9 {aus['p999']:.0f}  "
           f"max {aus['max']:.0f} MPa bei {np.round(aus['ort']).astype(int).tolist()}"

@@ -486,7 +486,7 @@ def in_ursprung(K, auf):
     """Lokales KOS -> KOS der Bauraumdatei."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
-    M, o = auf.Q.T, auf.o
+    M, o = auf.Q.T * auf.m, auf.o
     t = gp_Trsf()
     t.SetValues(*[float(v) for r in range(3) for v in (*M[r], o[r])])
     return BRepBuilderAPI_Transform(K, t, True).Shape()

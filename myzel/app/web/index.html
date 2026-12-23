@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Myzel</title>
+<link rel="icon" href="zeichen.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="leer">
+<canvas id="bild" aria-label="3D-Ansicht: ziehen dreht, Umschalt oder rechte Taste verschiebt, Mausrad zoomt"></canvas>
+<div id="schilder" aria-hidden="true"></div>
+
+<header>
+  <button id="heim" class="marke" title="Projekte"><img src="zeichen.svg" alt=""><span>Myzel</span></button>
+  <nav id="schritte" role="tablist" aria-label="Schritte"></nav>
+  <button id="los" class="knopf blau">Berechnen</button>
+</header>
+
+<main id="tafel" aria-live="polite"></main>
+
+<div id="blick" role="toolbar" aria-label="Ansicht"></div>
+<div id="skala" hidden></div>
+
+<section id="willkommen">
+  <div class="karte">
+    <img src="zeichen.svg" alt="" class="gross">
+    <h1>Leicht wachsen lassen</h1>
+    <p>Bauraum laden, Lager und Lasten setzen, rechnen. Alles bleibt auf diesem Rechner.</p>
+    <label id="ablage" tabindex="0"><input type="file" id="datei" accept=".step,.stp,.stl">
+      <strong>STEP oder STL hierher ziehen</strong><span>oder klicken und auswählen</span></label>
+    <button id="beispiel" class="knopf">Beispiel öffnen</button>
+    <div id="projekte"></div>
+  </div>
+</section>
+
+<div id="meldung" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

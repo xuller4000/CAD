@@ -73,3 +73,36 @@ def test_vernetze_lehnt_offenes_netz_ab():
 def test_selbstschnitte_findet_durchdringung():
     V = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [.2, .2, -1], [.2, .2, 1], [.4, .2, 1], [5, 5, 5], [6, 5, 5], [5, 6, 5.]])
     assert netz.selbstschnitte(V, np.array([[0, 1, 2], [3, 4, 5], [6, 7, 8]])).tolist() == [True, True, False]
+
+
+def test_spitzengefaelle_gegen_differenzen():
+    """Adjungierte Ableitung gegen Rechnung mit leicht verändertem Netz: Oberfläche außen um ein Hundertstel verschoben."""
+    _, (X, T, satz, vol, rk), auf, last = lasche(3.0)
+    for a in auf.anschluesse:
+        a.sitz = 3e4
+    gew, p = np.ones(len(T)), 8.0
+
+    def mass(X, g=False):
+        y = direkt.System(X, T, satz, auf, last["an"], last["p"])
+        u, _ = y.verschiebung(last)
+        J, G = y.spitzengefaelle(u, 100.0, gew, p)
+        y.zu()
+        return (J, G) if g else J
+    J, G = mass(X, True)
+    f = np.concatenate([T[:, [0, 2, 1]], T[:, [0, 1, 3]], T[:, [1, 2, 3]], T[:, [0, 3, 2]]])
+    m = np.concatenate([T[:, [6, 5, 4]], T[:, [4, 8, 7]], T[:, [5, 9, 8]], T[:, [7, 9, 6]]])
+    _, i, z = np.unique(np.sort(f, 1), axis=0, return_index=True, return_counts=True)
+    f, m = f[i[z == 1]], m[i[z == 1]]
+    n = np.cross(X[f[:, 1]] - X[f[:, 0]], X[f[:, 2]] - X[f[:, 0]]) / 2
+    n *= np.sign(np.einsum("ij,ij->", X[f[:, 0]], n))
+    N, A = np.zeros_like(X), np.zeros(len(X))
+    for k in range(3):
+        np.add.at(N, m[:, k], n / 3)
+        np.add.at(A, m[:, k], np.linalg.norm(n, axis=1) / 3)
+        np.add.at(N, f[:, k], n)
+    N /= np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
+    h, paare = 0.01, []
+    for x in (30, 24):                                          # Buckel an beiden Flanken neben der Lastbohrung
+        b = np.exp(-((X[:, 0] - x)**2 + (np.abs(X[:, 1]) - 14)**2) / 30) * (np.abs(X[:, 1]) > 9)
+        paare.append((np.log(mass(X + h * b[:, None] * N) / mass(X - h * b[:, None] * N)) / (2 * h), -(G * A * b).sum()))
+    assert all(ist < 0 and abs(soll / ist - 1) < 0.25 for ist, soll in paare)
