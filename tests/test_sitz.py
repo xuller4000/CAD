@@ -106,3 +106,18 @@ def test_spitzengefaelle_gegen_differenzen():
         b = np.exp(-((X[:, 0] - x)**2 + (np.abs(X[:, 1]) - 14)**2) / 30) * (np.abs(X[:, 1]) > 9)
         paare.append((np.log(mass(X + h * b[:, None] * N) / mass(X - h * b[:, None] * N)) / (2 * h), -(G * A * b).sum()))
     assert all(ist < 0 and abs(soll / ist - 1) < 0.25 for ist, soll in paare)
+
+
+def test_duenne_waende_nur_wo_es_duenn_ist():
+    """Runde und kantige dicke Stäbe bleiben frei zum Abtragen, eine dünne Rippe nicht."""
+    from myzel import umlage
+    x, y, z = np.meshgrid(np.arange(60.), np.arange(40.), np.arange(40.), indexing="ij")
+    stab = np.hypot(y - 20.3, z - 20.4) - 7.2
+    rippe = np.maximum(np.abs(x - 30) - 1.2, np.maximum(np.abs(y - 20) - 16, np.abs(z - 20) - 3))
+    haut_ = lambda g: np.abs(g) < 0.5  # noqa: E731
+    g = stab.astype(np.float32)
+    assert umlage.duenne_waende(g, 1.0, 1.6)[haut_(g)].mean() < 0.01
+    g = np.minimum(stab, rippe).astype(np.float32)
+    d = umlage.duenne_waende(g, 1.0, 1.6)
+    aussen = haut_(g) & (np.abs(y - 20) > 10)
+    assert d[aussen].mean() > 0.9 and d[haut_(g) & (np.abs(x - 30) > 8)].mean() < 0.01

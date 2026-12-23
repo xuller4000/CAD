@@ -20,12 +20,15 @@ def kerne():
     """Rechenkern für fremde Prozessoren: eine sparsame Fassung und eine mit AVX2. Welche läuft, entscheidet sich beim Start."""
     from myzel import kern
     zig = WIN and importlib.util.find_spec("ziglang")
+    ziel = REPO / "build" / "kern"                              # Windows tauscht keine geladene DLL aus, daher ein eigener Ordner
+    ziel.mkdir(parents=True, exist_ok=True)
+    lib, schnell = ziel / kern.LIB.name, ziel / kern.SCHNELL.name
     if ARM:
-        kern.bauen(kern.LIB, ["-mcpu=apple-m1"] if MAC else ["-march=armv8-a"])
-        return [kern.LIB]
-    kern.bauen(kern.LIB, ["-mcpu=x86_64_v2" if zig else "-march=x86-64-v2"])
-    kern.bauen(kern.SCHNELL, ["-mcpu=x86_64_v3" if zig else "-march=x86-64-v3"])
-    return [kern.LIB, kern.SCHNELL]
+        kern.bauen(lib, ["-mcpu=apple-m1"] if MAC else ["-march=armv8-a"])
+        return [lib]
+    kern.bauen(lib, ["-mcpu=x86_64_v2" if zig else "-march=x86-64-v2"])
+    kern.bauen(schnell, ["-mcpu=x86_64_v3" if zig else "-march=x86-64-v3"])
+    return [lib, schnell]
 
 
 def mkl():
@@ -93,9 +96,6 @@ def main():
     for m in ("matplotlib", "tkinter", "IPython", "pytest", "vtkmodules", "pyvista", "pandas", "ziglang", "PyQt5", "PyQt6", "PySide6"):
         cmd += ["--exclude-module", m]
     subprocess.run([*cmd, str(REPO / "paket" / "start.py")], check=True, cwd=REPO)
-    from myzel import kern
-    for q in (kern.LIB, kern.SCHNELL):                          # im Arbeitsordner soll wieder die Fassung für diesen Rechner entstehen
-        q.unlink(missing_ok=True)
     name = f"Myzel-{'Windows' if WIN else 'macOS' if MAC else 'Linux'}-{'AppleSilicon' if MAC and ARM else 'Intel' if MAC else 'arm64' if ARM else 'x64'}"
     inhalt = dist / ("Myzel.app" if MAC else "Myzel")
     liesmich = dist / "LIESMICH.txt"

@@ -48,11 +48,11 @@ def stirnraum(auf, X):
     return aus
 
 
-def _aufs_gitter(form, o, h, X, w):
+def _aufs_gitter(form, o, h, X, w, groesster=False):
     H = np.zeros(form, np.float32)
     k = np.round((X - o) / h).astype(int)
     ok = ((k >= 0) & (k < np.array(form))).all(1)
-    np.add.at(H, tuple(k[ok].T), w[ok].astype(np.float32))
+    (np.maximum if groesster else np.add).at(H, tuple(k[ok].T), w[ok].astype(np.float32))
     return H
 
 
@@ -118,6 +118,13 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
     return SimpleNamespace(X=X, T=T, satz=satz, masse=float(vol.sum() * auf.werkstoff["rho"]), s=s, sitze=liste, G=G)
 
 
+def duenne_waende(g, h, r):
+    """Umgebung aller Stellen, in die keine Kugel mit Radius r passt. Gezählt wird erst ab 0,6 h Tiefe: gekrümmte Oberflächen
+    verlieren beim Öffnen auf dem Gitter immer ein paar Zehntel, ohne dünn zu sein."""
+    kern_weg = (g < -0.6 * h) & (haut.oeffnen(g, h, r) > 0)
+    return kern.abstand(np.where(kern_weg, -0.5 * h, 0.5 * h).astype(np.float32), h) < r + h if kern_weg.any() else kern_weg
+
+
 def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
     """z: (g, loch, bau, o, h) wie aus endform(). Rückgabe: (g der leichtesten haltenden Form, Verlauf, gehalten)."""
     P = {**UMLAGE, **kw}
@@ -164,15 +171,17 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
         haut_ = np.abs(g[nah]) < 0.5 * h                        # Voxel auf der Oberfläche, je h² Fläche
         kann_zu, kann_weg = frei[nah] < g[nah] - 0.3, fest[nah] > g[nah] + 0.3
         if P["dicke"]:
-            duenn = (g < h) & (haut.oeffnen(g, h, P["dicke"]) > 0.3 * h)
-            kann_weg &= nd.maximum_filter(duenn.astype(np.float32), 3)[nah] < 0.5
+            kann_weg &= ~duenne_waende(g, h, P["dicke"])[nah]
         fehlt = float(np.log(smax / (P["ziel"] * grenze)))
+        # Wo es örtlich schon heiß ist, bleibt das Material, auch wenn es der Spitze anderswo nichts nützt
+        heiss = nd.maximum_filter(_aufs_gitter(g.shape, o, h, e.X, e.s, True), 2 * int(np.ceil(P["netz"] / h)) + 1)[nah] / grenze
+        schonen = np.clip((0.95 - heiss) / 0.15, 0, 1)
         brauch = np.clip(fehlt, -0.02, max(P["senken"], 0.3 * fehlt))   # weit weg vom Ziel größere Schritte
         ruhe *= np.clip(1 + 2 * (fehlt - 0.1), 1, 2)
 
         def bewegung(tau):                                      # mm je Voxel, plus = auftragen
             d = np.tanh(1.5 * np.log(np.maximum(Gn, 1e-3 * tau) / tau)) * ruhe
-            return np.where(d > 0, d * kann_zu, d * kann_weg)
+            return np.where(d > 0, d * kann_zu, d * kann_weg * np.where(Gn < -tau, 1, schonen))
         a, b = np.log(max(np.quantile(np.abs(Gn), 0.02), 1e-12)), np.log(max(np.abs(Gn).max(), 1e-11))
         for _ in range(30):                                     # Schwelle so, dass die Spitze um den gewünschten Betrag sinkt
             m = (a + b) / 2
@@ -182,7 +191,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
         plus, minus = (v * haut_)[v > 0].sum() * h * h, -(v * haut_)[v < 0].sum() * h * h
         grenzrate = P["rate"] * (g < 0).sum() * h**3
         if minus - plus > grenzrate:                            # sonst springen die Lastwege, und die Ableitung stimmt nicht mehr
-            v = np.where((v < 0) & (Gn > 0), v * (grenzrate + plus) / minus, v)
+            v = np.where(v < 0, v * (grenzrate + plus) / minus, v)
+        verlauf[-1].update(zu=plus * auf.werkstoff["rho"], weg=float(-(v * haut_)[v < 0].sum() * h * h * auf.werkstoff["rho"]), schwelle=float(np.exp(a)),
+                           kalt=float((haut_ & (Gn < np.exp(a))).sum() / haut_.sum()), gesperrt=float((haut_ & (Gn < np.exp(a)) & ~kann_weg).sum() / haut_.sum()))
         d[nah] = v
         d = nd.gaussian_filter(d, 1.5 / h)
         g = np.where(nah, g - d, g).astype(np.float32)
