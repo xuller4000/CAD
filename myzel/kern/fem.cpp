@@ -64,6 +64,14 @@ void par(int64_t n, int64_t korn, const std::function<void(int64_t, int64_t)>& f
   pool.lauf((int)teile, [&](int i) { f(n * i / teile, n * (i + 1) / teile); });
 }
 extern "C" EXPORT void mz_threads(int n) { pool.start(n); }
+extern "C" EXPORT int mz_avx2() {
+#if defined(__x86_64__) || defined(_M_X64)
+  __builtin_cpu_init();
+  return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+#else
+  return 0;
+#endif
+}
 
 // ---------------------------------------------------------------- Elementmatrix
 static void c_mat(double nu, double C[6][6]) {

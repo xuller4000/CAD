@@ -39,15 +39,9 @@ def oeffnen(f, h, r):
 
 def _netz(f, o, h, kante):
     """Gleichmäßiges Dreiecksnetz der Nullfläche."""
-    import pymeshlab as ml
     from . import flaeche
-    V, F = flaeche.dreiecke(f, o, h)
-    ms = ml.MeshSet(verbose=False)
-    ms.add_mesh(ml.Mesh(V, F))
-    ms.meshing_isotropic_explicit_remeshing(selectedonly=False, iterations=5, targetlen=ml.PureValue(kante), featuredeg=180, checksurfdist=False)
-    c = ms.current_mesh()
-    c.compact()
-    V, F = np.array(c.vertex_matrix()), np.array(c.face_matrix())
+    from .kern import netz
+    V, F = netz.vernetze(*flaeche.dreiecke(f, o, h), kante, 5, (f, o, h), fein=0.75)
     return flaeche.Feld(f, o, h).projiziere(V, 4), F
 
 

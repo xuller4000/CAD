@@ -7,14 +7,15 @@ import numpy as np
 from scipy.sparse import coo_matrix
 
 from .aufgabe import FREI
-from .kern import nd
+from .kern import nd, netz
+from .kern.netz import selbstschnitte
 
 
 class Feld:
     """Kubisch interpoliertes Abstandsfeld mit Gradient."""
 
     def __init__(self, f, o, h):
-        self.o, self.h = np.asarray(o, float), float(h)
+        self.f, self.o, self.h = np.asarray(f, np.float32), np.asarray(o, float), float(h)
         self.k = nd.spline_filter(np.clip(f, -8 * h, 8 * h))
 
     def __call__(self, X):
@@ -69,33 +70,12 @@ def euler(F):
 
 def dreiecksnetz(V, F, kante, feld=None, melde=print):
     """Gleichmäßiges Dreiecksnetz mit Kantenlänge ~kante, an dünnen Strängen feiner. Topologie bleibt erhalten."""
-    import pymeshlab as ml
     chi = euler(F)
     for faktor in (1, 0.9, 0.8, 0.7, 0.6):
         k = kante * faktor
-        ms = ml.MeshSet(verbose=False)
-        ms.add_mesh(ml.Mesh(V, F))
-        for L in (0.5 * k, k):
-            ms.meshing_isotropic_explicit_remeshing(selectedonly=False, iterations=5, targetlen=ml.PureValue(L), adaptive=L == k, checksurfdist=False)
-        m = ms.current_mesh()
-        v, f = m.vertex_matrix(), m.face_matrix().astype(np.int64)
-        if feld is not None:                                    # enge Radien brauchen kürzere Patches
-            e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-            g = feld.grad(feld.projiziere(v, 4))
-            g /= np.maximum(np.linalg.norm(g, axis=1), 1e-6)[:, None]
-            q = np.zeros(len(v))
-            np.maximum.at(q, e[:, 0], np.linalg.norm(g[e[:, 0]] - g[e[:, 1]], axis=1) / np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1).clip(0.3))
-            eng = q > 1 / 3.6
-            np.logical_or.at(eng, e[:, 0], eng[e[:, 1]])
-            ms = ml.MeshSet(verbose=False)
-            ms.add_mesh(ml.Mesh(v, f, v_scalar_array=eng.astype(float)))
-            ms.compute_selection_by_condition_per_face(condselect="q0+q1+q2 > 0.5")
-            ms.meshing_isotropic_explicit_remeshing(iterations=5, targetlen=ml.PureValue(0.6 * k), selectedonly=True, checksurfdist=False)
-            m = ms.current_mesh()
-            v, f = m.vertex_matrix(), m.face_matrix().astype(np.int64)
-        b = np.zeros(len(v), int)
-        b[f.ravel()] = 1
-        f, v = (np.cumsum(b) - 1)[f], v[b > 0]
+        g = None if feld is None else (feld.f, feld.o, feld.h)
+        v, f = netz.vernetze(V, F, 0.5 * k, 4, g)
+        v, f = netz.vernetze(v, f, k, 6, g, eng=1.0, fein=0.55)  # enge Radien brauchen kürzere Patches
         if euler(f) == chi and geschlossen(f):
             return (feld.projiziere(v, 6) if feld is not None else v), f
         melde(f"Dreiecksnetz {k:.1f} mm verworfen (Euler {euler(f)} statt {chi})")
@@ -321,15 +301,6 @@ def auswerten(B, n):
     F = (F[None] + (np.arange(len(B)) * (n + 1)**2)[:, None, None]).reshape(-1, 3)
     N = N.reshape(-1, 3)
     return P.reshape(-1, 3), F, N / np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
-
-
-def selbstschnitte(V, F):
-    """Maske der Dreiecke, die sich gegenseitig durchdringen."""
-    import pymeshlab as ml
-    ms = ml.MeshSet(verbose=False)
-    ms.add_mesh(ml.Mesh(V, F))
-    ms.compute_selection_by_self_intersections_per_face()
-    return ms.current_mesh().face_selection_array()
 
 
 def verschweissen(P, F, stellen=5):

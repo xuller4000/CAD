@@ -14,24 +14,36 @@ WIN = sys.platform == "win32"
 LIB = HIER / ("myzelkern.dll" if WIN else "myzelkern.dylib" if sys.platform == "darwin" else "myzelkern.so")
 
 
-def bauen():
-    cc = shutil.which("g++") or shutil.which("clang++")
+MAC = sys.platform == "darwin"
+SCHNELL = LIB.with_name(LIB.stem + "_avx2" + LIB.suffix)       # zweite Fassung im fertigen Programmpaket
+
+
+def bauen(ziel=LIB, befehle=None):
+    """befehle: Prozessorangabe für den Compiler, None = genau dieser Rechner."""
+    cc = shutil.which("clang++") if MAC else shutil.which("g++") or shutil.which("clang++")
     if cc:
-        cmd = [cc, "-march=native"]
+        cmd = [cc] + (["-march=native"] if befehle is None else befehle)
     else:
         try:
             import ziglang  # noqa: F401  (pip install ziglang: kompletter C++-Compiler ohne Installation)
         except ImportError:
             raise RuntimeError("Kein C++-Compiler gefunden. Abhilfe: pip install ziglang")
-        cmd = [sys.executable, "-m", "ziglang", "c++", "-mcpu=native"]
-    cmd += ["-O3", "-ffast-math", "-std=c++17", "-shared", "-Wno-psabi"] + ([] if WIN else ["-fPIC", "-pthread"])
-    tmp = LIB.with_suffix(f".{os.getpid()}.tmp")
+        cmd = [sys.executable, "-m", "ziglang", "c++"] + (["-mcpu=native"] if befehle is None else befehle)
+    cmd += ["-O3", "-ffast-math", "-std=c++17", "-shared", "-Wno-psabi"]
+    cmd += ["-static"] if WIN else ["-fPIC", "-pthread"]       # Windows: Laufzeit einbinden, sonst fehlen auf fremden Rechnern DLLs
+    cmd += ["-framework", "Accelerate", "-mmacosx-version-min=13.3"] if MAC else []
+    tmp = ziel.with_suffix(f".{os.getpid()}.tmp")
     subprocess.run(cmd + [str(q) for q in QUELLEN] + ["-o", str(tmp)], check=True)
-    os.replace(tmp, LIB)
+    os.replace(tmp, ziel)
 
 
 def _laden():
     quellen = QUELLEN + [HIER / "kern.h"]
+    if getattr(sys, "frozen", False):                          # fertiges Programm: beide Fassungen liegen bei
+        k = ct.CDLL(str(LIB))
+        if SCHNELL.exists() and k.mz_avx2():
+            k = ct.CDLL(str(SCHNELL))
+        return k
     if not LIB.exists() or LIB.stat().st_mtime < max(q.stat().st_mtime for q in quellen):
         try:
             bauen()

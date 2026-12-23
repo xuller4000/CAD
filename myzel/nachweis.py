@@ -89,8 +89,8 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
 
     Das Rechennetz entsteht aus dem Abstandsfeld des CAD-Körpers, nicht aus dem Optimierungsgitter.
     """
-    import pymeshlab as ml
     from . import flaeche
+    from .kern import netz
     if isinstance(m, tuple):                                    # direkt ein Abstandsfeld (f, Ursprung, Schrittweite)
         f, o, hf = m
     elif not hasattr(m, "cad_feld"):
@@ -112,13 +112,7 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
         return V
 
     def neu(V, F, L, n):
-        ms = ml.MeshSet(verbose=False)
-        ms.add_mesh(ml.Mesh(V, F))
-        # 180 Grad: auch entlang der Bohrungskanten dürfen Splitter verschmelzen, die Form holt die Projektion zurück
-        ms.meshing_isotropic_explicit_remeshing(selectedonly=False, iterations=n, targetlen=ml.PureValue(L), featuredeg=180, checksurfdist=False)
-        c = ms.current_mesh()
-        c.compact()
-        return np.array(c.vertex_matrix()), np.array(c.face_matrix())
+        return netz.vernetze(V, F, L, n, (f, o, hf))
 
     def schlecht(V, F):
         a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
@@ -130,7 +124,7 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
         V = F_.projiziere(V, 3)
     V = einrasten(V)
     for i in range(24):                                         # Falten und Splitter örtlich glattziehen
-        s = flaeche.selbstschnitte(V, F)
+        s = netz.selbstschnitte(V, F)
         if i < 18:
             s = s | schlecht(V, F)
         if not s.any():

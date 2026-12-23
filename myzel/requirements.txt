@@ -3,6 +3,5 @@ scipy
 scikit-image
 trimesh
 tetgen
-pymeshlab
 cadquery-ocp>=7.8
 pypardiso; platform_machine == "x86_64" or platform_machine == "AMD64"
