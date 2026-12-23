@@ -77,6 +77,7 @@ class Anschluss:
         self.wand = float(d.get("wand", 6))
         self.l = float(d.get("halblaenge", 0))
         self.kante = 0.45 * self.wand if self.R >= 15 else 1.5   # Außenradius des Auges
+        self.fase = float(d.get("fase", 1.0 if self.R >= 15 else 0.8))   # Einführfase; am hoch belasteten Sitz kleiner wählen
         s = drehe(d["richtung"]) if self.l else np.cross(self.a, [0.3, 0.5, 0.81])
         self.s = einheit(s - self.a * (s @ self.a))
         self.t = np.cross(self.a, self.s)

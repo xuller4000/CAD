@@ -464,7 +464,7 @@ def bohre(K, auf, feld=None):
             L = a.L + 2 * FREI
             werkzeug.Append(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*(a.p - a.a * L / 2)), gp_Dir(*a.a)), a.R, L).Shape())
             soll.append(a.R)
-            fase = 1.0 if a.R >= 15 else 0.8
+            fase = a.fase
             for v in (-1, 1):                                   # Kegel über die Stirnfläche hinaus, Fase genau an der Kante
                 # Steht neben dem Auge Material höher als die Stirnfläche, würde der Kegel dort eine Kerbe schneiden
                 w = np.linspace(0, 2 * np.pi, 72, endpoint=False)
