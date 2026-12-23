@@ -80,6 +80,7 @@ class Anschluss:
         self.fase = float(d.get("fase", 1.0 if self.R >= 15 else 0.8))   # Einführfase; am hoch belasteten Sitz kleiner wählen
         q = d.get("sitz")
         self.sitz = float(q) if q else None                      # N/mm³: elastische Schicht zwischen Bohrung und Lager, None = starr
+        self.stirn = tuple(map(float, d["stirn"])) if d.get("stirn") else None    # freier Raum über der Ringfläche, siehe umlage.stirnraum
         s = drehe(d["richtung"]) if self.l else np.cross(self.a, [0.3, 0.5, 0.81])
         self.s = einheit(s - self.a * (s @ self.a))
         self.t = np.cross(self.a, self.s)

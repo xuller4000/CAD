@@ -36,7 +36,7 @@ EXPORT void *ap_zerlege(int n, const int *zeile, const int *spalte, const double
     A.data = z->w.data();
     SparseSymbolicFactorOptions s{};
     s.control = SparseDefaultControl;
-    s.orderMethod = n > 3000 ? SparseOrderMETIS : SparseOrderAMD;
+    s.orderMethod = n > 3000 ? SparseOrderMetis : SparseOrderAMD;
     s.malloc = malloc;
     s.free = free;
     s.reportError = [](const char *) {};
