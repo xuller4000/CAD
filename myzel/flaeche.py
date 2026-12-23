@@ -441,7 +441,7 @@ def bohre(K, auf, feld=None):
                 w = np.linspace(0, 2 * np.pi, 72, endpoint=False)
                 ring = [a.p + v * a.a * (a.L / 2 + z) + (a.R + r) * (np.outer(np.cos(w), a.s) + np.outer(np.sin(w), a.t))
                         for r in (0.5, fase, 2 * fase, 3 * fase) for z in (0.7, 2.0, 4.0)]
-                if feld is None or feld(np.concatenate(ring)).min() < 0:
+                if fase <= 0 or feld is None or feld(np.concatenate(ring)).min() < 0:
                     continue
                 p, t = a.p + v * a.a * (a.L / 2 - fase), 4 * fase
                 werkzeug.Append(BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(*p), gp_Dir(*(v * a.a))), a.R, a.R + t, t).Shape())

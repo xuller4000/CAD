@@ -2,6 +2,7 @@
 
 Einheiten mm / N / t / MPa. Lager: Bohrung starr an Bezugspunkt, Verschiebung fest, Drehung um die Bohrungsachse frei.
 Last: Lastbohrungen und Nut starr an den Lastangriffspunkt.
+Anschlüsse mit "sitz" hängen statt starr über eine elastische Schicht (N/mm³) an ihrem Bezugspunkt, wie ein eingepresster Ring.
 """
 import ctypes as ct
 import os
@@ -231,26 +232,60 @@ def schreibe_inp(pfad, X, T, satz, auf, last):
     z += ["%d,%.13g,%.13g,%.13g" % (i + 1, *p) for i, p in enumerate(X)]
     z.append("*ELEMENT, TYPE=C3D10, ELSET=TEIL")
     z += [",".join(map(str, t)) for t in (np.c_[np.arange(len(T)), T] + 1).tolist()]
-    rand, ref = [], N + 1
+    rand = []
     vergeben = np.zeros(0, int)
 
     def nset(name, k):
         z.append(f"*NSET, NSET={name}")
         k = (np.asarray(k) + 1).tolist()
         z.extend(",".join(map(str, k[i:i + 12])) for i in range(0, len(k), 12))
-    gruppen = [(a.name, np.setdiff1d(satz[a.name], vergeben), a.p, a) for a in auf.anschluesse if a.typ == "lager"]
-    gruppen.append(("LAST", np.unique(np.concatenate([satz[k] for k in last["an"]])), last["p"], None))
-    refs = {}
-    for name, k, p, a in gruppen:
+    from .direkt import knotenflaeche
+    refs, i0, e0 = {}, N, len(T)
+    sitz = {a.name: a.sitz for a in auf.anschluesse}
+    gruppen = [(a.name, satz[a.name], a.p, a, a.sitz) for a in auf.anschluesse if a.typ == "lager"]
+    for j, q in enumerate(sorted({sitz[n] or 0 for n in last["an"]})):
+        gruppen.append(("LAST" + "B" * j, np.unique(np.concatenate([satz[n] for n in last["an"] if (sitz[n] or 0) == q])), last["p"], None, q))
+    for name, k, p, a, steif in sorted(gruppen, key=lambda g: bool(g[4])):      # starre Sitze zuerst, sie haben Vorrang
+        if steif:
+            # Zwei deckungsgleiche Hilfsknoten je Sitzknoten: einer folgt dem Bauteil (*EQUATION), einer dem Lager, dazwischen
+            # die Feder. Direkt am Bauteil würde CalculiX die Spannung null des Federelements in den Knotenwert mitteln.
+            A = knotenflaeche(X, T, k) * steif
+            k, A = k[(A > 0) & ~np.isin(k, vergeben)], A[(A > 0) & ~np.isin(k, vergeben)]
+            n = len(k)
+            for v, w_ in (("L", 1), ("T", 1 + n)):
+                z.append(f"*NODE, NSET={v}{name}")
+                z += ["%d,%.13g,%.13g,%.13g" % (i0 + w_ + j, *X[q]) for j, q in enumerate(k)]
+            z.append("*EQUATION")
+            z += ["2\n%d,%d,1.,%d,%d,-1." % (i0 + 1 + n + j, d, q + 1, d) for j, q in enumerate(k) for d in (1, 2, 3)]
+            stufe = np.round(np.log(A) * 40)                    # Steifigkeiten auf 1,3 % gebündelt, sonst ein *SPRING je Knoten
+            for g in np.unique(stufe):
+                js = np.nonzero(stufe == g)[0]
+                for d in (1, 2, 3):
+                    es = f"F{name}{d}_{int(g)}".replace("-", "M")
+                    z.append(f"*ELEMENT, TYPE=SPRING2, ELSET={es}")
+                    for j in js:
+                        e0 += 1
+                        z.append(f"{e0},{i0 + 1 + n + j},{i0 + 1 + j}")
+                    z += [f"*SPRING, ELSET={es}", f"{d},{d}", "%.6e" % A[js].mean()]
+            menge = f"L{name}"
+            i0 += 2 * n
+        else:
+            k = np.setdiff1d(k, vergeben)
+            nset(f"B{name}", k)
+            menge = f"B{name}"
+        vergeben = np.union1d(vergeben, k)
+        ref = i0 + 1
+        i0 += 2
         z += [f"*NODE, NSET=R{name}", "%d,%.9g,%.9g,%.9g" % (ref, *p), f"*NODE, NSET=D{name}", "%d,%.9g,%.9g,%.9g" % (ref + 1, *p)]
-        nset(f"B{name}", k)
-        z.append(f"*RIGID BODY, NSET=B{name}, REF NODE={ref}, ROT NODE={ref + 1}")
+        z.append(f"*RIGID BODY, NSET={menge}, REF NODE={ref}, ROT NODE={ref + 1}")
         if a is not None:
             # Drehung nur um die Bohrungsachse: örtliche 1-Achse des Drehknotens = Achse, auch wenn sie schräg liegt
             z += [f"*TRANSFORM, NSET=D{name}, TYPE=R", ",".join("%.13g" % c for c in (*a.a, *a.s))]
             rand += [f"{ref},1,3", f"{ref + 1},2,3"]
         refs[name] = ref
-        ref += 2
+    if "LASTB" in refs:                                         # starre und elastische Lastflächen folgen demselben Punkt
+        z.append("*EQUATION")
+        z += ["2\n%d,%d,1.,%d,%d,-1." % (refs["LASTB"] + q, d, refs["LAST"] + q, d) for q in (0, 1) for d in (1, 2, 3)]
     z += ["*MATERIAL, NAME=GJS", "*ELASTIC", f"{w['E']},{w['nu']}", "*SOLID SECTION, ELSET=TEIL, MATERIAL=GJS", "*BOUNDARY"] + rand
     z += ["*STEP", "*STATIC, SOLVER=ITERATIVE CHOLESKY" if N > 420000 else "*STATIC, SOLVER=SPOOLES", "*CLOAD"]
     z += [f"{refs['LAST']},{d + 1},{last['F'][d]:.9g}" for d in range(3)]
@@ -309,10 +344,13 @@ def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
 
 
 def auswerten(X, T, vol, auf, vm, abstand=3.0):
-    """Kennwerte eines Spannungsfelds, Knoten im Umkreis der starren Bohrungen ausgenommen."""
+    """Kennwerte eines Spannungsfelds. Rings um starre Sitze wächst die Spannung mit jeder Netzverfeinerung, diese Knoten zählen
+    nicht. An elastischen Sitzen zählt jeder Knoten bis an den Bohrungsrand."""
     g = np.bincount(T.ravel(), np.repeat(vol / 10, 10), len(X))      # Volumengewicht: das Quantil hängt nicht vom Netz ab
     fern = np.ones(len(X), bool)
     for a in auf.anschluesse:
+        if a.sitz:
+            continue
         r, z = a.radial(X)
         fern &= ~((r < a.R + abstand) & (np.abs(z) < a.L / 2 + abstand))
     o = np.argsort(vm[fern])
@@ -337,7 +375,7 @@ def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, 
         huelle = np.maximum(huelle, vm)
         faelle.append(dict(name=l["name"], kraft=np.asarray(l["F"]).tolist(), u=float(np.linalg.norm(u)), u_vektor=np.asarray(u).tolist(), **auswerten(X, T, vol, auf, vm),
                            reaktionen=None if RF is None else {k: v.tolist() for k, v in RF.items()}, fehler=fehler))
-    aus = dict(loeser="PARDISO" if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
+    aus = dict(loeser=direkt.art() if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
                u=max(f["u"] for f in faelle), **auswerten(X, T, vol, auf, huelle), faelle=faelle)
     melde(f"{aus['loeser']} {name}: {aus['masse']:.3f} kg  u {aus['u']:.2f} mm  P99 {aus['p99']:.0f}  P99,9 {aus['p999']:.0f}  "
           f"max {aus['max']:.0f} MPa bei {np.round(aus['ort']).astype(int).tolist()}"

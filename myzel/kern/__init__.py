@@ -35,11 +35,13 @@ def bauen(ziel=LIB, befehle=None):
     else:
         raise RuntimeError("Kein C++-Compiler gefunden. Abhilfe: pip install ziglang")
     cmd += ["-O3", "-ffast-math", "-std=c++17", "-shared", "-Wno-psabi"]
-    cmd += ["-static"] if WIN else ["-fPIC", "-pthread"]       # Windows: Laufzeit einbinden, sonst fehlen auf fremden Rechnern DLLs
+    cmd += (["-static"] if cc else []) if WIN else ["-fPIC", "-pthread"]    # GCC: Laufzeit einbinden; zig bindet sie immer ein
     cmd += ["-framework", "Accelerate", "-mmacosx-version-min=13.3"] if MAC else []
-    tmp = ziel.with_suffix(f".{os.getpid()}.tmp")
+    tmp = ziel.with_name(f"{ziel.stem}_{os.getpid()}{ziel.suffix}")
     subprocess.run(cmd + [str(q) for q in QUELLEN] + ["-o", str(tmp)], check=True)
     os.replace(tmp, ziel)
+    for e in (".pdb", ".lib", ".exp"):
+        tmp.with_suffix(e).unlink(missing_ok=True)
 
 
 def _laden():
