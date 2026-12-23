@@ -178,3 +178,33 @@ def test_abstand_parallel_gleich_seriell():
     f = (np.linalg.norm((X - [30, 24, 19]) / [1.6, 1.2, 1], axis=-1) - 12).astype(np.float32)
     a = kern.abstand(f, 1.0)
     assert all(np.array_equal(a, kern.abstand(f, 1.0)) for _ in range(5))
+
+
+def test_lagerachse_dreht_frei(tmp_path):
+    """Je Gitterschicht hält genau ein Knoten das Lager, auch wenn die Achse neben dem Gitter liegt."""
+    import json
+    d = json.loads(DEMO.read_text())
+    lager = [a for a in d["anschluesse"] if a["typ"] == "lager"]
+    for h in (4.0, 3.0, 2.0):
+        A = Aufgabe(DEMO, h)
+        kn, _ = A.lagerung()
+        for a in (a for a in A.anschluesse if a.typ == "lager"):
+            a.p = a.p + 0.3 * h * a.s                                  # Achse aus dem Raster schieben
+        kn, _ = A.lagerung()
+        P = A.punkte().reshape(-1, 3)[kn]
+        for a in (a for a in A.anschluesse if a.typ == "lager"):
+            r, z = a.radial(P)
+            z = np.round(z[np.abs(r) < h], 3)
+            assert len(z) and len(np.unique(z)) == len(z)
+    assert lager
+
+
+def test_lastplatte_ohne_beruehrung():
+    """Die starre Lastplatte darf das Bauteil nur an den Bohrungen berühren."""
+    from scipy import ndimage
+    for h in (4.0, 3.0):
+        A = Aufgabe(DEMO, h)
+        k = ndimage.binary_dilation(A.dorn, np.ones((3, 3, 3))) & A.innen
+        P = A.punkte(True)[k]
+        d = np.min([np.maximum(np.abs(a.radial(P)[0] - a.R) - 2 * h, np.abs(a.radial(P)[1]) - a.L / 2 - h) for a in A.anschluesse], 0)
+        assert (d <= 0).all()

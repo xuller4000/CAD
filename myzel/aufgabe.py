@@ -10,6 +10,7 @@ import numpy as np
 
 from . import kern
 from .kern import nd
+from scipy import ndimage
 
 
 FREI = 10.0      # Montagefreiraum vor jeder Bohrung in mm
@@ -208,8 +209,10 @@ class Aufgabe:
             r = np.min([a.radial(X)[0] - a.R for a in last], 0)
             z = last[0].koord(X)[2]
             zp = z - last[0].L / 2
-            huelle = r < 12
-            self.dorn |= huelle & (zp > h) & (zp < 4 * h) & (self.f_bau > 0.7 * h)
+            huelle = r < 17
+            nahe = ndimage.binary_dilation(self.innen, np.ones((3, 3, 3)))
+            # eine Zelle Luft ringsum: sonst hängt sich die Form an die Platte statt an die Schraubstellen
+            self.dorn |= huelle & (zp > h) & (zp < 4 * h) & (self.f_bau > 0.7 * h) & ~nahe
             for a in last:
                 self.dorn |= (a.radial(X)[0] < a.R - 0.3 * h) & (zp > -h) & (zp < 4 * h) & (self.f_bau > 0)
         self.dorn &= ~(self.innen)
@@ -233,7 +236,11 @@ class Aufgabe:
             if a.typ != "lager":
                 continue
             r, z = a.radial(X)
-            n = np.nonzero(((r < 0.75 * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
+            n = np.nonzero(((r < 0.9 * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
+            # je Gitterschicht nur der achsnächste Knoten: zwei Reihen nebeneinander würden die Drehung sperren
+            q = int(np.abs(a.a).argmax())
+            n = n[np.argsort(r.ravel()[n], kind="stable")]
+            n = np.sort(n[np.unique(np.unravel_index(n, self.nk)[q], return_index=True)[1]])
             kn.append(n)
             k.append(np.full((len(n), 3), 1e3 * self.werkstoff["E"] * self.h))
         return np.concatenate(kn), np.concatenate(k)
