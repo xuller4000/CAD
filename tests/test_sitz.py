@@ -208,13 +208,15 @@ def test_umlagern_wird_nicht_leichter_solange_es_nicht_haelt(monkeypatch):
     assert min(m[4:]) > 0.997 * m[3]                            # gegen Ende nicht mehr
 
 
-@pytest.mark.parametrize("radius", [0.0, 0.5])
-def test_freiform_bleibt_auch_an_ecken_im_bauraum(radius):
+@pytest.mark.parametrize("radius, rauschen", [(0.0, 0.0), (0.5, 0.0), (0.0, 1e-5)])
+def test_freiform_bleibt_auch_an_ecken_im_bauraum(radius, rauschen):
+    """Jede Plattform rundet etwas anders. Das Rauschen steht dafür, es hat früher schon über den Ausgang entschieden."""
     from myzel import feinform
     h, o, halb = 1.2, np.array([-6.0] * 3), np.array([27, 14, 9.5])
     X = np.stack(np.meshgrid(*[o[i] + h * np.arange(n) for i, n in enumerate((58, 34, 26))], indexing="ij"), -1)
     q = np.abs(X - halb) - halb + radius
     bau = (np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0) - radius).astype(np.float32)
+    bau += np.random.default_rng(0).normal(0, rauschen, bau.shape).astype(np.float32)
     B, Q, bericht, _ = feinform.freiform_im_bauraum(bau.copy(), bau, o, h, 6.1, lambda *_: None)
     P = flaeche.auswerten(B, 4)[0]
-    assert np.maximum(-P, P - 2 * halb).max() < 0.15 and bericht["selbstschnitte"] == 0
+    assert np.maximum(-P, P - 2 * halb).max() < 0.1 and bericht["selbstschnitte"] == 0

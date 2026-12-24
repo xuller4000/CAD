@@ -144,17 +144,27 @@ def _nachstraken(auf, z, staerke, melde):
 
 
 def freiform_im_bauraum(g, bau, o, h, kante, melde=print):
-    """Freiformflächen über die Form legen. An scharfen Ecken des Bauraums schwingen sie über, dann werden dessen Kanten gerundet."""
+    """Freiformflächen über die Form legen. An scharfen Ecken des Bauraums schwingen sie über. Dann werden dessen Kanten gerundet, und wo
+    danach noch etwas übersteht, rückt die Wand örtlich um genau dieses Maß nach innen."""
     from . import flaeche
-    for rund in (0, 2.0, 3.0):
-        G = flaeche.bohrfeld(kern.abstand(np.maximum(g, haut.oeffnen(bau, h, rund)).astype(np.float32), h) if rund else g, h)
+    beste, vor = None, np.zeros(g.shape, np.float32)
+    for rund in (0, 2.0, 2.0, 3.0, 3.0):
+        G = flaeche.bohrfeld(kern.abstand(np.maximum(g, haut.oeffnen(bau, h, rund) + vor).astype(np.float32), h) if rund else g, h)
         V, F = flaeche.dreiecke(G, o, h)
         B, Q, bericht = flaeche.freiform(V, F, flaeche.Feld(G, o, h), kante, melde=melde)
-        ueber = float(ndimage.map_coordinates(bau, ((flaeche.auswerten(B, 4)[0] - o) / h).T, order=1, mode="nearest").max())
-        if ueber < 0.12:
+        p = (flaeche.auswerten(B, 4)[0].reshape(-1, 3) - o) / h
+        u = ndimage.map_coordinates(bau, p.T, order=1, mode="nearest")
+        ueber = float(u.max())
+        if beste is None or (bericht["selbstschnitte"], ueber) < beste[0]:
+            beste = (bericht["selbstschnitte"], ueber), (B, Q, bericht, G)
+        if ueber < 0.1:
             break
         melde(f"Fläche steht {ueber:.2f} mm aus dem Bauraum, dessen Kanten werden gerundet")
-    return B, Q, bericht, G
+        if rund:
+            k, d = tuple(np.clip(np.rint(p[u > 0.03]).astype(int), 0, np.array(g.shape) - 1).T), np.zeros(g.shape, np.float32)
+            np.maximum.at(d, k, u[u > 0.03].astype(np.float32))
+            vor += nd.gaussian_filter(nd.maximum_filter(d, 2 * int(np.ceil(0.6 * kante / h)) + 1), 1.5 / h).astype(np.float32)
+    return beste[1]
 
 
 def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):

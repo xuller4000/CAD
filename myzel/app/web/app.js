@@ -351,9 +351,9 @@ function daumen() {
   if (S.start?.mac) kopfzeile();
 }
 // Am Mac sind Kopfzeile und Titelleiste eins: wo kein Knopf ist, lässt sich das Fenster ziehen
-let kopf = '', kopfuhr = null;
+let kopf = '', kopfuhr = null, meldet = false;
 window.vollbild = v => { document.body.classList.toggle('voll', v); if (S.P) daumen(); kopfzeile(); };      // ruft das Mac-Fenster: im Vollbild fehlen die drei Knöpfe
-function kopfzeile() { const r = [...document.querySelectorAll('header>*')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => [Math.floor(r.left), Math.ceil(r.right)]), t = JSON.stringify(r); if (t != kopf) { kopf = t; hol('kopf', { belegt: r }).catch(() => 0); } }
+async function kopfzeile() { if (meldet) return; const r = [...document.querySelectorAll('header>*')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => [Math.floor(r.left), Math.ceil(r.right)]), t = JSON.stringify(r); if (t == kopf) return; meldet = true; try { await hol('kopf', { belegt: r }); kopf = t; } catch { } meldet = false; }      // immer nur eine Meldung unterwegs, sonst überholt eine alte die neue
 let gemalt;
 function male() {
   const t = $('#tafel'), y = t.scrollTop, stellen = () => [...t.querySelectorAll('input,select,button,a')], alt = document.activeElement, nr = gemalt == S.schritt ? stellen().indexOf(alt) : -1;

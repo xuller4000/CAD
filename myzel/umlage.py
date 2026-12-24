@@ -269,6 +269,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             g = V.formen(g, h, frei, fest, zp, rund)
         return kern.abstand(_groesstes(g), h)
     zp = V.teilung(g, h)                                        # die Teilung der Form bleibt ab hier, wo sie ist
+    i, letzte, lam, luft = 0, P["runden"] - 1, 0.0, 0.0
     t0, verlauf, beste, grund = time.time(), [], None, np.full(g.shape, 99, np.float32)
     g = sauber(g, dick=not V.frei)
     if not ganz(g):
@@ -276,7 +277,6 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if not ganz(g):
             melde("Umlagern: ein Auge hängt nur über einen dünnen Hals am Bauteil")
             voxel = {}
-    i, letzte, lam = 0, P["runden"] - 1, 0.0
     while True:
         # Weit weg von der Knickgrenze genügt es, jede vierte Runde nachzusehen: so schnell ändert sich die Form nicht
         knick = 1.02 * P["knicken"] if P["knicken"] and (lam < 2 * P["knicken"] or i % 4 == 0 or i == letzte) else 0.0
@@ -313,7 +313,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             duenn = duenne_waende(g, h, P["dicke"])
             kann_weg &= ~duenn[nah]
             grund = np.where(duenn & (grund > 50), g, grund)    # feste Vergleichslage, sonst wächst ein Steg mit jedem Glättungsrauschen
-        fehlt = float(np.log(smax / (P["ziel"] * grenze)))
+        # Dicht über der Grenze streut die Spitze von Netz zu Netz um ein paar Prozent. Wer da hängen bleibt, muss etwas tiefer zielen
+        luft = 0.5 * luft if haelt else min(luft + 0.012, 0.07) if i > 4 and smax < 1.1 * grenze else luft
+        fehlt = float(np.log(smax / ((P["ziel"] - luft) * grenze)))
         # Wo es örtlich schon heiß ist, bleibt das Material, auch wenn es der Spitze anderswo nichts nützt
         heiss = nd.maximum_filter(_aufs_gitter(g.shape, o, h, e.X, e.s, True), 2 * int(np.ceil(P["netz"] / h)) + 1)[nah] / grenze
         if V.zwang == "zug" and smax > grenze:                  # Das Auffüllen der Säulen macht Gabeln in der Draufsicht enger. Wo es dort zu heiß wird, wächst der Kehlradius

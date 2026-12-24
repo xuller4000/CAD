@@ -166,3 +166,13 @@ def test_alte_aufgaben_bleiben_frei(tmp_path):
     assert A.verfahren.frei and A.ermuedung is None and A.knicken == 0 and A.verfahren.dicke(2.4) == 2.4
     g = np.zeros(3)
     assert A.verfahren.formen(g, 1, None) is g and A.verfahren.dichte(g, None)[0] is g
+
+
+def test_schneide_faellt_weg():
+    """Ein liegender Keil verliert nur die Spitze, die dünner als t ist. Dickere Bereiche bleiben, wie sie sind."""
+    x, y, z = np.moveaxis(Z, -1, 0)
+    keil = np.maximum.reduce([np.abs(y) - 15, np.abs(z) - (15 - 0.5 * (x + 25)), -(x + 25)]).astype(np.float32)      # Dicke 30 bei x=-25, null bei x=5
+    g = F.stumpf(keil, h, 2, 8.0)
+    dicke = lambda f: (f[:, 25] < 0).sum(-1) * h  # noqa: E731
+    vorher, nachher = dicke(keil), dicke(g)
+    assert (nachher[vorher < 7] == 0).all() and (nachher[vorher > 11] == vorher[vorher > 11]).all() and luecken(g, 2) == 0
