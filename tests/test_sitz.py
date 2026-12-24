@@ -121,3 +121,31 @@ def test_duenne_waende_nur_wo_es_duenn_ist():
     d = umlage.duenne_waende(g, 1.0, 1.6)
     aussen = haut_(g) & (np.abs(y - 20) > 10)
     assert d[aussen].mean() > 0.9 and d[haut_(g) & (np.abs(x - 30) > 8)].mean() < 0.01
+
+
+def test_glaetten_haelt_das_volumen():
+    """Glätten darf die Masse nicht wandern lassen, weder an dünnen Stäben noch an Platten."""
+    from myzel.umlage import glaetten
+    h = 1.0
+    x, y, z = np.meshgrid(*[np.arange(-20, 21.0)] * 3, indexing="ij")
+    g = np.minimum(np.hypot(x, y) - 3.0, np.abs(z) - 2.5).astype(np.float32)
+    v = [float(np.clip(0.5 - f / h, 0, 1).sum()) for f in (g, glaetten(g, 1.0, h))]
+    assert abs(v[1] / v[0] - 1) < 0.003
+
+
+def test_umlagern_nimmt_ab_solange_luft_ist():
+    """Weit unter der Grenze muss jede Runde Masse kosten, und alle Augen bleiben dran."""
+    from pathlib import Path
+    from myzel import umlage
+    from myzel.aufgabe import Aufgabe, weich_max, weich_min
+    from myzel.kern import abstand, nd, netzabstand
+    A = Aufgabe(Path(__file__).parents[1] / "myzel/aufgaben/kragarm.json", 6.0)
+    h, o = 1.8, A.tri.reshape(-1, 3).min(0) - 10
+    n = tuple(int(v) for v in np.ceil((A.tri.reshape(-1, 3).max(0) + 10 - o) / h))
+    bau = abstand(netzabstand(A.tri, n, o, h, 6 * h), h)
+    loch = umlage.bohrungen(A, n, o, h)
+    g = weich_min(bau + 6, weich_max(A.formfelder(nd.Gitter(o, h, n))[0], bau, 1.0), 2.0).astype(np.float32)
+    _, v, haelt = umlage.umlagern(A, (g, loch, bau, o, h), 350.0, melde=print, runden=4, netz=5.0, sitze=((1.0, 1.0),), rate=0.02)
+    m = [q["masse"] for q in v]
+    assert haelt and m[-1] < 0.96 * m[0]
+    assert all(b < a + 1e-6 for a, b in zip(m, m[1:]))

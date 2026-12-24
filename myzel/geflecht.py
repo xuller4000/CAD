@@ -137,7 +137,11 @@ def keimen(auf, statik, n_keime=130, abstand=9.0, ds=3.0, saat=0, r0=3.0, rmax=4
     K = auf.g0 + (rand + 0.5) * auf.h
     w = np.sqrt(np.clip(vm[tuple(rand.T)] / ref, 0.2, 4))
     if dichte is not None:
-        rand = np.argwhere((np.abs(df) < 0.8 * auf.h) & innen & (auf.f_bau < -r0) & (dg > 0.03))
+        saum = (np.abs(df) < 0.8 * auf.h) & innen
+        for frei in ((auf.f_bau < -r0) & (dg > 0.03), auf.f_bau < -0.5 * r0, innen):    # enger Bauraum: weniger wählerisch
+            rand = np.argwhere(saum & frei)
+            if len(rand):
+                break
         K, w = auf.g0 + (rand + 0.5) * auf.h, np.ones(len(rand))
     i = int(np.argmax(w))
     d = np.linalg.norm(K - K[i], axis=1)
@@ -167,7 +171,7 @@ def keimen(auf, statik, n_keime=130, abstand=9.0, ds=3.0, saat=0, r0=3.0, rmax=4
             i = int(np.argmax(d > sporen * abstand))
             neu.append(kand[i])
             d = np.minimum(d, np.linalg.norm(kand - kand[i], axis=1))
-        neu = np.array(neu)
+        neu = np.array(neu).reshape(-1, 3)
         w_, V_ = np.linalg.eigh(T[zelle(neu)])
         o_ = np.argsort(-np.abs(w_), 1)
         for q, x in enumerate(neu):

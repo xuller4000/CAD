@@ -13,7 +13,7 @@ from .lauf import VOREINSTELLUNG, endform, lauf
 
 # raster: Faktor auf alle Gitterweiten, danach Rundenzahlen
 STUFEN = dict(
-    entwurf=dict(raster=1.5, grob=dict(optimum=18, anpassung=8, haut=5, runden=2, haut_fein=8), schritte=5, ziele=1, kerbrunden=2, umlage=10, netze=1),
+    entwurf=dict(raster=1.5, grob=dict(optimum=18, anpassung=8, haut=5, runden=2, haut_fein=8), schritte=5, ziele=1, kerbrunden=2, umlage=14, netze=1),
     standard=dict(raster=1.15, grob=dict(optimum=26, anpassung=14, haut=7, runden=3, haut_fein=16), schritte=8, ziele=2, kerbrunden=4, umlage=14, netze=2),
     fein=dict(raster=1.0, grob={}, schritte=9, ziele=2, kerbrunden=6, umlage=30, netze=2),
 )
@@ -69,6 +69,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     phase("Oberfläche straken", 0.57)
     z = feinform.nachstraken(B, endform(B, f, voll["h_form"], 5.0, 0), melde=melde)
     zeige = lambda g: vorschau(np.maximum(np.asarray(g, np.float32), -umlage.bohrungen(B, g.shape, z[3], float(z[4]))), z[3], float(z[4]), B)  # noqa: E731
+    z = umlage.anbinden(B, z, melde=melde)
     zeige(z[0])
     phase("Kerben ausheilen", 0.60)
     g, kerben, _ = kerbwachstum(B, *z, fein["kerbziel"], fein["kerbrunden"], ordner=str(ordner / "ccx"), melde=melde)

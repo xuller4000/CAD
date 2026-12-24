@@ -414,8 +414,19 @@ def koerper(B, Q):
     return K
 
 
-def bohre(K, auf, feld=None):
-    """Exakte Zylinderbohrungen, alle in einem Schnitt. Kontrolle über die Zahl der Zylinderflächen."""
+def bohre(K, auf, feld=None, melde=lambda *_: None):
+    """Exakte Zylinderbohrungen, alle in einem Schnitt. Kontrolle über die Zahl der Zylinderflächen. Fällt die Nahtlinie eines
+    Zylinders auf eine Patchkante, verliert der CAD-Kern manchmal eine Bohrung; dann mit gedrehter Naht noch einmal."""
+    for naht, unscharf in ((0.0, 0), (0.37, 0), (1.13, 0), (2.31, 1e-5), (0.71, 1e-4)):
+        try:
+            return _bohre(K, auf, feld, naht, unscharf)
+        except RuntimeError as e:
+            fehler = e
+            melde(f"{e}, neuer Versuch mit gedrehter Naht")
+    raise fehler
+
+
+def _bohre(K, auf, feld, naht, unscharf):
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
@@ -428,13 +439,25 @@ def bohre(K, auf, feld=None):
         from OCP.collections import List_TopoDS_Shape as Liste
     except ImportError:
         from OCP.TopTools import TopTools_ListOfShape as Liste
-    teil, werkzeug, soll = Liste(), Liste(), []
+    teil, werkzeug, soll, offen = Liste(), Liste(), [], []
+
+    def lage(p, a, v=1):
+        return gp_Ax2(gp_Pnt(*p), gp_Dir(*(v * a.a)), gp_Dir(*(np.cos(naht) * a.s + np.sin(naht) * a.t)))
     teil.Append(K)
     for a in auf.anschluesse:
         if a.rund:
             L = a.L + 2 * FREI
-            werkzeug.Append(BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*(a.p - a.a * L / 2)), gp_Dir(*a.a)), a.R, L).Shape())
-            soll.append(a.R)
+            if a.typ == "frei" and feld is not None:             # freizuhaltendes Loch: vielleicht steht dort gar kein Material
+                w = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+                rund = np.outer(np.cos(w), a.s) + np.outer(np.sin(w), a.t)
+                nah = [feld(a.p + a.a * z + (a.R + 0.3) * rund) for z in np.linspace(-0.5, 0.5, 9) * a.L]
+                if np.min(nah) > 0:
+                    continue
+            werkzeug.Append(BRepPrimAPI_MakeCylinder(lage(a.p - a.a * L / 2, a), a.R, L).Shape())
+            if a.typ != "frei":                                  # frei gehaltene Löcher dürfen angeschnitten sein, die zählen nicht
+                soll.append(round(a.R, 6))
+            else:
+                offen.append(round(a.R, 6))
             fase = a.fase
             for v in (-1, 1):                                   # Kegel über die Stirnfläche hinaus, Fase genau an der Kante
                 # Steht neben dem Auge Material höher als die Stirnfläche, würde der Kegel dort eine Kerbe schneiden
@@ -444,11 +467,13 @@ def bohre(K, auf, feld=None):
                 if fase <= 0 or feld is None or feld(np.concatenate(ring)).min() < 0:
                     continue
                 p, t = a.p + v * a.a * (a.L / 2 - fase), 4 * fase
-                werkzeug.Append(BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(*p), gp_Dir(*(v * a.a))), a.R, a.R + t, t).Shape())
+                werkzeug.Append(BRepPrimAPI_MakeCone(lage(p, a, v), a.R, a.R + t, t).Shape())
     s = BRepAlgoAPI_Cut()
     s.SetArguments(teil)
     s.SetTools(werkzeug)
     s.SetRunParallel(True)
+    if unscharf:
+        s.SetFuzzyValue(unscharf)
     s.Build()
     if not s.IsDone():
         raise RuntimeError("Bohrungen nicht schneidbar")
@@ -459,7 +484,8 @@ def bohre(K, auf, feld=None):
         if f.GetType() == GeomAbs_SurfaceType.GeomAbs_Cylinder:
             ist.append(f.Cylinder().Radius())
         x.Next()
-    if sorted(np.round(ist, 6)) != sorted(np.round(soll, 6)):
+    ist = [round(r, 6) for r in ist]
+    if any(ist.count(r) < soll.count(r) or ist.count(r) > soll.count(r) and r not in offen for r in {*ist, *soll}):
         raise RuntimeError(f"Bohrungen unvollständig: {sorted(ist)} statt {sorted(soll)}")
     return K
 

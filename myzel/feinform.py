@@ -99,7 +99,7 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     G = flaeche.bohrfeld(g, h)
     V, F = flaeche.dreiecke(G, o, h)
     B, Q, bericht = flaeche.freiform(V, F, flaeche.Feld(G, o, h), P["kante"], melde=melde)
-    K = flaeche.bohre(flaeche.koerper(B, Q), auf, flaeche.Feld(G, o, h))
+    K = flaeche.bohre(flaeche.koerper(B, Q), auf, flaeche.Feld(G, o, h), melde)
     k = flaeche.pruefe_koerper(K)
     if not k["gueltig"] or k["koerper"] != 1:
         raise RuntimeError(f"CAD-Körper ungültig: {k}")

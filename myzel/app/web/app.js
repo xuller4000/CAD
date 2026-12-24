@@ -69,8 +69,9 @@ const abstand = (p, q) => Math.hypot(...p.map((x, k) => x - q[k]));
 const anschlussZu = b => auf().anschluesse.find(a => abstand(a.mitte, b.mitte) < .5 * Math.max(b.radius, .3 * b.laenge) && Math.abs(a.radius / b.radius - 1) < .1);
 const bohrungZu = a => S.P.bohrungen.find(b => anschlussZu(b) === a);
 function freierName(b) { const n = auf().anschluesse.map(a => a.name); let i = 1; while (n.includes(`${b} ${i}`)) i++; return `${b} ${i}`; }
+const wandVon = b => Math.max(1, Math.round(Math.min(6, .4 * b.radius + 1.5) * 2) / 2);
 function anlegen(b, typ) {
-  const a = { name: freierName({ lager: 'Lager', last: 'Last', frei: 'Bohrung' }[typ]), typ, mitte: [...b.mitte], achse: [...b.achse], radius: b.radius, laenge: b.laenge, wand: Math.max(1, Math.round(Math.min(6, .4 * b.radius + 1.5) * 2) / 2) };
+  const a = { name: freierName({ lager: 'Lager', last: 'Last', frei: 'Bohrung' }[typ]), typ, mitte: [...b.mitte], achse: [...b.achse], radius: b.radius, laenge: b.laenge, wand: typ == 'frei' ? 0 : wandVon(b) };
   if (b.halblaenge) { a.halblaenge = b.halblaenge; a.richtung = [...b.richtung]; }
   if (typ != 'frei') a.sitz = 50000;
   auf().anschluesse.push(a); return a;
@@ -82,7 +83,7 @@ function typSetzen(b, a, typ) {
     const vor = a.typ; a.typ = typ; const w = { lager: 'Lager', last: 'Last', frei: 'Bohrung' };
     if (a.name.startsWith(w[vor] + ' ')) { const alt = a.name; a.name = ''; a.name = freierName(w[typ]); auf().lasten.forEach(l => l.an = l.an.map(n => n == alt ? a.name : n)); }
     if (vor == 'last' && typ != 'last') auf().lasten.forEach(l => l.an = l.an.filter(n => n != a.name));
-    if (typ == 'frei') delete a.sitz; else a.sitz ??= 50000;
+    if (typ == 'frei') { delete a.sitz; a.wand = 0; } else if (vor == 'frei') { a.sitz = 50000; a.wand ||= wandVon(b); }
   }
   if (typ == 'last') { if (!auf().lasten.length) neueLast(); else for (const l of auf().lasten) if (l.auto && !l.an.includes(a.name)) l.an.push(a.name); }
   lastpunkte(); geaendert(true);
@@ -95,7 +96,7 @@ function neueLast() { const an = lastBohrungen().map(a => a.name); let i = 1; wh
 /* ---------- Speichern ---------- */
 let uhr, schreibt = Promise.resolve();
 function geaendert(neu) { if (neu) male(); szene(); clearTimeout(uhr); uhr = setTimeout(speichern, 250); }
-function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P); return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt])); S.meldungen = r.meldungen; schritteMalen(); hinweiseMalen(); }).catch(e => melde(e.message)); }
+function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P); return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt])); S.meldungen = r.meldungen; if (S.ergebnis) S.ergebnis.veraltet = r.veraltet; schritteMalen(); hinweiseMalen(); }).catch(e => melde(e.message)); }
 
 /* ---------- Seiten ---------- */
 const hinweisbox = el('div'), fehler = s => S.meldungen.filter(m => m.art == 'fehler' && (!s || m.schritt == s));
@@ -161,7 +162,7 @@ const SEITEN = {
   ergebnis() {
     const e = S.ergebnis; if (!e) return [el('h2', null, 'Ergebnis'), el('p', null, 'Hier erscheint das fertige Bauteil, sobald gerechnet wurde.')];
     const n = e.nachweis.at(-1), sp = Math.max(...e.nachweis.map(x => x.max)), H = '<svg viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="15" cy="15" r="12.5"/>';
-    return [el('h2', null, 'Ergebnis'), el('div.urteil' + (e.bestanden ? '' : '.nein'), null, svg(H + (e.bestanden ? '<path d="M9.5 15.5l4 4 7.5-8.5"/>' : '<path d="M15 8.5v8M15 21v.1"/>') + '</svg>'),
+    return [el('h2', null, 'Ergebnis'), e.veraltet && el('div.hinweis.fehler', null, el('span', null, 'Die Eingaben wurden seit dieser Rechnung geändert. ', el('button', { onclick: () => geh('rechnen') }, 'Neu berechnen'))), el('div.urteil' + (e.bestanden ? '' : '.nein'), null, svg(H + (e.bestanden ? '<path d="M9.5 15.5l4 4 7.5-8.5"/>' : '<path d="M15 8.5v8M15 21v.1"/>') + '</svg>'),
       el('span', null, e.bestanden ? 'Hält' : 'Grenze überschritten', el('small', null, `Höchste Spannung ${zahl(sp, 0)} von ${zahl(e.grenze, 0)} MPa` + (e.bestanden ? '' : e.stufe == 'entwurf' ? '. Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : '. Mehr Startmasse, größerer Bauraum oder mehr Wandstärke am Auge helfen.')))),
       el('div.werte', null, [['Masse', fest(e.masse, 3), 'kg'], ['Größte Spannung', zahl(sp, 0), 'MPa'], ['99 % liegen unter', zahl(n.p99, 0), 'MPa'], ['Verschiebung', fest(n.u, 2), 'mm']].map(([t, w, u]) => el('div', null, el('span', null, t), el('strong', null, w, el('em', null, u))))),
       el('h3', null, 'Dateien'), el('div.laden', null, e.dateien.map(f => el('a.knopf', { href: `/api/datei?name=${encodeURIComponent(f.name)}&t=${encodeURIComponent(schluessel)}`, download: '' }, { step: 'STEP (CAD)', stl: 'STL (Druck)', html: '3D-Bericht', inp: f.name == 'bauteil.inp' ? 'INP (CalculiX)' : `INP ${f.name.match(/_(\d+)\.inp/)?.[1] || ''}` }[f.name.split('.').pop()]))),

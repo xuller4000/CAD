@@ -99,7 +99,7 @@ def test_server(dienst):
     assert dienst("api/oeffnen", dict(name="../.."))[0] == 400
     p = json.loads(dienst("api/beispiel", {})[1])["projekt"]
     p["aufgabe"]["werkstoff"]["sigma_zul"] = 100
-    assert json.loads(dienst("api/projekt", p)[1])["meldungen"] == []
+    assert json.loads(dienst("api/projekt", p)[1]) == dict(meldungen=[], veraltet=False)
     n = [q["name"] for q in json.loads(dienst("api/start")[1])["projekte"]]
     assert len(n) == 2 and "Beispiel Kragarm" in n
     assert json.loads(dienst("api/oeffnen", dict(name="Beispiel Kragarm"))[1])["projekt"]["aufgabe"]["werkstoff"]["sigma_zul"] == 100

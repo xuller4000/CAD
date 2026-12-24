@@ -79,9 +79,6 @@ def main(pfad, ordner, name, stufe, anteil):
 
     def melde(s):
         sag(text=str(s))
-        k = getattr(melde, "kurve", None)
-        if k:
-            sag(kurve=k)
     try:
         b, bild = ablauf.rechne(pfad, ordner, name, stufe, anteil, melde=melde, phase=lambda n, a: sag(phase=n, anteil=round(float(a), 3)), vorschau=vorschau)
         from ..aufgabe import Aufgabe

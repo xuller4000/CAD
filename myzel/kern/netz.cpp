@@ -173,7 +173,7 @@ bool strecke_dreieck(const V3 &p, const V3 &q, const V3 &a, const V3 &b, const V
 extern "C" {
 // V (nv x 3), F (nf x 3), L Zielkantenlaenge je Punkt. Feld f (n, o, h) darf null sein; sonst bleibt das Netz auf der Nullflaeche.
 EXPORT void *netz_neu(int64_t nv, const double *V, int64_t nf, const int64_t *F, const double *L, int runden,
-                      const int *n, const float *f, const double *o, double h, double eng, double fein) {
+                      const int *n, const float *f, const double *o, double h, double eng, double fein, double eng_hohl, double fein_hohl) {
     std::unique_ptr<Netz> N(new Netz);
     N->P.resize(nv);
     for (int64_t i = 0; i < nv; i++) N->P[i] = {V[3 * i], V[3 * i + 1], V[3 * i + 2]};
@@ -186,12 +186,15 @@ EXPORT void *netz_neu(int64_t nv, const double *V, int64_t nf, const int64_t *F,
     if (f && eng > 0) {                                                    // kurze Kanten an engen Radien, weich auslaufend
         std::vector<V3> g(N->P.size());
         for (size_t v = 0; v < g.size(); v++) { G.wert(N->P[v], &g[v]); g[v] = g[v] * (1 / std::max(laenge(g[v]), 1e-9)); }
-        std::vector<double> kr(g.size(), 0);
+        std::vector<double> kr(g.size(), 0), kh(g.size(), 0);              // allgemein, nur hohl
         for (size_t k = 0; k < N->F.size(); k++) {
             double q = laenge(g[N->F[k]] - g[N->ziel((int)k)]) / std::max(N->lang((int)k), 0.5 * h);
             kr[N->F[k]] = std::max(kr[N->F[k]], q);
+            V3 d = N->P[N->F[k]] - N->P[N->ziel((int)k)];
+            if (dot(g[N->F[k]] - g[N->ziel((int)k)], d) < 0) kh[N->F[k]] = std::max(kh[N->F[k]], q);
         }
-        for (size_t v = 0; v < g.size(); v++) N->L[v] = std::max(fein * N->L[v], std::min(N->L[v], eng / std::max(kr[v], 1e-9)));
+        for (size_t v = 0; v < g.size(); v++) N->L[v] = std::min(std::max(fein * N->L[v], std::min(N->L[v], eng / std::max(kr[v], 1e-9))),
+                                                                  std::max(fein_hohl * N->L[v], std::min(N->L[v], eng_hohl / std::max(kh[v], 1e-9))));
         for (int d = 0; d < 30; d++) {
             bool neu = false;
             for (size_t k = 0; k < N->F.size(); k++) {

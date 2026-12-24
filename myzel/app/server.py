@@ -181,7 +181,8 @@ class Werkstatt:
         alt = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
         p["aufgabe"]["bauraum"], p["bohrungen"] = alt["aufgabe"]["bauraum"], alt["bohrungen"]
         self._schreibe(o, p)
-        return dict(meldungen=pruefe(p["aufgabe"]))
+        e = self.ergebnis()
+        return dict(meldungen=pruefe(p["aufgabe"]), veraltet=bool(e and e["veraltet"]))
 
     def rechnen(self):
         with self.schloss:
@@ -214,6 +215,8 @@ class Werkstatt:
         b = json.loads((o / "bauteil.json").read_text(encoding="utf-8"))
         b["dateien"] = [dict(name=q.name, groesse=q.stat().st_size) for q in sorted(o.iterdir()) if q.suffix in (".step", ".stl", ".inp", ".html") and q.is_file()]
         b["ordner"] = str(o)
+        gerechnet, jetzt = (json.loads((o.parent / n).read_text(encoding="utf-8")) for n in ("aufgabe.json", "projekt.json"))
+        b["veraltet"] = gerechnet != jetzt["aufgabe"]
         return b
 
 

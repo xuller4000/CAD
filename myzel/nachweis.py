@@ -113,7 +113,7 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
         return V
 
     def neu(V, F, L, n):
-        return netz.vernetze(V, F, L, n, (f, o, hf))
+        return netz.vernetze(V, F, L, n, (f, o, hf), hohl=(0.7, 0.35))    # Hohlkehlen feiner, dort sitzen die Spitzen
 
     def schlecht(V, F):
         a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
@@ -169,7 +169,8 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
             if not weg.any() or weg.sum() > 0.01 * len(T):
                 raise RuntimeError(f"{platt.sum()} entartete Tetraeder im Inneren")
             T, d = T[~weg], d[~weg]
-        return P, T, d
+        k = np.unique(T)                                        # Punkte ohne Element machen die Steifigkeitsmatrix singulär
+        return P[k], np.searchsorted(k, T), d
 
     grund = []
     for opt in (dict(mindihedral=10, minratio=1.4, nobisect=True), dict(mindihedral=0, minratio=1.6, nobisect=True), dict(mindihedral=5, minratio=1.6)):

@@ -211,7 +211,7 @@ class Aufgabe:
         self.dorn = np.zeros(self.n, bool)
         for a in self.anschluesse:
             if a.typ != "frei":
-                self.dorn |= a.prisma(G) < 0
+                self.dorn |= a.prisma(G, max(0.0, 0.9 * h - a.R)) < 0
         last = [a for a in self.anschluesse if a.typ == "last"]
         if len(last) > 1:   # alle Lastanschlüsse starr verbinden: Platte über der Fläche, außerhalb des Bauraums
             r = np.min([a.radial(X)[0] - a.R for a in last], 0)
@@ -245,7 +245,11 @@ class Aufgabe:
                 continue
             r, z = a.radial(X)
             if not a.dreht:                                      # eingespannt: der ganze Dorn hält
-                n = np.nonzero(((r < a.R - self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
+                # kleine Bohrung im groben Gitter: notfalls alle Knoten, die noch Dornzellen berühren
+                for tief in (1.0, 0.3, -0.5):
+                    n = np.nonzero(((r < max(a.R, 0.9 * self.h) - tief * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
+                    if len(n) > 8:
+                        break
                 kn.append(n)
                 k.append(np.full((len(n), 3), 10.0 * self.werkstoff["E"] * self.h))
                 continue
@@ -263,25 +267,29 @@ class Aufgabe:
         X = self.punkte()
         out = []
         for l in self.lasten:
-            m = np.zeros(self.nk, bool)
-            for a in self.anschluesse:
-                if a.name in l["an"]:
-                    r, z = a.radial(X)
-                    m |= (r < a.R - 1.5 * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)
-            # nur Knoten, die ringsum an Dornzellen hängen
             d = np.pad(self.dorn, 1)
-            v = np.ones(self.nk, bool)
+            v = np.zeros(self.nk, np.int8)                       # Dornzellen rings um jeden Knoten
             for s in np.ndindex(2, 2, 2):
-                v &= d[tuple(slice(q, q + e) for q, e in zip(s, self.nk))]
-            m &= v
-            P = X[m] - l["p"]
-            A = np.zeros((6, 6))
-            B = np.zeros((len(P), 6, 3))
-            B[:, :3] = np.eye(3)
-            B[:, 3, 1], B[:, 3, 2] = -P[:, 2], P[:, 1]
-            B[:, 4, 0], B[:, 4, 2] = P[:, 2], -P[:, 0]
-            B[:, 5, 0], B[:, 5, 1] = -P[:, 1], P[:, 0]
-            A = np.einsum("nij,nkj->ik", B, B)
+                v += d[tuple(slice(q, q + e) for q, e in zip(s, self.nk))]
+            an = [a for a in self.anschluesse if a.name in l["an"]]
+            for tief, zellen in ((1.5, 8), (0.5, 8), (0.0, 4), (-1.0, 1)):   # kleine Bohrung im groben Gitter: Rand mitnehmen
+                m = np.zeros(self.nk, bool)
+                for a in an:
+                    r, z = a.radial(X)
+                    m |= (r < a.R - tief * self.h) & (np.abs(z) < a.L / 2 - min(0.5, tief) * self.h)
+                m &= v >= zellen
+                P = X[m] - l["p"]
+                B = np.zeros((len(P), 6, 3))
+                B[:, :3] = np.eye(3)
+                B[:, 3, 1], B[:, 3, 2] = -P[:, 2], P[:, 1]
+                B[:, 4, 0], B[:, 4, 2] = P[:, 2], -P[:, 0]
+                B[:, 5, 0], B[:, 5, 1] = -P[:, 1], P[:, 0]
+                A = np.einsum("nij,nkj->ik", B, B)
+                skala = np.sqrt(np.maximum(np.diag(A), 1e-30))
+                if len(P) > 2 and np.linalg.cond(A / np.outer(skala, skala)) < 1e5:
+                    break
+            else:
+                raise ValueError(f"Lastbohrung {', '.join(l['an'])}: für das Rechengitter zu klein. Bohrung gröber ansetzen oder Stufe „Fein“ wählen.")
             c = np.linalg.solve(A, np.r_[l["F"], l["M"]])
             f = np.zeros(self.nk + (3,))
             f[m] = np.einsum("nij,i->nj", B, c)
