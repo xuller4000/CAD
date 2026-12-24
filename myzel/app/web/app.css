@@ -223,3 +223,12 @@ body.arbeitet{cursor:progress}body.arbeitet #ablage strong:after{content:" …"}
 #aufbau{left:8px;right:8px;bottom:calc(52% + 8px)}#blick,.zeitleiste #blick{bottom:auto;top:118px;right:10px;max-width:calc(100% - 20px)}#blick button:nth-child(-n+4){display:none}#blick button:nth-child(5){display:block}#skala{display:none}#ohnebild{left:18px;top:200px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-delay:0s!important}}
 @media(prefers-contrast:more){:root{--glas:Canvas;--linie:currentColor;--leise:var(--text)}}
+
+/* Erklärungen und Zugeklapptes */
+.erklaert{display:grid;gap:5px;margin:12px 14px 14px;font-size:13px;color:var(--leise)}.erklaert>div{display:flex;align-items:baseline;gap:9px}.erklaert b{color:var(--text,inherit);font-weight:600}.erklaert .punkt{flex:none;transform:translateY(1px)}
+.mehrteil>summary{display:flex;align-items:center;gap:7px;cursor:pointer;min-height:36px}.mehrteil>summary:before{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.7px 1.7px 0;transform:rotate(-45deg);transition:transform .35s var(--feder)}.mehrteil[open]>summary:before{transform:rotate(45deg) translate(-1px,-1px)}
+.mehr>.mehrteil>.zeile{padding-inline:2px}.mehr>.mehrteil>.zeile:before{left:0;right:0}.mehr>.mehrteil>.mehr{padding-inline:2px}
+.richtung{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}.richtung button{padding:0}.richtung button:disabled{opacity:.4}
+.zeile b.offen{color:var(--orange)}
+#willkommen .karte>p.tipp{font-size:13px;color:var(--leise);margin:0 auto 16px}
+@media(prefers-reduced-motion:reduce){.mehrteil>summary:before{transition:none}}

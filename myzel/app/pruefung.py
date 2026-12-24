@@ -33,9 +33,9 @@ def pruefe(d):
     if any(m["art"] == "fehler" for m in aus):
         return aus
     if not lager:
-        sag("fehler", "anschluesse", "Mindestens eine Bohrung muss ein Lager sein.")
+        sag("fehler", "anschluesse", "Es fehlt noch ein Lager: Wo wird das Teil festgehalten?")
     if not last:
-        sag("fehler", "anschluesse", "Mindestens eine Bohrung muss die Last aufnehmen.")
+        sag("fehler", "anschluesse", "Es fehlt noch eine Last: Wo greift die Kraft an?")
     if lager:
         # Drehlager halten alle Verschiebungen und die zwei Drehungen quer zur Achse
         p0 = np.asarray(lager[0]["mitte"], float)
@@ -52,7 +52,7 @@ def pruefe(d):
                 "Achse hilft, oder eines auf „fest eingespannt“ stellen.")
     faelle = d.get("lasten", [])
     if not faelle:
-        sag("fehler", "lasten", "Es fehlt ein Lastfall.")
+        sag("fehler", "lasten", "Es fehlt noch eine Kraft.")
     namen = {a["name"] for a in last}
     for l in faelle:
         if not np.linalg.norm(l.get("kraft", [0, 0, 0])) + np.linalg.norm(l.get("moment", [0, 0, 0])) > 0:

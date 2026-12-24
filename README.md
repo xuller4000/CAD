@@ -31,8 +31,8 @@ python -m myzel
 ## Bedienung
 
 1. **Bauraum** als STEP oder STL laden. Er muss die Bohrungen für Lager und Schrauben schon enthalten.
-2. **Anschlüsse**: Bohrung anklicken, Lager (drehbar oder fest eingespannt), Last oder frei wählen.
-3. **Lasten**: Kraft und Moment eintragen, bei Bedarf mehrere Lastfälle. Schwingt die Last, den Verlauf angeben (schwellend, wechselnd oder ein eigenes Verhältnis).
+2. **Anschlüsse**: Je Bohrung antippen, ob dort ein Lager sitzt (hier wird das Teil festgehalten), die Last angreift oder nur frei bleiben muss. Ein Klick auf die Zeile zeigt Einzelheiten wie Wandstärke und feste Einspannung.
+3. **Lasten**: Größe der Kraft eintragen und die Richtung antippen. Schräge Kräfte, Momente und schwingende Lasten liegen zugeklappt darunter. Mehrere Lastfälle wirken nacheinander, das Teil muss jeden aushalten.
 4. **Werkstoff** aus der Datenbank nehmen oder eigene Werte eingeben, dazu die zulässige Spannung und die geforderte Knicksicherheit.
 5. **Fertigung**: Verfahren wählen. Mindestwand, Radien und Formschräge sind vorbelegt und lassen sich überschreiben.
 6. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
