@@ -24,35 +24,45 @@ KNET = ("stahl", "rostfrei", "al", "titan")
 # wand: Zahl, je Gruppe eine Zahl oder Stützstellen (Länge mm, Wand mm); schraege: Grad oder Stützstellen (Tiefe mm, Grad)
 VERFAHREN = {
     "frei": dict(titel="Ohne Vorgabe", kurz="Nur Festigkeit zählt"),
-    "sandguss": dict(titel="Sandguss", kurz="Zweiteilige Form, kernlos", zwang="zug", gruppen=GUSS, rz=200.0, guss=True,
+    "sandguss": dict(titel="Sandguss", kurz="Zweiteilige Form, kernlos", zwang="zug", gruppen=GUSS + ("mg", "cu"), rz=200.0, guss=True,
                      wand=dict(gjs=((300, 5.0), (1200, 13.0), (3600, 19.0)), gjl=((300, 6.0), (1200, 13.0), (3600, 25.0)), gjm=((300, 3.0), (1200, 6.0)),
                                stahlguss=((300, 8.0), (1200, 13.0), (3600, 25.0)), alguss=((300, 5.0), (1200, 8.0), (3600, 16.0))),
                      schraege=2.0, radius=3.0, quelle="Wand [B] Tab. M2.1.4, Schräge [B] Tab. M2.1.3 (Metallmodell, Formmaschine), Rauheit [F], Radius Annahme"),
-    "kokillenguss": dict(titel="Kokillenguss", kurz="Dauerform aus Stahl, Schwerkraft", zwang="zug", gruppen=("alguss",), rz=200.0, guss=True, wand=4.6,
+    "kokillenguss": dict(titel="Kokillenguss", kurz="Dauerform aus Stahl, Schwerkraft", zwang="zug", gruppen=("alguss", "mg", "cu"), rz=200.0, guss=True, wand=4.6,
                          schraege=((12.7, 7.0), (25.4, 5.0), (127.0, 3.0), (305.0, 2.0)), radius=3.0, quelle="Wand und Schräge [P], Rauheit [F], Radius Annahme"),
-    "druckguss": dict(titel="Druckguss", kurz="Dünnwandig, große Stückzahl", zwang="zug", gruppen=("alguss",), rz=200.0, guss=True, hoechstwand=6.0,
+    "druckguss": dict(titel="Druckguss", kurz="Dünnwandig, große Stückzahl", zwang="zug", gruppen=("alguss", "mg"), rz=200.0, guss=True, hoechstwand=6.0,
                       wand="flaeche", schraege=((15.0, 3.0), (25.0, 2.2), (50.0, 1.5), (100.0, 1.0)), radius="1,5 x Wand",
-                      quelle="Wand [B] Tab. M2.3.2, Schräge [B] Tab. M2.3.3 (Innenwand), Radius [B], Rauheit [F]"),
+                      quelle="Wand [B] Tab. M2.3.2, Schräge [B] Tab. M2.3.3 (Innenwand), Radius [B], Rauheit [F]. Magnesium wie Aluminium"),
     "feinguss": dict(titel="Feinguss", kurz="Wachsmodell, Hinterschnitte möglich", gruppen=GUSS + ("rostfrei", "stahl"), rz=200.0, guss=True,
                      wand=dict(stahlguss=1.8, stahl=1.5, rostfrei=1.5, alguss=1.0, gjs=1.8, gjl=1.8, gjm=1.8), radius=1.5,
                      quelle="Wand [B] Tab. M2.2.2 (Eisenguss wie kohlenstoffarmer Stahl, Annahme), Radius [B], Rauheit [F]"),
-    "schmieden": dict(titel="Gesenkschmieden", kurz="Zwei Gesenkhälften mit Gratnaht", zwang="zug", gruppen=KNET, rz=200.0, wand=6.0,
+    "schmieden": dict(titel="Gesenkschmieden", kurz="Zwei Gesenkhälften mit Gratnaht", zwang="zug", gruppen=KNET + ("mg", "cu"), rz=200.0, wand=6.0,
                       schraege=dict(stahl=7.0, rostfrei=8.0, al=2.0, titan=6.0), radius=((13, 5.0), (25, 6.3), (50, 10.0), (100, 10.0), (200, 25.0)),
                       quelle="Schräge [B] Tab. M4.7.2, Radius [B] Tab. M4.7.3, Rauheit [F], Wand Annahme (DIN 7523-2 beim Schmied erfragen)"),
-    "fraesen3": dict(titel="Fräsen, 3 Achsen", kurz="Zwei Aufspannungen, oben und unten", zwang="zug", rz=25.0, wand=dict(pa12=1.5, _=0.8), schraege=0.0, radius=3.0, taschen=True,
+    "fraesen3": dict(titel="Fräsen, 3 Achsen", kurz="Zwei Aufspannungen, oben und unten", zwang="zug", rz=25.0, wand=dict(pa12=1.5, kunststoff=1.5, _=0.8), schraege=0.0, radius=3.0, taschen=True,
                      quelle="Wand und Taschentiefe [H], Rauheit und Radius Annahme"),
-    "fraesen5": dict(titel="Fräsen, 5 Achsen", kurz="Zugang aus 26 Richtungen", zwang="rundum", rz=25.0, wand=dict(pa12=1.5, _=0.8), radius=3.0,
+    "fraesen5": dict(titel="Fräsen, 5 Achsen", kurz="Zugang aus 26 Richtungen", zwang="rundum", rz=25.0, wand=dict(pa12=1.5, kunststoff=1.5, _=0.8), radius=3.0,
                      quelle="Wand [H], Rauheit und Radius Annahme"),
-    "lpbf": dict(titel="Metalldruck (L-PBF)", kurz="Laser im Pulverbett", gruppen=("alsi_druck", "titan", "rostfrei", "stahl"), rz=200.0, wand=0.4, radius=1.0, pulver=3.5, ueberhang=45.0,
+    "lpbf": dict(titel="Metalldruck (L-PBF)", kurz="Laser im Pulverbett", gruppen=("alsi_druck", "titan", "metalldruck", "rostfrei", "stahl"), rz=200.0, wand=0.4, radius=1.0, pulver=3.5, ueberhang=45.0,
                  kammer=(250.0, 150.0, 150.0), kammer_gross=(500.0, 280.0, 360.0), quelle="Wand, Überhang und Bauraum [H], Öffnung für das Pulver wie bei SLS [H], Rauheit und Radius Annahme"),
-    "sls": dict(titel="Kunststoffdruck (SLS)", kurz="Lasersintern, ohne Stützen", gruppen=("pa12",), wand=0.8, radius=0.8, pulver=3.5,
+    "sls": dict(titel="Kunststoffdruck (SLS)", kurz="Lasersintern, ohne Stützen", gruppen=("pa12", "kunststoff"), wand=0.8, radius=0.8, pulver=3.5,
                 kammer=(300.0, 300.0, 300.0), kammer_gross=(700.0, 380.0, 580.0), quelle="Wand, Öffnung und Bauraum [H], Radius Annahme"),
-    "fdm": dict(titel="Filamentdruck (FDM)", kurz="Schicht für Schicht, mit Stützen", gruppen=("pa12",), wand=0.8, radius=0.8, ueberhang=45.0, quelle="Wand und Überhang [H], Radius Annahme"),
+    "fdm": dict(titel="Filamentdruck (FDM)", kurz="Schicht für Schicht, mit Stützen", gruppen=("pa12", "kunststoff"), wand=0.8, radius=0.8, ueberhang=45.0, quelle="Wand und Überhang [H], Radius Annahme"),
 }
 FLAECHE = ((25, 1.3), (100, 1.8), (500, 2.2), (2000, 2.8), (5000, 6.3))    # Druckguss: Oberfläche cm², Wand mm [B]
 KERN_AB = 19.0                                                  # Bohrungen darunter werden gebohrt statt gegossen, mm [B] Bild M2.1.13
 HALS = 0.85                                                     # ein Knoten braucht eigene Speisung, wenn der Weg zum nächsten dickeren enger ist als das (Annahme)
 ACHSEN = dict(x=(1.0, 0, 0), y=(0, 1.0, 0), z=(0, 0, 1.0))
+
+
+def passt(name, w):
+    """Ist das Verfahren für den Werkstoff üblich? Die Angabe am Werkstoff geht vor, ohne sie entscheidet die Gruppe."""
+    if name == "frei":
+        return True
+    if w.get("verfahren"):
+        return name in w["verfahren"]
+    v = VERFAHREN[name].get("gruppen")
+    return not v or w.get("gruppe") in (None, "", "sonst", *v)
 
 
 def _stuetz(v, x):
@@ -177,7 +187,7 @@ class Verfahren:
         de = lambda x, s=1: f"{x:.{s}f}".replace(".", ",")  # noqa: E731
         loch = _bohrungen(auf, g.shape, o, h)
         voll = float((g < 0).sum())
-        if v.get("gruppen") and self.gruppe and self.gruppe not in v["gruppen"]:
+        if not passt(self.name, auf.werkstoff):
             sag("Werkstoff", "passt nicht", "", False, f"{auf.werkstoff.get('name', 'Der Werkstoff')} ist für {self.titel} nicht üblich.")
         d, wo = kleinste_wand(np.maximum(g, -loch), h, self.wand / m)
         wand_gut = d >= 0.93 * self.wand / m

@@ -76,11 +76,18 @@ def pruefe(d):
         if l.get("spiele") is not None and not float(l["spiele"]) >= 1000:
             sag("fehler", "lasten", f"{l['name']}: Unter 1000 Lastwechseln zählt nur die ruhende Festigkeit. Dann bitte „ruhend“ wählen.")
     g = w.get("gruppe")
+    eigen = float((d.get("ermuedung") or {}).get("sigma_w") or w.get("sigma_w") or 0) > 0
+    if eigen and w.get("Rm") and float(w.get("sigma_w") or 0) > w["Rm"]:
+        sag("fehler", "werkstoff", "Die Wechselfestigkeit liegt über der Zugfestigkeit.")
     if schwingt:
         if g not in ermuedung.GRUPPEN:
             sag("fehler", "werkstoff", "Für die schwingende Last fehlt die Werkstoffgruppe.")
+        elif g in ermuedung.OHNE and not eigen:
+            sag("fehler", "werkstoff", f"Für {w.get('name') or 'diesen Werkstoff'} ist keine Wechselfestigkeit hinterlegt. Bitte beim Werkstoff eintragen oder die Last auf „ruhend“ stellen.")
         elif "sw" not in ermuedung.GRUPPEN[g] and not float(w.get("Rm") or 0) > 0:
             sag("fehler", "werkstoff", "Für die schwingende Last fehlt die Zugfestigkeit.")
+        elif g in ermuedung.AUSSERHALB and eigen:
+            sag("hinweis", "werkstoff", "Für diesen Werkstoff gibt es keine FKM-Kennwerte. Die Ermüdung rechnet mit der eingetragenen Wechselfestigkeit und vorsichtig angenommenen Beiwerten, das ersetzt keinen Nachweis.")
         elif g in ermuedung.AUSSERHALB:
             sag("hinweis", "werkstoff", "Für diesen Werkstoff gibt es keine FKM-Kennwerte. Die Ermüdung wird mit Versuchswerten aus der Literatur geschätzt, das ersetzt keinen Nachweis.")
     if w.get("Rp") and w.get("Rm") and w["Rm"] < w["Rp"]:
@@ -93,7 +100,7 @@ def pruefe(d):
     if v is None:
         sag("fehler", "fertigung", "Dieses Fertigungsverfahren kennt Myzel nicht.")
     elif (f.get("verfahren") or "frei") != "frei":
-        if v.get("gruppen") and g and g not in v["gruppen"]:
+        if not fertigung.passt(f["verfahren"], w):
             sag("hinweis", "fertigung", f"{v['titel']} ist für {w.get('name') or 'diesen Werkstoff'} nicht üblich. Gerechnet wird trotzdem.")
         z = f.get("zug")
         if v.get("zwang") == "zug" and isinstance(z, list) and not np.linalg.norm(z) > 0:

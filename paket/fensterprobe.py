@@ -16,7 +16,7 @@ def main(programm, ausgepackt, ziel):
             if q.suffix in (".dll", ".exe"):
                 Path(f"{q}:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
     p, t0 = subprocess.Popen([programm, "fenstertest", str(ziel)]), time.time()
-    offen = ["start", "mac", "macdunkel", "macvoll", "dialog", "rechnet", "fehler"]
+    offen = ["start", "mac", "macdunkel", "macvoll", "dialog", "stoffe", "rechnet", "fehler"]
     while p.poll() is None and time.time() - t0 < 300:
         for n in [n for n in offen if (ziel / f"{n}.bereit").exists()]:
             offen.remove(n)

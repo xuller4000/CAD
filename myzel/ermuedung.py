@@ -14,7 +14,9 @@ from .kern import feld, lib, mises, zeiger
 
 # fw: Wechselfestigkeit / Rm, ar und rn: Rauheitsfaktor, am und bm: Mittelspannungsempfindlichkeit, q: Anteil der Normalspannungshypothese,
 # guss: Teilsicherheit für Gussfehler nötig, typ 2: kein waagerechter Ast (Aluminium, nichtrostender Stahl)
-# sw: Wechselfestigkeit direkt als Amplitude in MPa bei nd Schwingspielen, Oberfläche schon enthalten (Werkstoffe außerhalb der Richtlinie)
+# sw: Wechselfestigkeit direkt als Amplitude in MPa bei nd Schwingspielen, Oberfläche schon enthalten (Werkstoffe außerhalb der Richtlinie),
+#     mit rm: gilt für diese Zugfestigkeit, weichere Sorten bekommen anteilig weniger
+# weder fw noch sw: ohne eigene Wechselfestigkeit kein Nachweis, die übrigen Beiwerte sind vorsichtig angenommen
 GRUPPEN = {
     "stahl": dict(titel="Stahl", fw=0.45, ar=0.22, rn=400, am=0.35, bm=-0.1, q=0.0, guss=False, typ=1),
     "rostfrei": dict(titel="Nichtrostender Stahl", fw=0.40, ar=0.22, rn=400, am=0.35, bm=-0.1, q=0.0, guss=False, typ=2),
@@ -27,11 +29,17 @@ GRUPPEN = {
     # Gedruckt, Oberfläche wie gedruckt: Afroz u. a. 2022, Fatigue behaviour of L-PBF Ti-6Al-4V, Al-Si-Mg and stainless steels, d-nb.info/1266393056/34
     # AlSi10Mg: 50 MPa bei R = -1 (Mower und Long 2016), Ti-6Al-4V: 200 MPa bei R = -1 (Kasperovich 2015, Greitemeier 2016), M aus 575 / 680 MPa bei R = -1 / 0,1
     "alsi_druck": dict(titel="AlSi10Mg, gedruckt", sw=50.0, nd=1e7, am=1.0, bm=0.2, q=0.544, guss=True, typ=2),
-    "titan": dict(titel="Titan, Druckhaut", sw=200.0, nd=1e7, am=0.0, bm=0.7, q=0.0, guss=True, typ=2),
+    "titan": dict(titel="Titan", sw=200.0, rm=895.0, nd=1e7, am=0.0, bm=0.7, q=0.0, guss=True, typ=2),
     # PA12 lasergesintert: Umlaufbiegung etwa 15 MPa (Rapid Prototyping Journal, RPJ-07-2012-0064). M ist eine Annahme.
     "pa12": dict(titel="PA12, lasergesintert", sw=15.0, nd=1e6, am=0.0, bm=0.5, q=0.0, guss=False, typ=2),
+    "metalldruck": dict(titel="Stahl und Nickel, gedruckt", ar=0.22, rn=133, am=0.0, bm=0.5, q=0.0, guss=True, typ=2),
+    "mg": dict(titel="Magnesium", ar=0.22, rn=133, am=0.0, bm=0.5, q=0.544, guss=True, typ=2),
+    "cu": dict(titel="Kupferlegierung", ar=0.22, rn=133, am=0.0, bm=0.5, q=0.0, guss=True, typ=2),
+    "kunststoff": dict(titel="Kunststoff", ar=0.22, rn=133, am=0.0, bm=0.5, q=0.0, guss=False, typ=2),
+    "sonst": dict(titel="Andere", ar=0.22, rn=133, am=0.0, bm=0.5, q=0.544, guss=True, typ=2),
 }
-AUSSERHALB = {"alsi_druck", "titan", "pa12"}                    # nicht von der Richtlinie gedeckt, nur ein Schätzwert
+OHNE = {k for k, g in GRUPPEN.items() if "sw" not in g and "fw" not in g}    # brauchen für schwingende Last eine eigene Wechselfestigkeit
+AUSSERHALB = {"alsi_druck", "titan", "pa12"} | OHNE                    # nicht von der Richtlinie gedeckt, nur ein Schätzwert
 FOLGEN = {"hoch": (1.5, 1.35), "mittel": (1.4, 1.25), "gering": (1.3, 1.2)}    # j_F ohne / mit regelmäßiger Inspektion
 GUSS = {"nein": 1.4, "ja": 1.25, "hochwertig": 1.0}             # j_G: zerstörungsfrei geprüft?
 RZ = 200.0                                                      # Guss-, Walz- und Schmiedehaut in µm
@@ -47,15 +55,16 @@ class Ermuedung:
         self.rz = float(d.get("rz") or rz or RZ)
         self.q, self.k, self.nd = g["q"], 5.0, g.get("nd", 1e6)
         rm = float(w.get("Rm") or 0)
-        eigen = float(d.get("sigma_w") or 0)                    # eigener Kennwert am polierten Stab
+        eigen = float(d.get("sigma_w") or w.get("sigma_w") or 0)     # eigener Kennwert am polierten Stab
+        self.eigen = eigen > 0
         if "sw" in g and not eigen:
-            self.sw, self.kr = g["sw"], 1.0
+            self.sw, self.kr = g["sw"] * (min(1.0, rm / g["rm"]) if "rm" in g and rm else 1.0), 1.0
         else:
-            self.sw = eigen or g["fw"] * rm
+            self.sw = eigen or g.get("fw", 0) * rm
             ar, rn = g.get("ar", 0.22), g.get("rn", 400)
             self.kr = min(1.0, 1 - ar * np.log10(max(self.rz, 1.0)) * np.log10(max(2 * rm / rn, 1.0)))
         if not self.sw > 0:
-            raise ValueError("Für den Ermüdungsnachweis fehlt die Zugfestigkeit Rm des Werkstoffs.")
+            raise ValueError("Für den Ermüdungsnachweis fehlt die " + ("Wechselfestigkeit" if self.gruppe in OHNE else "Zugfestigkeit Rm") + " des Werkstoffs.")
         self.M = float(np.clip(g["am"] * 1e-3 * rm + g["bm"], 0, 0.95))
         self.typ = g["typ"]
         self.j = FOLGEN[d.get("folgen", "hoch")][bool(d.get("inspektion"))] * (GUSS[d.get("geprueft", "nein")] if g["guss"] else 1.0)
@@ -114,7 +123,7 @@ class Ermuedung:
             return None
         r, n = float(last["R"]), last.get("spiele")
         return dict(R=r, spiele=n, sigma_w=self.sw, K_R=float(self.kr), Rz=self.rz, M=self.M, K_AK=float(self.mittel(r, True)), K_BK=self.lebensdauer(n),
-                    j=self.j, q=self.q, oberspannung=1 / k[0], geschaetzt=self.gruppe in AUSSERHALB)
+                    j=self.j, q=self.q, oberspannung=1 / k[0], geschaetzt=self.gruppe in AUSSERHALB, eigen=self.eigen)
 
 
 lib.mz_nutzung.argtypes = lib.mz_nutzung_f.argtypes = [ct.c_int64, ct.c_void_p, ct.c_double, ct.c_double, ct.c_double, ct.c_void_p]

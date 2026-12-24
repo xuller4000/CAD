@@ -20,36 +20,20 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import __version__, ermuedung, fertigung
+from .. import __version__, ermuedung, fertigung, werkstoffe
 from .pruefung import pruefe
 
 WEB = Path(__file__).parent / "web"
 BEISPIEL = Path(__file__).parent.parent / "aufgaben"
-# Richtwerte. EN-GJL-250: kipp.es und ke-ag.de (Rp ist Rp0,1). EN AC-46000: kippwerk.de (Rp, Rm), mfgrobots.com nach EN 1706 (E, Dichte). 1.4404: Swiss Steel und
-# Team Edelstahl nach EN 10088-3. EN AW-7075 T6: Wieland. G20Mn5: makeitfrom.com (E), Rp nach Totalmateria, Rm als untere Grenze angesetzt.
-WERKSTOFFE = [
-    dict(name="EN-GJS-450-18", art="Sphäroguss", gruppe="gjs", E=169000, nu=0.275, rho=7.1e-6, Rp=350, Rm=450),
-    dict(name="EN-GJS-500-14", art="Sphäroguss", gruppe="gjs", E=169000, nu=0.275, rho=7.1e-6, Rp=400, Rm=500),
-    dict(name="EN-GJL-250", art="Grauguss", gruppe="gjl", E=103000, nu=0.26, rho=7.2e-6, Rp=165, Rm=250),
-    dict(name="G20Mn5", art="Stahlguss", gruppe="stahlguss", E=190000, nu=0.3, rho=7.8e-6, Rp=300, Rm=480),
-    dict(name="S355J2", art="Baustahl", gruppe="stahl", E=210000, nu=0.3, rho=7.85e-6, Rp=355, Rm=470),
-    dict(name="42CrMo4 +QT", art="Vergütungsstahl", gruppe="stahl", E=210000, nu=0.3, rho=7.85e-6, Rp=900, Rm=1100),
-    dict(name="1.4404 (316L)", art="Nichtrostender Stahl", gruppe="rostfrei", E=200000, nu=0.3, rho=8.0e-6, Rp=200, Rm=500),
-    dict(name="EN AC-42100 T6", art="Aluguss", gruppe="alguss", E=72000, nu=0.33, rho=2.68e-6, Rp=210, Rm=290),
-    dict(name="EN AC-46000 (Druckguss)", art="Aluguss", gruppe="alguss", E=75000, nu=0.33, rho=2.75e-6, Rp=140, Rm=240),
-    dict(name="EN AW-6082 T6", art="Aluminium", gruppe="al", E=70000, nu=0.33, rho=2.7e-6, Rp=250, Rm=295),
-    dict(name="EN AW-7075 T6", art="Aluminium", gruppe="al", E=72000, nu=0.33, rho=2.8e-6, Rp=485, Rm=540),
-    dict(name="AlSi10Mg (L-PBF)", art="3D-Druck", gruppe="alsi_druck", E=70000, nu=0.33, rho=2.67e-6, Rp=230, Rm=350),
-    dict(name="Ti-6Al-4V", art="Titan", gruppe="titan", E=114000, nu=0.34, rho=4.43e-6, Rp=880, Rm=950),
-    dict(name="PA12 (SLS)", art="3D-Druck", gruppe="pa12", E=1650, nu=0.4, rho=1.01e-6, Rp=40, Rm=48),
-]
+WERKSTOFFDATEI = "Myzel Werkstoffe.json"
+STANDARD = "EN-GJS-450-18"                                      # damit fängt ein neues Projekt an
 
 
 def _gruppe(a):
     """Ältere Projekte kennen die Werkstoffgruppe noch nicht: aus dem Namen ergänzen."""
     w = a["werkstoff"]
     if not w.get("gruppe"):
-        v = next((v for v in WERKSTOFFE if v["name"] == w.get("name")), None)
+        v = werkstoffe.finde(w.get("name"))
         if v:
             w["gruppe"] = v["gruppe"]
             w.setdefault("Rm", v["Rm"])
@@ -148,6 +132,7 @@ class Werkstatt:
     def __init__(self, ordner=None):
         self.ordner = Path(ordner or os.environ.get("MYZEL_ORDNER") or Path.home() / "Myzel")
         self.ordner.mkdir(parents=True, exist_ok=True)
+        self.db = werkstoffe.Datenbank(self.ordner)
         self.offen, self.lauf, self.schloss = None, None, threading.RLock()
         self.netz = {}
 
@@ -193,6 +178,9 @@ class Werkstatt:
             return {}
         return {} if v.frei else dict(wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), rz=v.rz, quelle=v.v["quelle"])
 
+    def db_antwort(self, **dazu):
+        return dict(werkstoffe=self.db.liste(), **dazu)
+
     def neu(self, datei, inhalt):
         endung = Path(datei).suffix.lower()
         if endung not in (".step", ".stp", ".stl"):
@@ -211,8 +199,8 @@ class Werkstatt:
             if "geschlossen" in str(e):
                 raise ValueError("Der Körper in der Datei ist nicht geschlossen. Bitte als Volumenkörper exportieren.") from None
             raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
-        w = {k: v for k, v in WERKSTOFFE[0].items() if k != "art"}
-        d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff={**w, "sicherheit": 1.5, "sigma_zul": round(w["Rp"] / 1.5, 1)}, anschluesse=[], lasten=[], knicken=3)
+        w = werkstoffe.fuer_projekt(werkstoffe.finde(STANDARD, self.db.liste()))
+        d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff=w, anschluesse=[], lasten=[], knicken=3)
         self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2))
         self.offen = name
         return self.lade(name)
@@ -343,10 +331,11 @@ def _inhalt(d):
         if "werkstoff" in d and "lasten" in d:                  # die ganze Aufgabe: was ohne schwingende Last oder ohne Verfahren keine Rolle spielt
             schwingt, f = any(l.get("R") is not None and l["R"] < 1 for l in d["lasten"]), d.get("fertigung") or {}
             weg |= set() if schwingt else {"ermuedung"}
+            egal = {"dicke"} if schwingt else {"dicke", "sigma_w"}
             if f.get("verfahren", "frei") == "frei":
                 weg.add("fertigung")
-                if not schwingt:
-                    d = {**d, "werkstoff": {k: v for k, v in d["werkstoff"].items() if k not in ("gruppe", "Rm")}}
+                egal |= {"verfahren"} if schwingt else {"verfahren", "gruppe", "Rm"}
+            d = {**d, "werkstoff": {k: v for k, v in d["werkstoff"].items() if k not in egal}}
         return {k: _inhalt(v) for k, v in d.items() if v is not None and k not in weg and not (k == "moment" and not any(v)) and not (k == "R" and v == 1) and not (k == "knicken" and not v)}
     return [_inhalt(v) for v in d] if isinstance(d, list) else d
 
@@ -377,6 +366,28 @@ def _waehlen(f, W):
         raise ValueError("Die Datei ist größer als 300 MB.")
     with W.schloss:
         return W.neu(p.name, p.read_bytes())
+
+
+def _werkstoffe_holen(f, W):
+    p = f.waehle("Werkstoffe (*.json)")
+    if p is None:
+        return None
+    if p.stat().st_size > 20e6:
+        raise ValueError("Die Datei ist größer als 20 MB.")
+    with W.schloss:
+        return W.db_antwort(**W.db.einlesen(p.read_bytes()))
+
+
+def _werkstoffe_sichern(f, W):
+    p = f.sichere(WERKSTOFFDATEI)
+    if p is None:
+        return None
+    p = p if p.suffix.lower() == ".json" else p.with_name(p.name + ".json")
+    try:
+        p.write_bytes(W.db.ausgabe())
+    except OSError as e:
+        raise ValueError(f"„{p.name}“ ließ sich dort nicht sichern: {e.strerror or e}") from None
+    return str(p)
 
 
 def _sichern(f, W, name, projekt):
@@ -453,7 +464,8 @@ def mach_server(ordner=None, port=0):
                 if a == "start":
                     from .. import direkt, nachweis
                     l = W.lauf
-                    return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=WERKSTOFFE, gruppen={k: g["titel"] for k, g in ermuedung.GRUPPEN.items()}, geschaetzt=sorted(ermuedung.AUSSERHALB), guss=[k for k, g in ermuedung.GRUPPEN.items() if g["guss"]],
+                    return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=W.db.liste(), werkstoffmeldung=W.db.meldung, gruppen={k: g["titel"] for k, g in ermuedung.GRUPPEN.items()}, geschaetzt=sorted(ermuedung.AUSSERHALB),
+                                                 wechsel={k: {q: g[q] for q in ("fw", "sw", "rm") if q in g} for k, g in ermuedung.GRUPPEN.items()}, guss=[k for k, g in ermuedung.GRUPPEN.items() if g["guss"]],
                                                  verfahren=[dict(key=k, titel=v["titel"], kurz=v["kurz"], zug=v.get("zwang") == "zug", gruppen=v.get("gruppen")) for k, v in fertigung.VERFAHREN.items()], loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
                                                  kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None, mac=bool(getattr(self.server.fenster, "kopf", False))))
                 if a == "dialog":
@@ -470,6 +482,8 @@ def mach_server(ordner=None, port=0):
                     return self._sende(200, f.read_bytes()) if f.is_file() else self._sende(404, dict(fehler="noch nichts da"))
                 if a == "ergebnis":
                     return self._sende(200, dict(ergebnis=W.ergebnis(p)))
+                if a == "werkstoffe":
+                    return self._sende(200, W.db.ausgabe(), "application/octet-stream", Content_Disposition=f"attachment; filename*=UTF-8''{urllib.parse.quote(WERKSTOFFDATEI)}")
                 if a == "datei":
                     f, ziel = W.datei(q["name"], p)
                     ziel = urllib.parse.quote(ziel)
@@ -512,7 +526,8 @@ def mach_server(ordner=None, port=0):
                     if not f:
                         raise ValueError("Hier gibt es keine Systemdialoge.")
                     d, nr = json.loads(daten), secrets.token_hex(4)
-                    dialoge[nr] = Dialog(lambda: _waehlen(f, W) if d["art"] == "bauraum" else _sichern(f, W, d["name"], p))
+                    tu = dict(bauraum=lambda: _waehlen(f, W), werkstoffe_holen=lambda: _werkstoffe_holen(f, W), werkstoffe_sichern=lambda: _werkstoffe_sichern(f, W), sichern=lambda: _sichern(f, W, d["name"], p))
+                    dialoge[nr] = Dialog(tu[d["art"]])
                     return self._sende(200, dict(nr=nr))
                 if a == "stopp":                                # wartet auf das Aufräumen, darum ohne Schloss
                     if W.lauf:
@@ -527,6 +542,14 @@ def mach_server(ordner=None, port=0):
                         r = W.lade(json.loads(daten)["name"])
                     elif a == "projekt":
                         r = W.speichere(json.loads(daten), p)
+                    elif a == "werkstoff":                      # anlegen (alt leer) oder ändern
+                        d = json.loads(daten)
+                        r = W.db_antwort(name=W.db.sichere(d["werkstoff"], d.get("alt")))
+                    elif a == "werkstoff_weg":
+                        W.db.loesche(json.loads(daten)["name"])
+                        r = W.db_antwort()
+                    elif a == "werkstoffe":
+                        r = W.db_antwort(**W.db.einlesen(daten))
                     elif a == "rechnen":
                         r = W.rechnen(p)
                     elif a == "ordner":

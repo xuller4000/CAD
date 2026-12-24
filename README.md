@@ -33,10 +33,18 @@ python -m myzel
 1. **Bauraum** als STEP oder STL laden. Er muss die Bohrungen für Lager und Schrauben schon enthalten.
 2. **Anschlüsse**: Bohrung anklicken, Lager (drehbar oder fest eingespannt), Last oder frei wählen.
 3. **Lasten**: Kraft und Moment eintragen, bei Bedarf mehrere Lastfälle. Schwingt die Last, den Verlauf angeben (schwellend, wechselnd oder ein eigenes Verhältnis).
-4. **Werkstoff** wählen oder eigene Werte eingeben, dazu die zulässige Spannung und die geforderte Knicksicherheit.
+4. **Werkstoff** aus der Datenbank nehmen oder eigene Werte eingeben, dazu die zulässige Spannung und die geforderte Knicksicherheit.
 5. **Fertigung**: Verfahren wählen. Mindestwand, Radien und Formschräge sind vorbelegt und lassen sich überschreiben.
 6. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
 7. **Ergebnis**: Masse, Auslastung auf Festigkeit, Ermüdung und Knicken, die Prüfungen des Verfahrens und die Dateien (STEP, STL, INP für CalculiX, 3D-Bericht).
+
+## Werkstoffdatenbank
+
+Mitgeliefert sind 230 Werkstoffe: Stahl, nichtrostender Stahl, Stahlguss, Sphäroguss, Grauguss, Temperguss, Aluminium und Aluminiumguss, Titan, Magnesium, Kupfer, Kunststoffe und Druckwerkstoffe. Jeder Eintrag trägt E-Modul, Querkontraktion, Dichte, Streckgrenze und Zugfestigkeit, dazu Bruchdehnung, Härte und die Abstufung nach Dicke, soweit die Quelle sie nennt. Der Link zur Quelle steht im Datenblatt.
+
+Jeder Wert lässt sich ändern, neue Werkstoffe kommen über das Plus dazu. Ein geänderter Eintrag zeigt daneben den mitgelieferten Wert und lässt sich zurücksetzen. Alles Eigene liegt in `werkstoffe.json` im Arbeitsordner und wandert per Export und Import auf andere Rechner. Projekte behalten die Zahlen, mit denen sie angelegt wurden; hat sich in der Datenbank etwas geändert, sagt die Seite Werkstoff das und bietet die neuen Werte an.
+
+Die Daten stehen in [myzel/werkstoffdaten.py](myzel/werkstoffdaten.py). Sie sind gegen Datenblätter geprüft, für den Nachweis zählt trotzdem das Zeugnis zum Werkstoff.
 
 ## Was nachgewiesen wird
 

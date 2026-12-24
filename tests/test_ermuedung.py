@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from myzel.ermuedung import GRUPPEN, Ermuedung, Huelle
+from myzel.ermuedung import GRUPPEN, OHNE, Ermuedung, Huelle
 from myzel.kern import mises
 
 GJS = dict(gruppe="gjs", Rm=450.0, Rp=350.0, sigma_zul=233.0)
@@ -85,8 +85,22 @@ def test_huelle_summiert_schaedigung():
 
 @pytest.mark.parametrize("g", list(GRUPPEN))
 def test_jede_gruppe_rechnet_sinnvoll(g):
-    e = Ermuedung(dict(gruppe=g, Rm=400.0, Rp=300.0, sigma_zul=200.0))
+    w = dict(gruppe=g, Rm=400.0, Rp=300.0, sigma_zul=200.0)
+    if g in OHNE:                                               # ohne eigene Wechselfestigkeit gibt es hier keine Zahl
+        with pytest.raises(ValueError, match="Wechselfestigkeit"):
+            Ermuedung(w)
+        w["sigma_w"] = 100.0
+    e = Ermuedung(w)
     ruhig, schwell, wechsel = (0 if (k := e.beiwerte(dict(R=r))) is None else k[0] for r in (1.0, 0.0, -1.0))
     assert ruhig == 0 and 0 < schwell < wechsel < 1             # wechselnde Last ist bei gleicher Oberlast immer die schärfere
     kurz, lang = (e.beiwerte(dict(R=0.0, spiele=n))[0] for n in (1e4, 1e9))
     assert kurz < lang and 0 < e.kr <= 1 and e.j >= 1.2
+
+
+def test_eigene_wechselfestigkeit():
+    """Der Wert am Werkstoff zählt, der im Ermüdungsblock geht ihm noch vor. Weiches Titan bekommt weniger als Ti-6Al-4V."""
+    w = dict(gruppe="gjl", Rm=250.0, Rp=165.0, sigma_zul=110.0)
+    assert Ermuedung(w).sw == 0.34 * 250 and Ermuedung({**w, "sigma_w": 60}).sw == 60 and Ermuedung({**w, "sigma_w": 60}, dict(sigma_w=50)).sw == 50
+    assert Ermuedung({**w, "sigma_w": 60}).beschreibung(dict(R=0.0))["eigen"] and not Ermuedung(w).beschreibung(dict(R=0.0))["eigen"]
+    t = lambda rm: Ermuedung(dict(gruppe="titan", Rm=rm, Rp=200.0, sigma_zul=130.0)).sw  # noqa: E731
+    assert t(1100.0) == t(895.0) == 200 and 60 < t(290.0) < 70

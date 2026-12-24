@@ -273,8 +273,8 @@ class Fenster:
             self.dialog.release()
         return Path(r if isinstance(r, str) else r[0]) if r else None
 
-    def waehle(self):
-        return self._dialog(self.webview.FileDialog.OPEN, file_types=("Bauraum (*.step;*.stp;*.stl)",))
+    def waehle(self, art="Bauraum (*.step;*.stp;*.stl)"):
+        return self._dialog(self.webview.FileDialog.OPEN, file_types=(art,))
 
     def sichere(self, name):
         d = Path.home() / "Downloads"
@@ -373,6 +373,17 @@ def mac_probe(f, js, sag, im_hauptfaden):
     time.sleep(1.5)
     bilder = js("window.__bilder")
     sag(f"Trackpad und Dock ansprechbar, {bilder} Bilder je Sekunde, Bildschirm {n.screen().maximumFramesPerSecond()} Hz")
+
+
+# Klick, worauf danach gewartet wird, was dann im Protokoll steht
+STOFFPROBE = [
+    ("document.querySelector('#tab-werkstoff').click()", "!!document.querySelector('#stoffwahl')", "Seite Werkstoff"),
+    ("document.querySelector('#stoffwahl').click()", "document.querySelector('#stoffe').open && document.querySelector('.stoffblatt h2').textContent == myzel.S.P.aufgabe.werkstoff.name", "Werkstoffdatenbank offen"),
+    ("[...document.querySelectorAll('.stoffblatt .knopf')].find(b => b.textContent == 'Duplizieren').click()", "!!document.querySelector('.blattinhalt input')", "Eingabe für einen eigenen Werkstoff"),
+    ("[...document.querySelectorAll('.stoffblatt .knopf')].find(b => b.textContent == 'Sichern').click()", "myzel.S.start.werkstoffe.some(v => v.herkunft == 'eigen') && /Kopie/.test(document.querySelector('.stoffblatt h2').textContent)", "eigener Werkstoff gesichert"),
+    ("[...document.querySelectorAll('.stoffblatt .knopf')].find(b => b.textContent == 'Löschen').click()", "!myzel.S.start.werkstoffe.some(v => v.herkunft == 'eigen')", "eigener Werkstoff gelöscht"),
+    ("document.querySelector('.stoffblatt [aria-label=\"Schließen\"]').click()", "!document.querySelector('#stoffe').open", "Werkstoffdatenbank wieder zu"),
+]
 
 
 def probe(args):
@@ -477,6 +488,11 @@ def probe(args):
             warte("!myzel.S.P", "zurück zur Übersicht")
             js("document.querySelector('#beispiel').click(); 1")
             warte("!!(myzel.S.P && myzel.S.P.aufgabe.lasten.length)", "Beispiel offen")
+            for klick, bis, was in STOFFPROBE:
+                js(klick + "; 1")
+                warte(bis, was)
+                if "gesichert" in was:
+                    bild("stoffe")
             js("document.querySelector('#tab-rechnen').click(); 1")
             js("[...document.querySelectorAll('button')].find(b => b.textContent == 'Entwurf').click(); 1")
             js("document.querySelector('#starten').click(); 1")

@@ -1,29 +1,15 @@
 import { Ansicht, kantig, zerlege } from './ansicht.js';
 import { Aufbau, ERKLAERT } from './aufbau.js';
+import { Stoffe, abweichung, benenne, uebernimm } from './stoffe.js';
+import { el, glatt, haken, lies, merkeFeld, pfeil, svg, zahl, zeile } from './teile.js';
 
 const $ = s => document.querySelector(s), schluessel = location.hash.slice(1) || sessionStorage.getItem('myzel') || '';
 sessionStorage.setItem('myzel', schluessel);
 history.replaceState(null, '', location.pathname);
 
-// el('div.klasse', {onclick, ...}, kinder...)
-function el(was, a, ...kinder) {
-  const [tag, ...kl] = was.split('.'), e = document.createElement(tag);
-  if (kl.length) e.className = kl.join(' ');
-  for (const [k, v] of Object.entries(a || {})) {
-    if (v == null || v === false) continue;
-    if (k.startsWith('on')) e[k] = v; else if (k in e && k != 'list' && typeof v != 'string') e[k] = v; else e.setAttribute(k, v === true ? '' : v);
-  }
-  e.append(...kinder.flat(9).filter(k => k != null && k !== false));
-  return e;
-}
-const svg = s => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstChild; };
-const zahl = (x, n = 2) => Number(x).toLocaleString('de-DE', { maximumFractionDigits: n });
 const fest = (x, n) => Number(x).toLocaleString('de-DE', { maximumFractionDigits: n, minimumFractionDigits: n });
 // Kleine Teile in Gramm, sonst stünde da 0,001 kg
 const kilo = x => { const [v, e] = x >= .1 ? [x, 'kg'] : [1000 * x, 'g'], n = Math.min(3, Math.max(0, (e == 'kg' ? 3 : 2) - Math.floor(Math.log10(Math.max(v, 1e-9))))); return [fest(v, n), e]; }, gewicht = x => kilo(x).join(' ');
-const glatt = x => Number(x).toLocaleString('de-DE', { maximumFractionDigits: 6, useGrouping: false });
-// "12.000" heißt bei Kräften zwölftausend, bei Maßen zwölf. Stehen Punkt und Komma da, trennt das hintere die Nachkommastellen
-const lies = (s, tausender) => { s = String(s).trim().replace(/[\s']/g, '').replace('−', '-'); if (tausender && /^[-+]?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); if (s.includes(',')) s = s.lastIndexOf('.') > s.lastIndexOf(',') ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.'); return s === '' ? NaN : Number(s); };
 
 async function hol(weg, inhalt, projekt = S.name) {
   let r;
@@ -32,20 +18,21 @@ async function hol(weg, inhalt, projekt = S.name) {
   const d = await r.json(); if (!r.ok) throw new Error(d.fehler || 'Unbekannter Fehler'); return d;
 }
 let meldeuhr;
-function melde(t) { const m = $('#meldung'); m.textContent = t; m.hidden = false; clearTimeout(meldeuhr); meldeuhr = setTimeout(() => m.hidden = true, 6000); }
+// Ein offenes Blatt liegt über allem anderen, die Meldung muss mit hinein. knopf: { text, tu }, zum Beispiel Rückgängig
+function melde(t, knopf) { const m = $('#meldung'), wo = $('dialog[open]:not(.geht)') || document.body; if (m.parentNode != wo) wo.append(m); m.replaceChildren(t, ...(knopf ? [el('button', { onclick: () => { m.hidden = true; knopf.tu(); } }, knopf.text)] : [])); m.hidden = true; m.offsetWidth; m.hidden = false; clearTimeout(meldeuhr); meldeuhr = setTimeout(() => m.hidden = true, knopf ? 9000 : 6000); }
 const sicher = f => async (...a) => { document.body.classList.add('arbeitet'); try { return await f(...a); } catch (e) { console.error(e); melde(e.message); } finally { document.body.classList.remove('arbeitet'); } };
 
 const S = { start: null, name: null, P: null, schritt: 'bauraum', wahl: null, meldungen: [], ergebnis: null, lauf: null, zeig: { bauraum: true, lasten: true } };
 const SCHRITTE = [['bauraum', 'Bauraum'], ['anschluesse', 'Anschlüsse'], ['lasten', 'Lasten'], ['werkstoff', 'Werkstoff'], ['fertigung', 'Fertigung'], ['rechnen', 'Rechnen'], ['ergebnis', 'Ergebnis']];
 const dunkel = matchMedia('(prefers-color-scheme: dark)'), BLAU = () => dunkel.matches ? [.27, .49, .86] : [.05, .25, .56], ORANGE = [.88, .40, .08], GRAU = [.60, .62, .66], METALL = [.70, .73, .78];
-let A, B;
+let A, B, W;
 
 /* ---------- Eingabebausteine ---------- */
 function feld(o, k, einheit, wie = {}) {
   const i = el('input', { type: 'text', inputMode: 'decimal', value: o[k] == null ? '' : glatt(o[k]), 'aria-label': wie.name || k, placeholder: wie.leer || '' });
   i.onchange = () => {
     const v = lies(i.value, wie.tausender || einheit == 'MPa' || einheit == 'N/mm³'), leer = i.value.trim() === '';
-    if (leer && 'leer' in wie) { delete o[k]; i.classList.remove('falsch'); return geaendert(wie.neu); }
+    if (leer && 'leer' in wie) { delete o[k]; i.classList.remove('falsch'); if (k == 'sigma_w') wie.nach?.(); return geaendert(wie.neu); }
     const gut = Number.isFinite(v) && (wie.min == null || v >= wie.min) && (wie.ueber == null || v > wie.ueber) && (wie.max == null || v <= wie.max);
     i.classList.toggle('falsch', !gut);
     if (!gut) return melde(`${wie.name || 'Der Wert'}: Bitte eine passende Zahl eintragen.`);
@@ -54,7 +41,6 @@ function feld(o, k, einheit, wie = {}) {
   i.onfocus = () => i.select();
   return el('span.zahl', null, i, el('em', null, einheit));
 }
-const zeile = (name, ...r) => el('div.zeile', null, el('span', null, name), ...r);
 function vektor(v, namen, wie = {}) {
   return el('div.drei', null, namen.map((n, k) => {
     const i = el('input.text', { type: 'text', inputMode: 'decimal', value: glatt(v[k]), 'aria-label': `${wie.name || ''} ${n}`.trim() });
@@ -83,7 +69,6 @@ function gleite(t) {
 const tipp = () => { if (S.start?.mac) hol('haptik', {}).catch(() => 0); };
 const SIGN = { gut: '<path d="M6.3 10.3l2.6 2.6 4.9-5.5"/>', offen: '<path d="M10 6v5M10 13.9v.1"/>', nein: '<path d="M7.3 7.3l5.4 5.4M12.7 7.3l-5.4 5.4"/>', ohne: '<path d="M10 9.2v5M10 6.2v.1"/>' };
 const zeichen = art => svg(`<svg class="zeichen ${art}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="8.5"/>${SIGN[art]}</svg>`);
-const pfeil = () => svg('<svg class="pfeil" viewBox="0 0 9 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l5 5-5 5"/></svg>');
 
 /* ---------- Anschlüsse ---------- */
 const auf = () => S.P.aufgabe;
@@ -167,15 +152,18 @@ const SEITEN = {
       el('button.knopf', { style: 'margin-top:12px', onclick: () => { neueLast(); geaendert(true); } }, 'Lastfall hinzufügen'), hinweisbox, weiter('werkstoff')];
   },
   werkstoff() {
-    const w = auf().werkstoff, V = S.start.werkstoffe, bekannt = V.some(v => v.name == w.name), zul = () => { if (w.Rp && w.sicherheit) w.sigma_zul = +(w.Rp / w.sicherheit).toFixed(1); };
-    const wahl = el('select', { 'aria-label': 'Werkstoff', onchange: e => { const v = V.find(v => v.name == e.target.value); if (v) { const { art, ...r } = v; Object.assign(w, r); w.sicherheit ??= 1.5; zul(); } else w.name = 'Eigener Werkstoff'; geaendert(true); } },
-      V.map(v => el('option', { value: v.name, selected: v.name == w.name }, v.name)), el('option', { value: '', selected: !bekannt }, 'Eigener Werkstoff'));
-    const eigen = () => { w.name = V.some(v => ['E', 'nu', 'rho', 'Rp', 'Rm', 'gruppe'].every(k => v[k] == w[k]) && v.name == w.name) ? w.name : 'Eigener Werkstoff'; };
-    const dichte = { get r() { return w.rho * 1e6; }, set r(v) { w.rho = v / 1e6; } };
-    return [el('h2', null, 'Werkstoff'), el('p', null, 'Richtwerte zum Losrechnen. Für den Nachweis zählen die Werte aus Norm oder Zeugnis.'),
-      el('div.gruppe', null, zeile('Werkstoff', wahl)),
-      el('div.gruppe', null, zeile('E-Modul', feld(w, 'E', 'MPa', { ueber: 0, name: 'E-Modul', nach: eigen, neu: true })), zeile('Querkontraktion', feld(w, 'nu', '', { min: 0, max: .49, name: 'Querkontraktion', nach: eigen, neu: true })), zeile('Dichte', feld(dichte, 'r', 'g/cm³', { ueber: 0, name: 'Dichte', nach: eigen, neu: true })), zeile('Streckgrenze', feld(w, 'Rp', 'MPa', { ueber: 0, name: 'Streckgrenze', nach: () => { eigen(); zul(); }, neu: true })), zeile('Zugfestigkeit', feld(w, 'Rm', 'MPa', { ueber: 0, name: 'Zugfestigkeit', nach: eigen, neu: true })),
-        zeile('Gruppe', el('select', { 'aria-label': 'Werkstoffgruppe', onchange: e => { w.gruppe = e.target.value || null; eigen(); geaendert(true); } }, !w.gruppe && el('option', { value: '', selected: true }, 'bitte wählen'), Object.entries(S.start.gruppen).map(([k, t]) => el('option', { value: k, selected: k == w.gruppe }, t))))),
+    const w = auf().werkstoff, V = S.start.werkstoffe, db = abweichung(w, V), v = db?.v, zul = () => { if (w.Rp && w.sicherheit) w.sigma_zul = +(w.Rp / w.sicherheit).toFixed(1); }, nach = () => benenne(w, V), we = S.start.wechsel[w.gruppe] || {};
+    const dichte = { get r() { return w.rho * 1e6; }, set r(v) { w.rho = v / 1e6; } }, eigen = w.name.endsWith('(angepasst)'), st = v?.stufen, schaetz = we.sw ? we.sw * (we.rm && w.Rm ? Math.min(1, w.Rm / we.rm) : 1) : we.fw * w.Rm;
+    const aus = { name: v ? v.name + ' (eigen)' : w.name, ...Object.fromEntries(['gruppe', 'E', 'nu', 'rho', 'Rp', 'Rm', 'sigma_w', 'verfahren'].map(k => [k, w[k]])), ...(v && { art: v.art, nummer: v.nummer }) };
+    return [el('h2', null, 'Werkstoff'), el('p', null, 'Aus der Datenbank wählen oder unten eigene Zahlen eintragen. Für den Nachweis zählen die Werte aus Norm oder Zeugnis.'),
+      el('div.gruppe', null, el('button.zeile.wahl', { id: 'stoffwahl', onclick: () => W.zeige() }, el('span', null, w.name, el('small', null, v ? v.art || S.start.gruppen[v.gruppe] : 'nicht in der Datenbank')), pfeil()),
+        st && db.gleich && zeile('Dicke', el('select', { 'aria-label': 'Dicke', onchange: e => { uebernimm(w, v, +e.target.value); geaendert(true); } }, st.map(q => el('option', { value: q.bis, selected: q.bis == (w.dicke ?? st[0].bis) }, `bis ${zahl(q.bis, 1)} mm`))))),
+      st && db.gleich && el('p.klein', null, 'Dicke Querschnitte halten weniger aus. Es zählt das Halbzeug oder die dickste Wand, nicht die dünnste Strebe.'),
+      !(db?.gleich) && el('div.hinweis', null, el('div', null, !v ? 'Diese Werte gelten nur in diesem Projekt.' : eigen ? 'Angepasst, die Zahlen gelten nur in diesem Projekt.' : 'In der Datenbank stehen inzwischen andere Werte.', el('p.wege', null,
+        v && el('button.textknopf', { onclick: () => { uebernimm(w, v, w.dicke); geaendert(true); } }, eigen ? 'Zurücksetzen' : 'Werte übernehmen'), (!v || eigen) && el('button.textknopf', { onclick: () => W.zeige({ entwurf: aus }) }, 'In die Datenbank aufnehmen')))),
+      el('div.gruppe', null, zeile('E-Modul', feld(w, 'E', 'MPa', { ueber: 0, name: 'E-Modul', nach, neu: true })), zeile('Querkontraktion', feld(w, 'nu', '', { min: 0, max: .49, name: 'Querkontraktion', nach, neu: true })), zeile('Dichte', feld(dichte, 'r', 'g/cm³', { ueber: 0, name: 'Dichte', nach, neu: true })), zeile('Streckgrenze', feld(w, 'Rp', 'MPa', { ueber: 0, name: 'Streckgrenze', nach: () => { nach(); zul(); }, neu: true })), zeile('Zugfestigkeit', feld(w, 'Rm', 'MPa', { ueber: 0, name: 'Zugfestigkeit', nach, neu: true })),
+        zeile('Gruppe', el('select', { 'aria-label': 'Werkstoffgruppe', onchange: e => { w.gruppe = e.target.value || null; nach(); geaendert(true); } }, !w.gruppe && el('option', { value: '', selected: true }, 'bitte wählen'), Object.entries(S.start.gruppen).map(([k, t]) => el('option', { value: k, selected: k == w.gruppe }, t)))),
+        auf().lasten.some(l => l.R != null && l.R < 1) && zeile('Wechselfestigkeit', feld(w, 'sigma_w', 'MPa', { ueber: 0, leer: schaetz > 0 ? zahl(schaetz, 0) : 'fehlt', name: 'Wechselfestigkeit', nach, neu: true }))),
       el('h3', null, 'Grenze für die Rechnung'),
       el('div.gruppe', null, zeile('Sicherheit', feld(w, 'sicherheit', '', { ueber: 0, leer: 'frei', name: 'Sicherheit', nach: zul, neu: true })), zeile('Zulässige Spannung', feld(w, 'sigma_zul', 'MPa', { ueber: 0, name: 'Zulässige Spannung', nach: v => { if (w.Rp) w.sicherheit = +(w.Rp / v).toFixed(3); }, neu: true }))),
       el('p.klein', null, 'Verglichen wird die Vergleichsspannung nach von Mises, linear-elastisch gerechnet.'),
@@ -183,8 +171,8 @@ const SEITEN = {
       el('p.klein', null, 'So weit muss die rechnerische Knicklast über der Last liegen. Krumme Stäbe und Gussfehler senken sie in Wirklichkeit, unter 3 wird es knapp.'), schwingend(w), hinweisbox, weiter('fertigung')];
   },
   fertigung() {
-    const f = auf().fertigung ??= { verfahren: 'frei' }, V = S.start.verfahren, g = auf().werkstoff.gruppe, passt = v => !v.gruppen || !g || v.gruppen.includes(g), v = V.find(v => v.key == f.verfahren) || V[0], W = S.werte || {};
-    const nimm = k => { if (k != v.key) tipp(); auf().fertigung = { verfahren: k, ...(f.zug && { zug: f.zug }) }; geaendert(true); }, reihe = q => el('button.zeile.wahl' + (q === v ? '.an' : ''), { 'aria-pressed': String(q === v), onclick: () => nimm(q.key) }, el('span', { style: 'flex:1' }, q.titel, el('small', null, q.kurz)), q === v && svg('<svg class="haken" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.4 3.4L13 4.6"/></svg>'));
+    const f = auf().fertigung ??= { verfahren: 'frei' }, V = S.start.verfahren, { gruppe: g, verfahren: ueblich } = auf().werkstoff, passt = v => v.key == 'frei' || (ueblich?.length ? ueblich.includes(v.key) : !v.gruppen || !g || g == 'sonst' || v.gruppen.includes(g)), v = V.find(v => v.key == f.verfahren) || V[0], W = S.werte || {};
+    const nimm = k => { if (k != v.key) tipp(); auf().fertigung = { verfahren: k, ...(f.zug && { zug: f.zug }) }; geaendert(true); }, reihe = q => el('button.zeile.wahl' + (q === v ? '.an' : ''), { 'aria-pressed': String(q === v), onclick: () => nimm(q.key) }, el('span', { style: 'flex:1' }, q.titel, el('small', null, q.kurz)), q === v && haken());
     const da = V.filter(passt), rest = V.filter(q => !passt(q)), zug = f.zug ?? 'auto', eigen = Array.isArray(zug), zahlen = [['wand', 'Mindestwand', 'mm'], ['schraege', 'Formschräge', '°'], ['radius', 'Mindestradius', 'mm']].filter(([k]) => W[k] != null);
     return [el('h2', null, 'Fertigung'), el('p', null, 'Das Verfahren redet beim Wachsen mit: keine Hinterschnitte, wo keine sein dürfen, dazu Mindestwand, Radien und Formschrägen.'),
       el('div.gruppe', null, da.map(reihe)),
@@ -241,7 +229,7 @@ function schwingend(w) {
 }
 function ermuedungText(n) {
   const w = Object.values(n.ermuedung?.werte || {}), q = w[0]; if (!q) return null; const z = (x, k = 2) => zahl(x, k);
-  return el('details', null, el('summary', null, 'Kennwerte der Ermüdung'), el('p.klein', { style: 'padding:0 14px' }, `Wechselfestigkeit ${z(q.sigma_w, 0)} MPa, Rauheit Rz ${z(q.Rz, 0)} µm mit Faktor ${z(q.K_R)}, Mittelspannungsempfindlichkeit ${z(q.M)}, Sicherheit ${z(q.j)}. Ertragbar sind an der Oberfläche ${w.map(q => `${z(q.oberspannung, 0)} MPa bei R = ${z(q.R, 2)}`).filter((t, i, a) => a.indexOf(t) == i).join(' und ')}.${w.some(q => q.geschaetzt) ? ' Kennwerte aus Versuchen in der Literatur, nicht aus der Richtlinie.' : ''}`));
+  return el('details', null, el('summary', null, 'Kennwerte der Ermüdung'), el('p.klein', { style: 'padding:0 14px' }, `Wechselfestigkeit ${z(q.sigma_w, 0)} MPa, Rauheit Rz ${z(q.Rz, 0)} µm mit Faktor ${z(q.K_R)}, Mittelspannungsempfindlichkeit ${z(q.M)}, Sicherheit ${z(q.j)}. Ertragbar sind an der Oberfläche ${w.map(q => `${z(q.oberspannung, 0)} MPa bei R = ${z(q.R, 2)}`).filter((t, i, a) => a.indexOf(t) == i).join(' und ')}.${q.eigen ? ' Die Wechselfestigkeit ist die beim Werkstoff hinterlegte.' : ''}${w.some(q => q.geschaetzt) ? ` ${q.eigen ? 'Die übrigen Kennwerte sind' : 'Kennwerte'} aus Versuchen in der Literatur, nicht aus der Richtlinie.` : ''}`));
 }
 const weiter = s => el('button.knopf.blau.breit.weiter', { onclick: () => geh(s) }, 'Weiter');
 let frisch = false;
@@ -354,12 +342,12 @@ function daumen() {
 // Am Mac sind Kopfzeile und Titelleiste eins: wo kein Knopf ist, lässt sich das Fenster ziehen
 let kopf = '', kopfuhr = null, meldet = false;
 window.vollbild = v => { document.body.classList.toggle('voll', v); if (S.P) daumen(); kopfzeile(); };      // ruft das Mac-Fenster: im Vollbild fehlen die drei Knöpfe
-async function kopfzeile() { if (meldet) return; const r = [...document.querySelectorAll('header>*')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => [Math.floor(r.left), Math.ceil(r.right)]), t = JSON.stringify(r); if (t == kopf) return; meldet = true; try { await hol('kopf', { belegt: r }); kopf = t; } catch { } meldet = false; }      // immer nur eine Meldung unterwegs, sonst überholt eine alte die neue
+async function kopfzeile() { if (meldet) return; const r = [...document.querySelectorAll('body>header>*,dialog[open]')].map(e => e.getBoundingClientRect()).filter(r => r.width && r.top < 72).map(r => [Math.floor(r.left), Math.ceil(r.right)]), t = JSON.stringify(r); if (t == kopf) return; meldet = true; try { await hol('kopf', { belegt: r }); kopf = t; } catch { } meldet = false; }      // immer nur eine Meldung unterwegs, sonst überholt eine alte die neue
 let gemalt;
 function male() {
-  const t = $('#tafel'), y = t.scrollTop, stellen = () => [...t.querySelectorAll('input,select,button,a')], alt = document.activeElement, nr = gemalt == S.schritt ? stellen().indexOf(alt) : -1;
+  const t = $('#tafel'), y = t.scrollTop, zurueck = gemalt == S.schritt ? merkeFeld(t) : null;
   t.replaceChildren(...SEITEN[S.schritt]().flat(9).filter(Boolean)); t.scrollTop = y; schritteMalen(); hinweiseMalen(); gleite(t); rollt(); gemalt = S.schritt; frisch = false;
-  const neu = nr < 0 ? null : stellen()[nr]; if (neu?.tagName == alt.tagName) neu.focus({ preventScroll: true });      // wer mit der Tabulatortaste arbeitet, bleibt an seiner Stelle
+  zurueck?.();      // wer mit der Tabulatortaste arbeitet, bleibt an seiner Stelle
 }
 const quelle = t => t.replace(/\[B\]/g, 'Bralla').replace(/\[P\]/g, 'Batesville Products').replace(/\[H\]/g, 'Protolabs Network').replace(/\[F\]/g, 'FKM-Richtlinie').replace(/(Bralla|Products|Network|Richtlinie)( Tab\.)/g, '$1,$2');
 const rollt = () => { const t = $('#tafel'); t.classList.toggle('oben', t.scrollTop > 6); t.classList.toggle('rollt', t.scrollTop + t.clientHeight < t.scrollHeight - 4); };
@@ -394,14 +382,15 @@ async function heim() {
 async function dialog(was) { const { nr } = await hol('dialog', was); for (;;) { const r = await hol(`dialog?nr=${nr}`); if (r.fehler) throw new Error(r.fehler); if (r.fertig) return r.wert; } }
 const waehlen = sicher(async () => { const d = await dialog({ art: 'bauraum' }); if (d) aufmachen(d); });
 const sichern = sicher(async name => { const p = await dialog({ art: 'sichern', name }); if (p) melde(`Gesichert: ${p}`); });
-const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test(f.name)) throw new Error('Bitte eine STEP- oder STL-Datei wählen.'); if (S.P) await speichern(); aufmachen(await hol(`bauraum?name=${encodeURIComponent(f.name)}`, f)); });
+const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) return W.hole(f); if (!/\.(stp|step|stl)$/i.test(f.name)) throw new Error('Bitte eine STEP- oder STL-Datei wählen.'); if (S.P) await speichern(); aufmachen(await hol(`bauraum?name=${encodeURIComponent(f.name)}`, f)); });
 
 (async () => {
   A = new Ansicht($('#bild'), $('#schilder'), fehlt => { $('#ohnebild').hidden = !fehlt; });
   B = new Aufbau($('#aufbau'), A, nr => hol(`bild?nr=${nr}`), () => 0);
-  addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
+  W = new Stoffe({ S, hol, melde, dialog, tipp, sicher, verweis: a => `/api/${a}?t=${encodeURIComponent(schluessel)}`, nimm: (v, dicke) => { uebernimm(auf().werkstoff, v, dicke); geaendert(true); }, nach: () => { if (S.P) bald(); } });
+  addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !W.k.open && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
   A.klick = i => { if (i < 0 || S.schritt != 'anschluesse') return; S.wahl = i; male(); szene(); $('.zeile.an')?.scrollIntoView({ block: 'nearest' }); };
-  $('#heim').onclick = sicher(heim); $('#beispiel').onclick = sicher(async () => aufmachen(await hol('beispiel', {})));
+  $('#heim').onclick = sicher(heim); $('#stoffauf').onclick = () => W.zeige(); $('#beispiel').onclick = sicher(async () => aufmachen(await hol('beispiel', {})));
   $('#datei').onclick = e => { if (S.start?.eigen) { e.preventDefault(); waehlen(); } };
   $('#datei').onchange = e => { laden(e.target.files[0]); e.target.value = ''; };
   $('#ablage').onkeydown = e => { if (e.key == 'Enter' || e.key == ' ') { e.preventDefault(); $('#datei').click(); } };
@@ -414,7 +403,7 @@ const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test
   }, true); addEventListener('touchstart', () => 0, { passive: true });
   addEventListener('resize', () => { rand(); if (S.P) { daumen(); rollt(); } else if (S.start?.mac) kopfzeile(); }); addEventListener('pagehide', () => { if (S.P) navigator.sendBeacon(`/api/projekt?p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}`, JSON.stringify(S.P)); });
   setInterval(() => hol('puls', {}).catch(() => 0), 60000);
-  await sicher(heim)();
+  await sicher(heim)(); if (S.start?.werkstoffmeldung) melde(S.start.werkstoffmeldung);
   if (S.start?.rechnet) aufmachen(await hol('oeffnen', { name: S.start.rechnet }));
-  window.myzel = { S, A, B };
+  window.myzel = { S, A, B, W };
 })();

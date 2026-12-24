@@ -14,7 +14,7 @@ Myzel öffnet sich unter Windows und macOS als eigenes Programmfenster, unter Li
 Fehlt unter Windows die WebView2-Laufzeit von Microsoft (bei Windows 11 dabei), nimmt Myzel ebenfalls den Browser.
 Gerechnet wird nur auf diesem Rechner, es geht nichts ins Internet.
 
-Projekte und Ergebnisse liegen im Benutzerordner unter "Myzel".
+Projekte und Ergebnisse liegen im Benutzerordner unter "Myzel", eigene Werkstoffe dort in werkstoffe.json.
 Fenster zu heißt Programm aus. Läuft noch eine Rechnung, fragt Myzel vorher nach.
 Im Browser gilt: Reiter zu, und Myzel beendet sich nach etwa drei Minuten. Eine laufende Rechnung rechnet vorher fertig.
 
