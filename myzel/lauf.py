@@ -160,10 +160,20 @@ def lauf(pfad, melde=print, merken=None, **kw):
 
     pruefer = Statik(B)
     pruefer.nur_nachweis()
+    bezug = v2[-1]["c"]                                          # fester Vergleich: sonst wird die Form mit jedem Schritt ein Stück weicher
+
+    def fein(f, st, **mehr):
+        """Feinschritt. Wird die Form dabei viel weicher als nach dem Grobschritt, zählt der Stand davor. Rückgabe zuletzt: verworfen."""
+        g = straken(f)
+        f, v, st, vm = w(B, g, k, st, "fein", **mehr)
+        if v[-1]["c"] <= max(1.6 * bezug, 1.1 * v[0]["c"]):
+            return f, v, st, vm, False
+        melde(f"Feinschritt verworfen, Nachgiebigkeit {v[-1]['c']:.0f} statt {bezug:.0f}")
+        return (*w(B, g, 0, st, "fein", **mehr), True)
 
     def straken(f):
         """Glätten, aber kein Lastpfad darf dabei reißen: sonst schwächer glätten, zuletzt die Form rundum dicker ansetzen."""
-        alt, beste = v2[-1]["c"], (np.inf, f)
+        alt, beste = bezug, (np.inf, f)
         for staerke, dicker in ((1, 0), (0.3, 0), (0, 0), (0.3, 0.6), (0, 1.0), (0, 1.8)):
             g = kern.abstand(np.maximum(f - dicker, B.f_bau) if dicker else f, B.h)
             if staerke:
@@ -176,13 +186,15 @@ def lauf(pfad, melde=print, merken=None, **kw):
             melde(f"Glätten trennt einen Lastpfad, Nachgiebigkeit {c:.0f} statt {alt:.0f}, neuer Versuch")
         return beste[1]                                          # keine hält ganz: die tragfähigste, nicht die letzte
     k = P["haut_fein"] // 4
-    f, v, st, vm = w(B, straken(f), k, None, "fein")
+    f, v, st, vm, _ = fein(f, None)
     v2 += v
     if not V.zwang:
         n, f, kn, _ = pruefen.kalte_glieder(B, n, f, vm, st, P["p99"], zeit=30, melde=melde)
     f, _ = pruefen.schaelen(B, f, vm, st, P["p99"], melde=melde)
     for ruhe in (2.0, 3.0, 4.5):                                # immer ruhiger wachsen, dazwischen straken
-        f, v, st, vm = w(B, straken(f), k, st, "fein", glatt=3.0, ruhe=ruhe)
+        f, v, st, vm, schluss = fein(f, st, glatt=3.0, ruhe=ruhe)
         v2 += v
+        if schluss:
+            break
     melde(f"Rechnung fertig nach {time.time() - t0:.0f} s")
     return dict(auf=B, netz=n, f=f, vm=vm, statik=st, anpassung=v1, haut=v2, pruefung=protokoll, par=P)

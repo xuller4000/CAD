@@ -31,3 +31,14 @@ def test_viel_zu_duenne_form_wird_erst_dicker(tmp_path):
     print("\n".join(texte))
     assert verlauf[0]["max"] > 3 * 200 and any("rundum" in t for t in texte)
     assert haelt and len(verlauf) < 25
+
+
+def test_zulegen_nur_an_der_spitze_und_im_bauraum():
+    h, o = 1.0, np.zeros(3)
+    z = np.indices((60, 40, 30))[2].astype(np.float32)
+    g, bau = z - 15, z - 15.4                                   # Platte, darüber noch 0,4 mm Platz
+    X = np.array([[10.0, 20, 15], [50, 20, 15]])
+    neu = umlage.zulegen(g, bau, o, h, X, np.array([300.0, 300]), 200.0, X[0])
+    zu = (g - neu)[:, 20, 15]
+    assert 0.3 < zu[10] < 0.45                                  # bis an den Bauraum, nicht darüber
+    assert abs(zu[50]) < 0.05                                   # die ferne Stelle bleibt, die Spitze ist woanders

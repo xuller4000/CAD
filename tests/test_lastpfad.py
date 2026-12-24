@@ -68,3 +68,21 @@ def test_spitze_wird_der_bohrung_zugeordnet(voll):
     for a in auf.anschluesse:
         assert bohrung_bei(auf, a.p + a.R * a.t + 0.49 * a.L * a.a) == a.name
         assert bohrung_bei(auf, a.p + (a.R + 8) * a.t) is None
+
+
+def test_reisst_beim_formen_ein_strang_geht_es_dicker_weiter(voll, monkeypatch):
+    auf, f = voll
+    d = np.where(auf.f_fest < 0, f, np.maximum(f + 6, auf.f_bau)).astype(np.float32)
+    echt, zahl = haut.kern.netzabstand, []
+
+    def reisst_einmal(*a, **k):
+        zahl.append(1)
+        g = echt(*a, **k)
+        return scheibe_raus(auf, g) if len(zahl) == 1 else g
+    monkeypatch.setattr(haut.kern, "netzabstand", reisst_einmal)
+    texte = []
+    _, verlauf, _, _ = haut.formen(auf, d, 100.0, 3, melde=texte.append)
+    assert sum("dicker weiter" in t for t in texte) == 1
+    assert len(verlauf) == 4                                    # früher war nach dem Riss Schluss
+    assert 0 < verlauf[-1]["c"] < 1.5 * verlauf[0]["c"]
+    assert verlauf[2]["masse"] > verlauf[0]["masse"]

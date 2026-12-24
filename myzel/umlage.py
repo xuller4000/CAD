@@ -367,6 +367,17 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     return beste[1], verlauf, beste[0][0]
 
 
+def zulegen(g, bau, o, h, X, vm, grenze, ort, dick=0.8, weite=6.0, umkreis=25.0):
+    """Um die Spitze eines Nachweises herum weich Material auftragen, im Bauraum. X, vm: Knoten und ihre Vergleichsspannung."""
+    P = X[(vm > grenze) & (np.linalg.norm(X - ort, axis=1) < umkreis)]
+    P = np.vstack([P, np.reshape(ort, (1, 3))])
+    beule = np.zeros(g.shape, np.float32)
+    k = np.clip(np.rint((P - o) / h).astype(int), 0, np.array(g.shape) - 1)
+    beule[tuple(k.T)] = 1
+    beule = nd.gaussian_filter(nd.maximum_filter(beule, 2 * int(np.ceil(weite / h)) + 1), 0.5 * weite / h)
+    return kern.abstand(np.minimum(g, np.maximum(g - dick * beule, bau)).astype(np.float32), h)
+
+
 def _groesstes(f):
     from scipy.ndimage import label
     l, n = label(f < 0)

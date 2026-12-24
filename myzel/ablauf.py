@@ -157,11 +157,14 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         spitze = max(n["max"] for n in b["nachweis"])
         if b["knicken"]:                                        # Auslastung auf Knicken als Spannung ausgedrückt, damit beides an einer Grenze hängt
             spitze = max(spitze, B.knicken / b["knicken"]["faktor"] * zul)
-        if spitze <= zul or versuch == 3 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" else 1e9) * zul:
+        if spitze <= zul or versuch == 3 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" and versuch else 1e9) * zul:
             break
         reserve *= max(0.94, 0.99 * zul / spitze)
         um = {**um, "runden": 6, "rate": 0.0, "nur_halten": True}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
         melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde mit mehr Reserve")
+        n = max(b["nachweis"], key=lambda n: n["max"])
+        if n["max"] > zul:                                      # genau dort zulegen, wo der CAD-Körper die Spitze hat: die Gitterform sieht sie oft nicht
+            g = umlage.zulegen(g, z[2], z[3], float(z[4]), bild[0], bild[2], zul, n["ort"])
     b["bestanden"] = bool(spitze <= zul)
     phase("Dateien schreiben", 0.98)
     X, E, vm, rk, form = bild

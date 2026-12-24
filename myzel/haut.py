@@ -289,7 +289,14 @@ def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=No
     rp = r0
     r0 = weich.solve(fl * r0)
     D = np.zeros(len(V0))
-    verl, best, tempo = [], None, 1.0
+    verl, best, tempo, risse = [], None, 1.0, 0
+    platz = lambda V: nd.lies(auf.f_bau, V, o, h) < -0.3  # noqa: E731
+
+    def form(D):
+        f = kern.netzabstand((V0 + D[:, None] * N0)[F], auf.n, o, h, 8 * h)
+        f = augen_saeubern(kern.abstand(f, h), auf.f_fest_glatt, h)
+        f = augen_saeubern(f, auf.f_gross, h, film=4.5)
+        return kern.abstand(einspannen(auf, f).astype(np.float32), h)
     for it in range(schritte + 1):
         rho = np.clip(0.5 - np.maximum(f, -auf.f_loch) / h, 0, 1) * auf.innen
         st.rechne(rho, 1.0, tol=tol)
@@ -304,11 +311,19 @@ def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=No
             melde(f"Formen {it}/{schritte}  {q['masse']:.3f} kg  Median {q['mitte']:.0f}  P99 {q['p99']:.0f}  max {q['max']:.0f} MPa  "
                   f"Nachgiebigkeit {q['c']:.0f}")
         if best is not None and not 0 < q["c"] < 1.5 * best[2]:
+            risse += 1
+            if risse > 3 or it == schritte:
+                if melde:
+                    melde("Formen: Strang abgerissen, letzter guter Stand bleibt")
+                f, vm = best[0], best[1]
+                break
             if melde:
-                melde("Formen: Strang abgerissen, letzter guter Stand bleibt")
-            f, vm = best[0], best[1]
-            break
-        best = f, vm, q["c"]
+                melde(f"Formen: Strang abgerissen, vom letzten guten Stand aus {0.35 * risse:.2g} mm dicker weiter")
+            D = best[3] + 0.35 * risse * weich.solve(fl * platz(V0 + best[3][:, None] * N0))
+            f = form(D)
+            st.vergiss()
+            continue
+        best = f, vm, q["c"], D
         if it == schritte:
             break
         w = np.where(ma, rho**2, 0).astype(np.float32)
@@ -318,11 +333,9 @@ def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=No
         s = np.max([nd.lies(feld, V - t * N0, o, h) for t in (0.7, 2.0)], 0)
         s = np.maximum(weich.solve(fl * np.clip(s, 0.05, 4)**8), 1e-9)**(1 / 8)
         d = tempo * np.clip((r0 + D) * (s - 1) / 2.5, -0.08 * r0, 0.15 * r0)
-        am_rand = nd.lies(auf.f_bau, V, o, h) > -0.3
-        d = np.where(am_rand, np.minimum(d, 0), d)
+        if risse:                                               # hier hängt ein Strang am seidenen Faden: nur noch zulegen
+            d = np.maximum(d, 0)
+        d = np.where(platz(V), d, np.minimum(d, 0))
         D = np.maximum(D + weich.solve(fl * d), np.maximum(-0.45 * r0, np.minimum(rmin - rp, 0.5)))
-        f = kern.netzabstand((V0 + D[:, None] * N0)[F], auf.n, o, h, 8 * h)
-        f = augen_saeubern(kern.abstand(f, h), auf.f_fest_glatt, h)
-        f = augen_saeubern(f, auf.f_gross, h, film=4.5)
-        f = kern.abstand(einspannen(auf, f).astype(np.float32), h)
+        f = form(D)
     return f, verl, st, vm
