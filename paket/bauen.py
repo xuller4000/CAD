@@ -7,14 +7,47 @@ import importlib.util
 import platform
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
 ARM = platform.machine().lower() in ("arm64", "aarch64")
+MACOS = (12, 0)                                                 # älteste Version, auf der das Paket laufen soll
+
+
+def alte_macs():
+    """pip nimmt auf dem Baurechner die Fassungen für macOS 14. Hier kommen dieselben Versionen für ältere Systeme."""
+    import importlib.metadata as im
+    with tempfile.TemporaryDirectory() as t:
+        subprocess.run([sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--only-binary=:all:", "--python-version", f"{sys.version_info[0]}.{sys.version_info[1]}",
+                        "--platform", f"macosx_{MACOS[0]}_{MACOS[1]}_{'arm64' if ARM else 'x86_64'}", "-d", t, *(f"{p}=={im.version(p)}" for p in ("numpy", "scipy"))], check=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "--no-deps", *map(str, Path(t).glob("*.whl"))], check=True)
+
+
+def verlangt(datei):
+    """Kleinste macOS-Version, für die eine Programmdatei gebaut ist (Mach-O), sonst None."""
+    b = datei.read_bytes()
+    if b[:4] == b"\xca\xfe\xba\xbe":
+        anfang = [struct.unpack_from(">I", b, 16 + 20 * k)[0] for k in range(struct.unpack_from(">I", b, 4)[0])]
+    else:
+        anfang = [0]
+    aus = None
+    for o in anfang:
+        if b[o:o + 4] != b"\xcf\xfa\xed\xfe":
+            continue
+        p = o + 32
+        for _ in range(struct.unpack_from("<I", b, o + 16)[0]):
+            art, laenge = struct.unpack_from("<II", b, p)
+            if art in (0x24, 0x32):                             # LC_VERSION_MIN_MACOSX, LC_BUILD_VERSION
+                v = struct.unpack_from("<I", b, p + (8 if art == 0x24 else 12))[0]
+                aus = max(aus or (0, 0), (v >> 16, v >> 8 & 255))
+            p += laenge
+    return aus
 
 
 def kerne():
@@ -81,9 +114,14 @@ def zeichen(ordner):
 
 def feinschliff(app):
     """Angaben, die PyInstaller nicht setzt: deutsche Systemdialoge und Zugriff der WebKit-Ansicht auf den eigenen Rechner. Danach neu versiegeln."""
+    neu = {q.name: v for q in app.rglob("*") if q.is_file() and not q.is_symlink() and (v := verlangt(q)) and v > MACOS}
+    if neu:
+        raise SystemExit(f"Läuft nicht ab macOS {MACOS[0]}: {neu}")
     p = app / "Contents" / "Info.plist"
     d = plistlib.loads(p.read_bytes())
-    d.update(CFBundleDevelopmentRegion="de", CFBundleLocalizations=["de"], NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
+    from myzel import __version__
+    d.update(CFBundleShortVersionString=__version__, CFBundleVersion=__version__, CFBundleDevelopmentRegion="de", CFBundleLocalizations=["de"], NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
+             LSMinimumSystemVersion=f"{MACOS[0]}.{MACOS[1]}",
              LSApplicationCategoryType="public.app-category.graphics-design")
     p.write_bytes(plistlib.dumps(d))
     subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)
@@ -93,6 +131,8 @@ def feinschliff(app):
 def main():
     bau, dist = REPO / "build", REPO / "dist"
     bau.mkdir(exist_ok=True)
+    if MAC:
+        alte_macs()
     trenner = ";" if WIN else ":"
     M = REPO / "myzel"
     dazu = [(M / "app" / "web", "myzel/app/web"), (M / "aufgaben" / "kragarm.json", "myzel/aufgaben"), (M / "aufgaben" / "kragarm_bauraum.stl", "myzel/aufgaben")]

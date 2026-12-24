@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -232,6 +233,12 @@ def _guete(X, T):
     return klein, vol
 
 
+def kennungen(auf):
+    """Namen der Bohrungen, wie sie in einer INP stehen dürfen: nur A-Z, 0-9, eindeutig, nie gleich einer eigenen Menge."""
+    ascii_ = lambda s: re.sub(r"[^A-Z0-9]", "", unicodedata.normalize("NFKD", s.upper()))[:20]  # noqa: E731
+    return {a.name: f"{i + 1}_{ascii_(a.name)}" for i, a in enumerate(auf.anschluesse)}
+
+
 def schreibe_inp(pfad, X, T, satz, auf, last):
     w = auf.werkstoff
     N = len(X)
@@ -248,8 +255,8 @@ def schreibe_inp(pfad, X, T, satz, auf, last):
         z.extend(",".join(map(str, k[i:i + 12])) for i in range(0, len(k), 12))
     from .direkt import knotenflaeche
     refs, i0, e0 = {}, N, len(T)
-    sitz = {a.name: a.sitz for a in auf.anschluesse}
-    gruppen = [(a.name, satz[a.name], a.p, a, a.sitz) for a in auf.anschluesse if a.typ == "lager"]
+    sitz, kenn = {a.name: a.sitz for a in auf.anschluesse}, kennungen(auf)
+    gruppen = [(kenn[a.name], satz[a.name], a.p, a, a.sitz) for a in auf.anschluesse if a.typ == "lager"]
     for j, q in enumerate(sorted({sitz[n] or 0 for n in last["an"]})):
         gruppen.append(("LAST" + "B" * j, np.unique(np.concatenate([satz[n] for n in last["an"] if (sitz[n] or 0) == q])), last["p"], None, q))
     for name, k, p, a, steif in sorted(gruppen, key=lambda g: bool(g[4])):      # starre Sitze zuerst, sie haben Vorrang
@@ -300,7 +307,7 @@ def schreibe_inp(pfad, X, T, satz, auf, last):
     z += ["*NODE FILE", "U", "*EL FILE", "S"]
     for a in auf.anschluesse:
         if a.typ == "lager":
-            z += [f"*NODE PRINT, NSET=R{a.name}", "RF"]
+            z += [f"*NODE PRINT, NSET=R{kenn[a.name]}", "RF"]
     z += ["*NODE PRINT, NSET=RLAST", "U", "*END STEP"]
     Path(pfad).write_text("\n".join(z) + "\n", encoding="utf-8")
     return refs
@@ -348,7 +355,8 @@ def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
     zahl = [[float(v) for v in l.split()] for l in dat.splitlines() if re.match(r"^\s+\d+\s+[-\d.]", l)]
     lager = [a.name for a in auf.anschluesse if a.typ == "lager"]
     RF = {n: np.array(z[1:4]) for n, z in zip(lager, zahl)}
-    fehler = float(np.linalg.norm(sum(RF.values()) + last["F"]) / np.linalg.norm(last["F"]))
+    bezug = max(np.linalg.norm(last["F"]), 1e-3 * sum(np.linalg.norm(r) for r in RF.values()), 1e-9)      # reines Moment: Summe der Kräfte ist null
+    fehler = float(np.linalg.norm(sum(RF.values()) + last["F"]) / bezug)
     if fehler > 1e-3:
         raise RuntimeError(f"CalculiX {name}: Lagerkräfte weichen {fehler * 100:.2f} % von der Last ab, Ergebnis verworfen")
     return s, np.array(zahl[len(lager)][1:4]), RF, fehler

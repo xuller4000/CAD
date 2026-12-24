@@ -1,5 +1,6 @@
 """Lokaler Server der Oberfläche. Nur 127.0.0.1, jede Anfrage braucht den Sitzungsschlüssel."""
 import json
+import math
 import mimetypes
 import os
 import re
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -35,10 +37,24 @@ WERKSTOFFE = [
 
 
 def sauberer_name(s):
-    s = re.sub(r"[^\w\- ]+", "_", s, flags=re.UNICODE).strip(" ._")[:60]
+    s = re.sub(r"[^\w\- ]+", "_", unicodedata.normalize("NFC", s)).strip(" ._")[:60].rstrip(" ._")    # der Mac liefert Umlaute zerlegt
     if s.upper().split(".")[0] in {"CON", "PRN", "AUX", "NUL"} | {f"{a}{i}" for a in ("COM", "LPT") for i in range(1, 10)}:
         s += "_"
     return s or "Projekt"
+
+
+def _json(x):
+    """Browser lesen kein NaN: solche Werte gehen als null hinaus."""
+    try:
+        return json.dumps(x, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except ValueError:
+        def rein(v):
+            if isinstance(v, dict):
+                return {k: rein(w) for k, w in v.items()}
+            if isinstance(v, (list, tuple)):
+                return [rein(w) for w in v]
+            return None if isinstance(v, float) and not math.isfinite(v) else v
+        return json.dumps(rein(x), ensure_ascii=False).encode("utf-8")
 
 
 def rechenbefehl(*args):
@@ -48,14 +64,17 @@ def rechenbefehl(*args):
 
 
 class Lauf:
-    def __init__(self, befehl, ordner):
-        self.zeilen, self.ordner, self.ende = [], ordner, None
+    """Ein laufender Rechenprozess. danach(gelungen) räumt den Ergebnisordner auf, bevor das Ende gemeldet wird."""
+
+    def __init__(self, befehl, ordner, danach=lambda gelungen: None):
+        self.zeilen, self.ordner, self.ende, self.danach, self.abbruch = [], ordner, None, danach, False
         umgebung = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
         if not getattr(sys, "frozen", False):
             umgebung["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).parents[2]), umgebung.get("PYTHONPATH", "")]).rstrip(os.pathsep)
         extra = dict(creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
         self.p = subprocess.Popen(befehl, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=umgebung, **extra)
-        threading.Thread(target=self._lies, daemon=True).start()
+        self.faden = threading.Thread(target=self._lies, daemon=True)
+        self.faden.start()
 
     def _lies(self):
         pfad, stelle, rest = self.ordner / "fortschritt.jsonl", 0, b""
@@ -67,20 +86,27 @@ class Lauf:
                     neu = f.read()
                 stelle += len(neu)
                 *zeilen, rest = (rest + neu).split(b"\n")
-                self.zeilen += [json.loads(z) for z in zeilen if z.strip()]
+                for z in zeilen:
+                    try:
+                        self.zeilen.append(json.loads(z))
+                    except ValueError:                          # eine kaputte Zeile darf die Anzeige nicht anhalten
+                        pass
             if code is not None:
                 break
             time.sleep(0.2)
-        if self.ende is None:
-            letzte = next((z for z in reversed(self.zeilen) if "fertig" in z or "fehler" in z), None)
-            if letzte is None:
-                self.zeilen.append(dict(fehler=f"Der Rechenprozess ist unerwartet beendet worden (Code {code}). Oft fehlt Arbeitsspeicher: "
-                                               "andere Programme schließen oder die Stufe „Entwurf“ nehmen."))
-            self.ende = "fertig" if letzte and "fertig" in letzte else "fehler"
+        letzte = next((z for z in reversed(self.zeilen) if "fertig" in z or "fehler" in z), None)
+        ende = "fertig" if letzte and "fertig" in letzte else "abgebrochen" if self.abbruch else "fehler"
+        if ende == "fehler" and letzte is None:
+            self.zeilen.append(dict(fehler=f"Der Rechenprozess ist unerwartet beendet worden (Code {code}). Oft fehlt Arbeitsspeicher: "
+                                           "andere Programme schließen oder die Stufe „Entwurf“ nehmen."))
+        try:
+            self.danach(ende == "fertig")
+        finally:
+            self.ende = ende
 
     def stopp(self):
         if self.p.poll() is None:
-            self.ende = "abgebrochen"
+            self.abbruch = True
             if os.name == "nt":
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.p.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
             else:
@@ -92,6 +118,7 @@ class Lauf:
                     os.killpg(self.p.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+            self.faden.join(10)
 
 
 class Werkstatt:
@@ -104,10 +131,13 @@ class Werkstatt:
         self.netz = {}
 
     def pfad(self, name=None):
-        name = name or self.offen
-        if not name or name != sauberer_name(name) or not (self.ordner / name / "projekt.json").is_file():
+        name = name or self.offen or ""
+        if name in ("", ".", "..") or set(name) & set('/\\:\0') or not (self.ordner / name / "projekt.json").is_file():
             raise FileNotFoundError("Projekt nicht gefunden")
         return self.ordner / name
+
+    def rechnet(self, name):
+        return bool(self.lauf and not self.lauf.ende and self.lauf.projekt == name)
 
     def projekte(self):
         aus = []
@@ -126,9 +156,11 @@ class Werkstatt:
     def _netz(self, p):
         from . import erkennen
         from .rechner import netz_json
-        if self.netz.get("p") != p:
+        q = p.stat()
+        marke = p, q.st_mtime_ns, q.st_size
+        if self.netz.get("marke") != marke:
             V, F, b = erkennen.lies(p)
-            self.netz = dict(p=p, V=V, F=F, b=b, json=netz_json(V, F))
+            self.netz = dict(marke=marke, b=b, json=netz_json(V, F))
         return self.netz
 
     def neu(self, datei, inhalt):
@@ -162,8 +194,8 @@ class Werkstatt:
         for q in d["anschluesse"]:
             q["sitz"] = 50000
         p["aufgabe"].update(anschluesse=d["anschluesse"], lasten=d["lasten"])
-        self._schreibe(self.pfad(), p)
-        return self.lade(self.offen)
+        self._schreibe(self.pfad(a["name"]), p)
+        return self.lade(a["name"])
 
     def _schreibe(self, o, p):
         tmp = o / "projekt.neu"
@@ -172,34 +204,34 @@ class Werkstatt:
 
     def lade(self, name):
         o = self.pfad(name)
+        if not self.rechnet(name):                              # Myzel wurde mitten in einer Rechnung hart beendet
+            _aufraeumen(o, (o / "ergebnis" / "ergebnisnetz.json").is_file())
         p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
         n = self._netz(o / p["aufgabe"]["bauraum"])
         self.offen = name
-        return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), ergebnis=self.ergebnis(), rechnet=bool(self.lauf and not self.lauf.ende))
+        return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))
 
-    def speichere(self, p):
-        o = self.pfad()
+    def speichere(self, p, name=None):
+        o = self.pfad(name)
         alt = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
         p["aufgabe"]["bauraum"], p["bohrungen"] = alt["aufgabe"]["bauraum"], alt["bohrungen"]
         self._schreibe(o, p)
-        e = self.ergebnis()
+        e = self.ergebnis(name)
         return dict(meldungen=pruefe(p["aufgabe"]), veraltet=bool(e and e["veraltet"]))
 
-    def rechnen(self):
+    def rechnen(self, name=None):
         with self.schloss:
             if self.lauf and not self.lauf.ende:
-                raise ValueError("Es läuft schon eine Rechnung.")
-            o = self.pfad()
+                raise ValueError(f"Es läuft schon eine Rechnung, und zwar für „{self.lauf.projekt}“. Zwei zugleich wären zusammen langsamer als nacheinander.")
+            o = self.pfad(name)
             p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
             f = [m["text"] for m in pruefe(p["aufgabe"]) if m["art"] == "fehler"]
             if f:
                 raise ValueError(f[0])
+            e = _beiseite(o)
             (o / "aufgabe.json").write_text(json.dumps(p["aufgabe"], indent=1, ensure_ascii=False), encoding="utf-8")
-            e = o / "ergebnis"
-            shutil.rmtree(e, ignore_errors=True)
-            e.mkdir(exist_ok=True)
-            self.lauf = Lauf(rechenbefehl(o / "aufgabe.json", e, "bauteil", p.get("stufe", "standard"), p.get("anteil", 0.2)), e)
-            self.lauf.projekt = self.offen
+            self.lauf = Lauf(rechenbefehl(o / "aufgabe.json", e, "bauteil", p.get("stufe", "standard"), p.get("anteil", 0.2)), e, lambda gut: _aufraeumen(o, gut))
+            self.lauf.projekt = o.name
         return dict(ok=True)
 
     def stand(self, ab):
@@ -207,25 +239,28 @@ class Werkstatt:
         if not l:
             return dict(zustand="leer", zeilen=[], n=0)
         z = l.zeilen[ab:ab + 500]
-        return dict(zustand=l.ende or "rechnet", zeilen=z, n=ab + len(z), projekt=l.projekt)
+        ende, da = l.ende, ab + len(z)                          # erst fertig melden, wenn alle Zeilen drüben sind
+        return dict(zustand=ende if ende and da >= len(l.zeilen) else "rechnet", zeilen=z, n=da, projekt=l.projekt)
 
-    def datei(self, name):
-        """(Pfad, Name zum Sichern) einer Ergebnisdatei des offenen Projekts."""
-        f = self.pfad() / "ergebnis" / Path(name).name
+    def datei(self, name, projekt=None):
+        """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts."""
+        f = self.pfad(projekt) / "ergebnis" / Path(name).name
         if f.suffix not in (".step", ".stl", ".inp", ".html", ".json") or not f.is_file():
             raise FileNotFoundError("Datei nicht gefunden")
-        return f, f"{self.offen}{f.name.removeprefix('bauteil')}"
+        return f, f"{f.parents[1].name}{f.name.removeprefix('bauteil')}"
 
-    def bilder(self):
-        """Alle Bilder vom Wachsen des offenen Projekts: Nummer, Zeit, Schritt, Masse, dazu, weg."""
-        f = self.pfad() / "ergebnis" / "fortschritt.jsonl"
+    def bilder(self, name=None):
+        """Alle Bilder vom Wachsen: Nummer, Zeit, Schritt, Masse, dazu, weg."""
+        f = self.pfad(name) / "ergebnis" / "fortschritt.jsonl"
         if not f.is_file():
             return []
         zeilen = (json.loads(z) for z in f.read_text(encoding="utf-8").splitlines() if '"vorschau": {' in z and z.endswith("}"))
         return [dict(z["vorschau"], t=z["t"]) for z in zeilen]
 
-    def ergebnis(self):
-        o = self.pfad() / "ergebnis"
+    def ergebnis(self, name=None):
+        o = self.pfad(name) / "ergebnis"
+        if self.rechnet(o.parent.name):
+            return None
         if not (o / "bauteil.json").is_file() or not (o / "ergebnisnetz.json").is_file():
             return None
         b = json.loads((o / "bauteil.json").read_text(encoding="utf-8"))
@@ -236,10 +271,43 @@ class Werkstatt:
         return b
 
 
+def _beiseite(o):
+    """Leerer Ergebnisordner für eine neue Rechnung. Das vorige Ergebnis wartet nebenan, bis sie gelungen ist."""
+    e, alt = o / "ergebnis", o / "ergebnis_vorher"
+    if (e / "ergebnisnetz.json").is_file():
+        shutil.rmtree(alt, ignore_errors=True)
+        try:
+            os.replace(e, alt)
+        except OSError:
+            raise ValueError("Eine Datei des vorigen Ergebnisses ist noch in einem anderen Programm offen. Bitte dort schließen und noch einmal starten.") from None
+        shutil.copy2(o / "aufgabe.json", alt / "aufgabe_vorher.json")
+    shutil.rmtree(e, ignore_errors=True)
+    e.mkdir(exist_ok=True)
+    return e
+
+
+def _aufraeumen(o, gelungen):
+    """Nach der Rechnung: gelungen fällt das vorige Ergebnis weg, sonst kommt es zurück."""
+    e, alt = o / "ergebnis", o / "ergebnis_vorher"
+    if not alt.is_dir():
+        return
+    if gelungen:
+        return shutil.rmtree(alt, ignore_errors=True)
+    if (e / "rechnung.log").is_file():
+        shutil.copyfile(e / "rechnung.log", o / "letzte_rechnung.log")
+    for _ in range(20):                                         # Windows gibt Dateien eines beendeten Prozesses erst kurz danach frei
+        shutil.rmtree(e, ignore_errors=True)
+        try:
+            os.replace(alt / "aufgabe_vorher.json", o / "aufgabe.json") if (alt / "aufgabe_vorher.json").is_file() else None
+            return os.replace(alt, e)
+        except OSError:
+            time.sleep(0.2)
+
+
 def _inhalt(d):
     """Aufgabe ohne Angaben, die nichts bewirken: leere Werte und Null-Momente ergänzt die Oberfläche schon beim Ansehen."""
     if isinstance(d, dict):
-        return {k: _inhalt(v) for k, v in d.items() if v is not None and not (k == "moment" and not any(v))}
+        return {k: _inhalt(v) for k, v in d.items() if v is not None and k != "bohrung" and not (k == "moment" and not any(v))}
     return [_inhalt(v) for v in d] if isinstance(d, list) else d
 
 
@@ -271,18 +339,24 @@ def _waehlen(f, W):
         return W.neu(p.name, p.read_bytes())
 
 
-def _sichern(f, W, name):
-    q, vorschlag = W.datei(name)
+def _sichern(f, W, name, projekt):
+    q, vorschlag = W.datei(name, projekt)
     p = f.sichere(vorschlag)
     if p is None:
         return None
     if p.suffix.lower() != q.suffix:
         p = p.with_name(p.name + q.suffix)
-    shutil.copyfile(q, p)
+    try:
+        shutil.copyfile(q, p)
+    except shutil.SameFileError:
+        pass
+    except OSError as e:
+        raise ValueError(f"„{p.name}“ ließ sich dort nicht sichern: {e.strerror or e}") from None
     return str(p)
 
 
-def zeige_ordner(p):
+def oeffne(p):
+    """Datei oder Ordner mit dem Programm öffnen, das im System dafür vorgesehen ist."""
     if sys.platform == "win32":
         os.startfile(p)  # noqa: S606
     else:
@@ -301,7 +375,7 @@ def mach_server(ordner=None, port=0):
 
         def _sende(self, code, inhalt, typ="application/json; charset=utf-8", **kopf):
             if not isinstance(inhalt, bytes):
-                inhalt = json.dumps(inhalt, ensure_ascii=False).encode("utf-8")
+                inhalt = _json(inhalt)
             self.send_response(code)
             self.send_header("Content-Type", typ)
             self.send_header("Content-Length", str(len(inhalt)))
@@ -318,6 +392,10 @@ def mach_server(ordner=None, port=0):
             q = urllib.parse.parse_qs(u.query)
             return wirt in ("127.0.0.1", "localhost") and secrets.compare_digest(self.headers.get("X-Myzel") or q.get("t", [""])[0], token)
 
+        def _projekt(self, q):
+            """Jede Anfrage nennt ihr Projekt: zwei Reiter dürfen verschiedene offen haben."""
+            return urllib.parse.unquote(self.headers.get("X-Projekt") or "") or q.get("p") or None
+
         def do_GET(self):
             u = urllib.parse.urlsplit(self.path)
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
@@ -331,7 +409,7 @@ def mach_server(ordner=None, port=0):
                     return self._sende(200, f.read_bytes(), f"{typ}; charset=utf-8", Content_Security_Policy="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:")
                 if not self._erlaubt(u):
                     return self._sende(403, dict(fehler="Sitzung abgelaufen. Bitte Myzel neu starten."))
-                a = u.path[5:]
+                a, p = u.path[5:], self._projekt(q)
                 if a == "start":
                     from .. import direkt, nachweis
                     l = W.lauf
@@ -342,17 +420,17 @@ def mach_server(ordner=None, port=0):
                 if a == "stand":
                     return self._sende(200, W.stand(max(0, int(q.get("ab", 0)))))
                 if a == "verlauf":
-                    return self._sende(200, dict(bilder=W.bilder()))
+                    return self._sende(200, dict(bilder=W.bilder(p)))
                 if a == "bild":
-                    f = W.pfad() / "ergebnis" / "verlauf" / f"{int(q['nr'])}.json.gz"
+                    f = W.pfad(p) / "ergebnis" / "verlauf" / f"{int(q['nr'])}.json.gz"
                     return self._sende(200, f.read_bytes(), Content_Encoding="gzip") if f.is_file() else self._sende(404, dict(fehler="Das Bild gibt es nicht."))
                 if a == "ergebnisnetz":
-                    f = W.pfad() / "ergebnis" / f"{a}.json"
+                    f = W.pfad(p) / "ergebnis" / f"{a}.json"
                     return self._sende(200, f.read_bytes()) if f.is_file() else self._sende(404, dict(fehler="noch nichts da"))
                 if a == "ergebnis":
-                    return self._sende(200, dict(ergebnis=W.ergebnis()))
+                    return self._sende(200, dict(ergebnis=W.ergebnis(p)))
                 if a == "datei":
-                    f, ziel = W.datei(q["name"])
+                    f, ziel = W.datei(q["name"], p)
                     ziel = urllib.parse.quote(ziel)
                     art = "inline" if q.get("zeigen") else "attachment"
                     return self._sende(200, f.read_bytes(), "text/html; charset=utf-8" if f.suffix == ".html" else "application/octet-stream",
@@ -380,7 +458,7 @@ def mach_server(ordner=None, port=0):
             if not self._erlaubt(u):
                 return self._sende(403, dict(fehler="Sitzung abgelaufen. Bitte Myzel neu starten."))
             try:
-                a = u.path[5:]
+                a, p = u.path[5:], self._projekt(q)
                 if a == "vorn":                                 # ein zweiter Start holt das offene Fenster nach vorn
                     if f:
                         f.nach_vorn()
@@ -389,8 +467,12 @@ def mach_server(ordner=None, port=0):
                     if not f:
                         raise ValueError("Hier gibt es keine Systemdialoge.")
                     d, nr = json.loads(daten), secrets.token_hex(4)
-                    dialoge[nr] = Dialog(lambda: _waehlen(f, W) if d["art"] == "bauraum" else _sichern(f, W, d["name"]))
+                    dialoge[nr] = Dialog(lambda: _waehlen(f, W) if d["art"] == "bauraum" else _sichern(f, W, d["name"], p))
                     return self._sende(200, dict(nr=nr))
+                if a == "stopp":                                # wartet auf das Aufräumen, darum ohne Schloss
+                    if W.lauf:
+                        W.lauf.stopp()
+                    return self._sende(200, dict(ok=True))
                 with W.schloss:
                     if a == "bauraum":
                         r = W.neu(q["name"], daten)
@@ -399,15 +481,15 @@ def mach_server(ordner=None, port=0):
                     elif a == "oeffnen":
                         r = W.lade(json.loads(daten)["name"])
                     elif a == "projekt":
-                        r = W.speichere(json.loads(daten))
+                        r = W.speichere(json.loads(daten), p)
                     elif a == "rechnen":
-                        r = W.rechnen()
-                    elif a == "stopp":
-                        if W.lauf:
-                            W.lauf.stopp()
-                        r = dict(ok=True)
+                        r = W.rechnen(p)
                     elif a == "ordner":
-                        zeige_ordner(W.pfad() / "ergebnis" if (W.pfad() / "ergebnis").is_dir() else W.pfad())
+                        o = W.pfad(p)
+                        oeffne(o / "ergebnis" if (o / "ergebnis").is_dir() else o)
+                        r = dict(ok=True)
+                    elif a == "zeigen":
+                        oeffne(W.datei(json.loads(daten)["name"], p)[0])
                         r = dict(ok=True)
                     elif a == "puls":
                         r = dict(ok=True)
@@ -467,7 +549,7 @@ def laeuft_schon(merk):
     try:
         a = json.loads(merk.read_text(encoding="utf-8"))["adresse"]
         return a if _ruf(a, "puls").get("ok") else None
-    except (OSError, ValueError, KeyError):
+    except Exception:                                           # dort kann inzwischen auch etwas ganz anderes antworten
         return None
 
 
@@ -481,7 +563,7 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200):
         if a:
             try:
                 vorn = _ruf(a, "vorn")["vorn"]
-            except (OSError, ValueError, KeyError):
+            except Exception:
                 vorn = False
             return None if vorn else im_browser(a)
     merk.write_text(json.dumps(dict(adresse=s.adresse)), encoding="utf-8")

@@ -253,11 +253,14 @@ class Aufgabe:
                 kn.append(n)
                 k.append(np.full((len(n), 3), 10.0 * self.werkstoff["E"] * self.h))
                 continue
-            n = np.nonzero(((r < 0.9 * self.h) & (np.abs(z) < a.L / 2 - 0.5 * self.h)).ravel())[0]
-            # je Gitterschicht nur der achsnächste Knoten: zwei Reihen nebeneinander würden die Drehung sperren
             q = int(np.abs(a.a).argmax())
-            n = n[np.argsort(r.ravel()[n], kind="stable")]
-            n = np.sort(n[np.unique(np.unravel_index(n, self.nk)[q], return_index=True)[1]])
+            for tief in (0.5, 0.0, -0.6):                        # dünne Platte: ein einziger Knoten je Lager ließe das Teil kippen
+                n = np.nonzero(((r < 0.9 * self.h) & (np.abs(z) < a.L / 2 - tief * self.h)).ravel())[0]
+                # je Gitterschicht nur der achsnächste Knoten: zwei Reihen nebeneinander würden die Drehung sperren
+                n = n[np.argsort(r.ravel()[n], kind="stable")]
+                n = np.sort(n[np.unique(np.unravel_index(n, self.nk)[q], return_index=True)[1]])
+                if len(n) > 1:
+                    break
             kn.append(n)
             k.append(np.full((len(n), 3), 1e3 * self.werkstoff["E"] * self.h))
         return np.concatenate(kn), np.concatenate(k)

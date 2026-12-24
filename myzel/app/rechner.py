@@ -1,14 +1,14 @@
 """Der Rechenlauf als eigener Prozess: schreibt Fortschritt als JSON-Zeilen nach fortschritt.jsonl und die Bilder vom Wachsen nach verlauf/."""
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
 import traceback
 from pathlib import Path
 
-import numpy as np
-
+from ..ansicht import haut_mit_spannung
 from .zeichner import Zeichner, b64
 
 
@@ -19,24 +19,45 @@ def netz_json(V, F, s=None):
     return d
 
 
-def haut_mit_spannung(bild):
-    """Außenhaut des Tetraedernetzes, gekrümmte Dreiecke in vier geteilt."""
-    X, E, vm, _ = bild
-    f = np.concatenate([E[:, [0, 2, 1]], E[:, [0, 1, 3]], E[:, [1, 2, 3]], E[:, [0, 3, 2]]])
-    m = np.concatenate([E[:, [6, 5, 4]], E[:, [4, 8, 7]], E[:, [5, 9, 8]], E[:, [7, 9, 6]]])
-    _, i, z = np.unique(np.sort(f, 1), axis=0, return_index=True, return_counts=True)
-    f, m = f[i[z == 1]], m[i[z == 1]]
-    F = np.concatenate([np.c_[f[:, 0], m[:, 0], m[:, 2]], np.c_[m[:, 0], f[:, 1], m[:, 1]], np.c_[m[:, 2], m[:, 1], f[:, 2]], m])
-    k, F = np.unique(F, return_inverse=True)
-    F = F.reshape(-1, 3)
-    V = X[k]
-    if np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) < 0:
-        F = F[:, ::-1]
-    return V, F, vm[k]
+def _haenge_an_myzel():
+    """Stirbt Myzel ohne Abschied (Absturz, sofort beendet), rechnet dieser Prozess nicht herrenlos weiter."""
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p
+        h = k.OpenProcess(0x00100000, False, os.getppid())      # SYNCHRONIZE
+
+        def warte():
+            if h:
+                k.WaitForSingleObject(ctypes.c_void_p(h), 0xFFFFFFFF)
+                os._exit(3)
+    else:
+        eltern = os.getppid()
+
+        def warte():
+            while os.getppid() == eltern:
+                time.sleep(1)
+            import signal
+            os.killpg(os.getpgrp(), signal.SIGKILL) if os.getpgrp() == os.getpid() else os._exit(3)     # samt Netzgenerator
+    threading.Thread(target=warte, daemon=True).start()
+
+
+def _bleib_wach():
+    """Eine Rechnung über Nacht soll nicht am Ruhezustand hängen bleiben. Endet mit diesem Prozess."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # dauerhaft, System gebraucht
+        elif sys.platform == "darwin":
+            subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
 
 
 def main(pfad, ordner, name, stufe, anteil):
     from .. import ablauf
+    _haenge_an_myzel()
+    _bleib_wach()
     ordner, t0, schritt = Path(ordner), time.time(), [""]
     ordner.mkdir(parents=True, exist_ok=True)
     # Eigene Dateien statt der Standardausgabe: die gibt es im Windows-Programm ohne Konsole nicht
@@ -80,9 +101,16 @@ def main(pfad, ordner, name, stufe, anteil):
         zeichner.fertig()
         sag(fertig=True, bestanden=b["bestanden"])
         return 0
+    except MemoryError:
+        traceback.print_exc()
+        sag(fehler="Der Arbeitsspeicher reicht nicht. Andere Programme schließen oder eine gröbere Stufe nehmen.")
+        return 2
     except Exception as e:
         traceback.print_exc()
-        sag(fehler=f"{e}" or type(e).__name__)
+        # Eigene Meldungen sind schon verständlich, alles andere bekommt den Schritt und einen Rat dazu
+        eigen = isinstance(e, (ValueError, RuntimeError)) and "myzel" in Path(traceback.extract_tb(e.__traceback__)[-1].filename).parts and str(e)
+        sag(fehler=str(e) if eigen else f"Im Schritt „{schritt[0]}“ ging die Rechnung nicht auf. Oft hilft eine feinere Stufe, mehr Bauraum oder eine dickere "
+            f"Wand um die Bohrungen. Technisch: {type(e).__name__}, {e}")
         return 2
 
 

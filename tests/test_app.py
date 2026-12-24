@@ -3,8 +3,16 @@ import base64
 import copy
 import gzip
 import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
 import threading
+import time
+import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -75,9 +83,9 @@ def dienst(tmp_path):
     s = server.mach_server(tmp_path / "Prüf Ördner")
     threading.Thread(target=s.serve_forever, daemon=True).start()
 
-    def hol(weg, inhalt=None, token=None, wirt=None):
+    def hol(weg, inhalt=None, token=None, wirt=None, projekt=""):
         d = inhalt if inhalt is None or isinstance(inhalt, bytes) else json.dumps(inhalt).encode()
-        r = urllib.request.Request(s.adresse.split("#")[0] + weg, d, {"X-Myzel": s.token if token is None else token, **({"Host": wirt} if wirt else {})})
+        r = urllib.request.Request(s.adresse.split("#")[0] + weg, d, {"X-Myzel": s.token if token is None else token, "X-Projekt": urllib.parse.quote(projekt), **({"Host": wirt} if wirt else {})})
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=60) as a:
                 return a.status, a.read()
@@ -107,6 +115,104 @@ def test_server(dienst):
     assert len(n) == 2 and "Beispiel Kragarm" in n
     assert json.loads(dienst("api/oeffnen", dict(name="Beispiel Kragarm"))[1])["projekt"]["aufgabe"]["werkstoff"]["sigma_zul"] == 100
     assert dienst("api/datei?name=../projekt.json")[0] == 404
+
+
+def test_projektnamen(tmp_path):
+    """Überlange Namen, zerlegte Umlaute vom Mac, gleicher Name mit anderem Inhalt."""
+    W, roh = server.Werkstatt(tmp_path), (ORDNER / KRAGARM["bauraum"]).read_bytes()
+    assert [len(W.neu("a" * 70 + ".stl", roh)["name"]) for _ in range(2)] == [60, 62]
+    assert W.neu(unicodedata.normalize("NFD", "Träger.stl"), roh)["name"] == "Träger"
+    assert W.neu("x" * 59 + " y.stl", roh)["name"] == "x" * 59
+    a = W.neu("K.stl", roh)
+    shutil.rmtree(tmp_path / "K")
+    import trimesh
+    m = trimesh.load(ORDNER / KRAGARM["bauraum"])
+    m.apply_scale(2)
+    assert W.neu("K.stl", m.export(file_type="stl"))["netz"]["p"] != a["netz"]["p"]
+    for n in ("..", "", "a/../K", "/etc", "C:x"):
+        W.offen = None
+        with pytest.raises(FileNotFoundError):
+            W.pfad(n)
+
+
+def test_zwei_reiter(dienst):
+    """Zwei offene Reiter mit verschiedenen Projekten schreiben sich nicht gegenseitig hinein."""
+    roh = (ORDNER / KRAGARM["bauraum"]).read_bytes()
+    a, b = (json.loads(dienst(f"api/bauraum?name={n}.stl", roh)[1])["projekt"] for n in ("Eins", "Zwei"))
+    a["aufgabe"]["werkstoff"]["E"] = 1.0
+    assert dienst("api/projekt", a, projekt="Eins")[0] == 200
+    E = [json.loads(dienst("api/oeffnen", dict(name=n))[1])["projekt"]["aufgabe"]["werkstoff"]["E"] for n in ("Eins", "Zwei")]
+    assert E == [1.0, b["aufgabe"]["werkstoff"]["E"]]
+
+
+SCHEINRECHNER = """
+import json, sys, time
+from pathlib import Path
+o, wie = Path(sys.argv[1]), sys.argv[2]
+f = open(o / "fortschritt.jsonl", "w", buffering=1)
+f.write('{"text": "los"}\\nkaputte Zeile\\n')
+(o / "rechnung.log").write_text(wie)
+if wie == "haengt":
+    time.sleep(60)
+if wie == "stirbt":
+    sys.exit(9)
+(o / "bauteil.json").write_text(json.dumps(dict(masse=float(wie), bestanden=True, u=float("nan"))))
+(o / "ergebnisnetz.json").write_text("{}")
+f.write('{"fertig": true}\\n')
+"""
+
+
+def test_altes_ergebnis_ueberlebt(tmp_path, monkeypatch):
+    """Erst eine gelungene Rechnung ersetzt das vorige Ergebnis. Abbruch, Absturz und ein hart beendetes Myzel lassen es stehen."""
+    W = server.Werkstatt(tmp_path)
+    n = W.beispiel()["name"]
+    wie = ["1.5"]
+    monkeypatch.setattr(server, "rechenbefehl", lambda pfad, ordner, *_: [sys.executable, "-c", SCHEINRECHNER, str(ordner), wie[0]])
+
+    def rechne(w):
+        wie[0] = w
+        W.rechnen()
+        if w == "haengt":
+            while not W.lauf.zeilen:
+                time.sleep(0.02)
+            assert W.ergebnis() is None and W.stand(0)["zustand"] == "rechnet"
+            W.lauf.stopp()
+        W.lauf.faden.join(20)
+        return W.lauf.ende
+    assert rechne("haengt") == "abgebrochen" and W.ergebnis() is None
+    assert rechne("1.5") == "fertig" and W.ergebnis()["masse"] == 1.5
+    p = W.lade(n)["projekt"]
+    p["aufgabe"]["werkstoff"]["sigma_zul"] = 77
+    assert W.speichere(p)["veraltet"]
+    for w, ende in (("haengt", "abgebrochen"), ("stirbt", "fehler")):
+        assert rechne(w) == ende and W.ergebnis()["masse"] == 1.5 and W.ergebnis()["veraltet"]
+        assert (tmp_path / n / "letzte_rechnung.log").read_text() == w and not (tmp_path / n / "ergebnis_vorher").exists()
+    assert rechne("2.5") == "fertig" and W.ergebnis()["masse"] == 2.5 and not W.ergebnis()["veraltet"] and not (tmp_path / n / "ergebnis_vorher").exists()
+    server._beiseite(tmp_path / n)                              # Stromausfall mitten in der nächsten Rechnung
+    assert server.Werkstatt(tmp_path).lade(n)["ergebnis"]["masse"] == 2.5
+    assert json.loads(server._json(W.ergebnis()))["u"] is None  # NaN würde die Seite nicht lesen können
+
+
+@pytest.mark.skipif(os.name == "nt", reason="prüft Prozessgruppen unter POSIX, Windows läuft im Fenstertest")
+def test_rechner_stirbt_mit_myzel(tmp_path):
+    """Wird Myzel hart beendet, rechnet nichts herrenlos weiter."""
+    code = ("import sys, time\nfrom myzel.app import server\nW = server.Werkstatt(sys.argv[1])\nW.beispiel()\nW.rechnen()\n"
+            "while not W.lauf.zeilen: time.sleep(0.05)\nprint(W.lauf.p.pid, flush=True)\ntime.sleep(60)")
+    p = subprocess.Popen([sys.executable, "-W", "ignore", "-c", code, str(tmp_path)], stdout=subprocess.PIPE, cwd=ORDNER.parents[1])
+    kind = int(p.stdout.readline())
+    os.kill(kind, 0)
+    p.send_signal(signal.SIGKILL)
+    p.wait()
+    for _ in range(80):
+        try:
+            os.kill(kind, 0)
+        except ProcessLookupError:
+            return
+        if sys.platform == "linux" and Path(f"/proc/{kind}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+            return                                              # tot, nur im Container holt ihn niemand ab
+        time.sleep(0.1)
+    os.killpg(kind, signal.SIGKILL)
+    raise AssertionError("rechnet herrenlos weiter")
 
 
 class _Scheinfenster:
@@ -245,3 +351,69 @@ def test_zeichner_haelt_nie_auf(tmp_path):
         z.zeige(*_kugeln(2.0, ((0, 0, 0), r)), A, f"{r:.2f}")
     z.fertig()
     assert zeilen[-1]["was"] == "12.00" and [q["nr"] for q in zeilen] == list(range(1, len(zeilen) + 1))
+
+
+def _platte(ordner, x, y, z, r=3.0):
+    """Aufgabe mit einer gelochten Platte: links zwei Lager, rechts die Last."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from myzel.flaeche import schreibe_step
+    k, orte = BRepPrimAPI_MakeBox(x, y, z).Shape(), [(x / 10, y / 5), (x / 10, 4 * y / 5), (0.9 * x, y / 2)]
+    for u, v in orte:
+        k = BRepAlgoAPI_Cut(k, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(u, v, -z), gp_Dir(0, 0, 1)), r, 3 * z).Shape()).Shape()
+    schreibe_step(k, ordner / "platte.step")
+    d = copy.deepcopy(KRAGARM)
+    d.update(bauraum="platte.step", anschluesse=[dict(name=n, typ=t, mitte=[u, v, z / 2], achse=[0, 0, 1], radius=r, laenge=z, wand=2.5, sitz=50000)
+                                                 for (u, v), n, t in zip(orte, "ABK", ("lager", "lager", "last"))],
+             lasten=[dict(name="a", punkt=[*orte[2], z / 2], kraft=[300, -900, 20], an=["K"], nachweis=True)])
+    d.pop("kos", None)
+    d.pop("sperrzonen_loeschen", None)
+    return d
+
+
+def test_duenne_platte(tmp_path):
+    """Dünn heißt: mehr Rechengröße, und jedes Lager hält auch bei zwei Gitterlagen gegen Kippen."""
+    from myzel.aufgabe import lade_netz
+    from myzel.naehrboden import naehrboden
+    d = _platte(tmp_path, 120, 60, 4)
+    tri = lade_netz(tmp_path / "platte.step")
+    m = ablauf.massstab(tri)
+    assert 4 / m > 14 and ablauf.volumen(tri) / m**3 <= 4.001e6
+    for q in (m, 0.455):                                        # einmal richtig, einmal so grob, dass nur zwei Lagen übrig bleiben
+        p = tmp_path / "x.json"
+        p.write_text(json.dumps({**d, "massstab": q}), encoding="utf-8")
+        A = Aufgabe(p, 3.75)
+        assert len(A.lagerung()[0]) >= 4
+        x, st = naehrboden(A, 0.2, schritte=3, melde=None)
+        assert np.isfinite(x).all() and 0 < st.arbeit() < np.inf
+
+
+def test_massstab_an_bewaehrten_teilen_unveraendert():
+    import trimesh
+    k = lambda *e: ablauf.massstab(trimesh.creation.box(e).triangles)  # noqa: E731
+    assert k(200, 90, 30) == 1 and np.isclose(k(20, 9, 3), 0.1 * (0.54 / 0.3)**(1 / 3)) and np.isclose(k(1200, 540, 180), (116.64 / 4)**(1 / 3))
+
+
+def test_fehlermeldung_ist_verstaendlich(tmp_path, monkeypatch):
+    """Eigene Meldungen kommen unverändert an, fremde mit Schritt und Rat."""
+    skript = """import sys, numpy as np
+from myzel import ablauf
+from myzel.app import rechner
+def rechne(*a, phase, **k):
+    phase("Keimung", 0.06)
+    if sys.argv[2] == "fremd": np.linalg.inv(np.zeros((2, 2)))
+    from myzel.aufgabe import loch_schliessen
+    import trimesh
+    loch_schliessen(trimesh.creation.box((1, 1, 1)).triangles, np.zeros(3), np.array([0, 0, 1.0]), 0.1)
+ablauf.rechne = rechne
+sys.exit(rechner.main("x.json", sys.argv[1], "bauteil", "entwurf", 0.2))"""
+    for art, erwartet in (("fremd", "Im Schritt „Keimung“"), ("eigen", "Kein Loch mit Radius 0.1")):
+        assert subprocess.run([sys.executable, "-c", skript, str(tmp_path / art), art], cwd=Path(__file__).parents[1]).returncode == 2
+        fehler = json.loads((tmp_path / art / "fortschritt.jsonl").read_text(encoding="utf-8").splitlines()[-1])["fehler"]
+        assert fehler.startswith(erwartet), fehler
+
+
+def test_gewicht_im_bericht():
+    from myzel.ansicht import gewicht
+    assert [gewicht(x) for x in (0.787, 3.6041, 123.4, 0.0123, 0.000812)] == ["0,787 kg", "3,604 kg", "123,4 kg", "12,3 g", "0,812 g"]

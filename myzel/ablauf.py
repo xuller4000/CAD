@@ -23,9 +23,14 @@ def volumen(T):
     return abs(float(np.einsum("ij,ij->", T[:, 0], np.cross(T[:, 1], T[:, 2])))) / 6
 
 
-def massstab(V):
-    """Längenfaktor der Voreinstellungen. Sie sind an Teilen mit 0,3 bis 4 Liter Bauraum erprobt; kleinere und größere werden skaliert."""
-    return float(np.clip((V / 0.3e6)**(1 / 3), 0.3, 1) * np.clip((V / 4e6)**(1 / 3), 1, 5))
+def massstab(tri):
+    """Längenfaktor der Voreinstellungen. Sie sind an Teilen mit 0,3 bis 4 Liter Bauraum erprobt; kleinere und größere werden skaliert.
+
+    Dünne Platten bekommen mehr Rechengröße, bis die Dicke vom Gitter aufgelöst wird oder die 4 Liter erreicht sind."""
+    V = volumen(tri)
+    dicke = 4 * V / np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1).sum()    # 2 V / Oberfläche
+    m, voll = np.clip((V / 0.3e6)**(1 / 3), 0.02, 1), (V / 4e6)**(1 / 3)
+    return float(max(min(m, dicke / 14), min(m, voll)) * np.clip(voll, 1, 5))
 
 
 def einstellungen(d, V, stufe="standard", anteil=0.2):
@@ -54,7 +59,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     d = json.loads(Path(pfad).read_text(encoding="utf-8"))
     phase("Bauraum einlesen", 0.01)
     tri = lade_netz(Path(pfad).parent / d["bauraum"])
-    m = massstab(volumen(tri))
+    m = massstab(tri)
     norm = ordner / "aufgabe_norm.json"
     norm.write_text(json.dumps({**d, "massstab": m, "bauraum": str((Path(pfad).parent / d["bauraum"]).resolve())}), encoding="utf-8")
     grob, fein, um = einstellungen({**d, "werkstoff": {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}}, volumen(tri) / m**3, stufe, anteil)

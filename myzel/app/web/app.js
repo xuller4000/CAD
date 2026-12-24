@@ -19,13 +19,15 @@ function el(was, a, ...kinder) {
 const svg = s => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstChild; };
 const zahl = (x, n = 2) => Number(x).toLocaleString('de-DE', { maximumFractionDigits: n });
 const fest = (x, n) => Number(x).toLocaleString('de-DE', { maximumFractionDigits: n, minimumFractionDigits: n });
+// Kleine Teile in Gramm, sonst stünde da 0,001 kg
+const kilo = x => { const [v, e] = x >= .1 ? [x, 'kg'] : [1000 * x, 'g'], n = Math.min(3, Math.max(0, (e == 'kg' ? 3 : 2) - Math.floor(Math.log10(Math.max(v, 1e-9))))); return [fest(v, n), e]; }, gewicht = x => kilo(x).join(' ');
 const glatt = x => Number(x).toLocaleString('de-DE', { maximumFractionDigits: 6, useGrouping: false });
-// "12.000" heißt bei Kräften zwölftausend, bei Maßen zwölf
-const lies = (s, tausender) => { s = String(s).trim().replace(/[\s']/g, '').replace('−', '-'); if (tausender && /^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); return s === '' ? NaN : Number(s); };
+// "12.000" heißt bei Kräften zwölftausend, bei Maßen zwölf. Stehen Punkt und Komma da, trennt das hintere die Nachkommastellen
+const lies = (s, tausender) => { s = String(s).trim().replace(/[\s']/g, '').replace('−', '-'); if (tausender && /^[-+]?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); if (s.includes(',')) s = s.lastIndexOf('.') > s.lastIndexOf(',') ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.'); return s === '' ? NaN : Number(s); };
 
-async function hol(weg, inhalt) {
+async function hol(weg, inhalt, projekt = S.name) {
   let r;
-  try { r = await fetch('/api/' + weg, { method: inhalt === undefined ? 'GET' : 'POST', headers: { 'X-Myzel': schluessel }, body: inhalt === undefined || inhalt instanceof Blob ? inhalt : JSON.stringify(inhalt) }); }
+  try { r = await fetch('/api/' + weg, { method: inhalt === undefined ? 'GET' : 'POST', headers: { 'X-Myzel': schluessel, 'X-Projekt': encodeURIComponent(projekt || '') }, body: inhalt === undefined || inhalt instanceof Blob ? inhalt : JSON.stringify(inhalt) }); }
   catch { throw new Error('Myzel antwortet nicht. Ist das Programm noch offen?'); }
   const d = await r.json(); if (!r.ok) throw new Error(d.fehler || 'Unbekannter Fehler'); return d;
 }
@@ -42,7 +44,7 @@ let A, B;
 function feld(o, k, einheit, wie = {}) {
   const i = el('input', { type: 'text', inputMode: 'decimal', value: o[k] == null ? '' : glatt(o[k]), 'aria-label': wie.name || k, placeholder: wie.leer || '' });
   i.onchange = () => {
-    const v = lies(i.value, einheit == 'MPa'), leer = i.value.trim() === '';
+    const v = lies(i.value, einheit == 'MPa' || einheit == 'N/mm³'), leer = i.value.trim() === '';
     if (leer && 'leer' in wie) { delete o[k]; i.classList.remove('falsch'); return geaendert(wie.neu); }
     const gut = Number.isFinite(v) && (wie.min == null || v >= wie.min) && (wie.ueber == null || v > wie.ueber) && (wie.max == null || v <= wie.max);
     i.classList.toggle('falsch', !gut);
@@ -66,13 +68,14 @@ const schalter = (an, nimm, name) => el('input.schalter', { type: 'checkbox', ch
 
 /* ---------- Anschlüsse ---------- */
 const auf = () => S.P.aufgabe;
-const abstand = (p, q) => Math.hypot(...p.map((x, k) => x - q[k]));
-const anschlussZu = b => auf().anschluesse.find(a => abstand(a.mitte, b.mitte) < .5 * Math.max(b.radius, .3 * b.laenge) && Math.abs(a.radius / b.radius - 1) < .1);
+// Die Bohrung steht als Nummer dabei. Nur Aufgaben von früher müssen noch über die Lage zugeordnet werden
+function passt(a, b) { const d = a.mitte.map((x, k) => x - b.mitte[k]), z = d.reduce((s, x, k) => s + x * b.achse[k], 0), quer = Math.sqrt(Math.max(0, d.reduce((s, x) => s + x * x, 0) - z * z)); return quer < .5 * b.radius && Math.abs(z) < .5 * b.laenge && Math.abs(a.radius / b.radius - 1) < .1; }
+const anschlussZu = b => { const nr = S.P.bohrungen.indexOf(b); return auf().anschluesse.find(a => a.bohrung === nr); };
 const bohrungZu = a => S.P.bohrungen.find(b => anschlussZu(b) === a);
 function freierName(b) { const n = auf().anschluesse.map(a => a.name); let i = 1; while (n.includes(`${b} ${i}`)) i++; return `${b} ${i}`; }
 const wandVon = b => Math.max(1, Math.round(Math.min(6, .4 * b.radius + 1.5) * 2) / 2);
 function anlegen(b, typ) {
-  const a = { name: freierName({ lager: 'Lager', last: 'Last', frei: 'Bohrung' }[typ]), typ, mitte: [...b.mitte], achse: [...b.achse], radius: b.radius, laenge: b.laenge, wand: typ == 'frei' ? 0 : wandVon(b) };
+  const a = { name: freierName({ lager: 'Lager', last: 'Last', frei: 'Bohrung' }[typ]), typ, mitte: [...b.mitte], achse: [...b.achse], bohrung: S.P.bohrungen.indexOf(b), radius: b.radius, laenge: b.laenge, wand: typ == 'frei' ? 0 : wandVon(b) };
   if (b.halblaenge) { a.halblaenge = b.halblaenge; a.richtung = [...b.richtung]; }
   if (typ != 'frei') a.sitz = 50000;
   auf().anschluesse.push(a); return a;
@@ -96,8 +99,12 @@ function neueLast() { const an = lastBohrungen().map(a => a.name); let i = 1; wh
 
 /* ---------- Speichern ---------- */
 let uhr, schreibt = Promise.resolve();
-function geaendert(neu) { if (neu) male(); szene(); clearTimeout(uhr); uhr = setTimeout(speichern, 250); }
-function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P); return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt])); S.meldungen = r.meldungen; if (S.ergebnis) S.ergebnis.veraltet = r.veraltet; schritteMalen(); hinweiseMalen(); }).catch(e => melde(e.message)); }
+// Neu zeichnen erst, wenn die Maustaste oben ist: sonst verschwindet der Knopf unter dem Zeiger, bevor der Klick zählt
+let unten = false, steht = false;
+addEventListener('pointerdown', () => unten = true, true); for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, () => setTimeout(() => unten = false), true);
+function bald() { if (steht) return; steht = true; const tu = () => { if (unten) return setTimeout(tu, 20); steht = false; if (S.P) male(); }; setTimeout(tu); }
+function geaendert(neu) { if (neu) bald(); szene(); clearTimeout(uhr); uhr = setTimeout(speichern, 250); }
+function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P), name = S.name; return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt]), name); if (S.name != name) return; S.meldungen = r.meldungen; if (S.ergebnis) S.ergebnis.veraltet = r.veraltet; schritteMalen(); hinweiseMalen(); }).catch(e => melde(e.message)); }
 
 /* ---------- Seiten ---------- */
 const hinweisbox = el('div'), fehler = s => S.meldungen.filter(m => m.art == 'fehler' && (!s || m.schritt == s));
@@ -110,7 +117,7 @@ const SEITEN = {
   bauraum() {
     const b = A.box, d = [0, 1, 2].map(k => b[1][k] - b[0][k]);
     return [el('h2', null, 'Bauraum'), el('p', null, 'So viel Platz hat das Bauteil höchstens. Bohrungen für Lager und Schrauben müssen im Körper schon drin sein.'),
-      el('div.gruppe', null, zeile('Größe', el('b', null, d.map(x => zahl(x, 1)).join(' × ') + ' mm')), zeile('Volumen', el('b', null, zahl(S.volumen / 1000, 1) + ' cm³')), zeile('Voll aus ' + auf().werkstoff.name, el('b', null, zahl(S.volumen * auf().werkstoff.rho, 3) + ' kg')), zeile('Gefundene Bohrungen', el('b', null, String(S.P.bohrungen.length)))),
+      el('div.gruppe', null, zeile('Größe', el('b', null, d.map(x => zahl(x, 1)).join(' × ') + ' mm')), zeile('Volumen', el('b', null, zahl(S.volumen / 1000, S.volumen < 1e4 ? 3 : 1) + ' cm³')), zeile('Voll aus ' + auf().werkstoff.name, el('b', null, gewicht(S.volumen * auf().werkstoff.rho))), zeile('Gefundene Bohrungen', el('b', null, String(S.P.bohrungen.length)))),
       !S.P.bohrungen.length && el('div.hinweis.fehler', null, 'In diesem Körper habe ich keine runde Bohrung gefunden. Ohne Bohrungen lassen sich keine Lager und Lasten setzen.'),
       weiter('anschluesse')];
   },
@@ -153,12 +160,12 @@ const SEITEN = {
   rechnen() {
     if (S.lauf?.projekt == S.name && S.lauf.zustand == 'rechnet') return laufseite();
     const st = { entwurf: 'Grobes Netz, zeigt schnell, wohin das Material will. Nicht als Nachweis nehmen.', standard: 'Guter Kompromiss für die meisten Teile, mit Nachweis auf zwei Netzen.', fein: 'Feines Netz und mehr Runden. Das leichteste Ergebnis, dauert am längsten.' }, p = S.P;
-    const wert = el('b', null, `${zahl(100 * p.anteil, 0)} %, ${zahl(p.anteil * S.volumen * auf().werkstoff.rho, 3)} kg`);
-    return [el('h2', null, 'Rechnen'), S.lauf?.projekt == S.name && ['fehler', 'abgebrochen'].includes(S.lauf.zustand) && el('div.hinweis.fehler', null, S.lauf.zustand == 'abgebrochen' ? 'Die letzte Rechnung wurde abgebrochen.' : `Die letzte Rechnung ist gescheitert: ${S.lauf.fehler}`),
+    const text = () => `${zahl(100 * p.anteil, 0)} %, ${gewicht(p.anteil * S.volumen * auf().werkstoff.rho)}`, wert = el('b', null, text());
+    return [el('h2', null, 'Rechnen'), S.lauf?.projekt == S.name && ['fehler', 'abgebrochen'].includes(S.lauf.zustand) && el('div.hinweis.fehler', null, S.lauf.zustand == 'abgebrochen' ? 'Die letzte Rechnung wurde abgebrochen.' : `Die letzte Rechnung ist gescheitert: ${S.lauf.fehler}`, S.ergebnis ? ' Das vorige Ergebnis ist noch da.' : ''),
       el('h3', null, 'Gründlichkeit'), wahlfeld([['entwurf', 'Entwurf'], ['standard', 'Standard'], ['fein', 'Fein']], p.stufe, k => { p.stufe = k; geaendert(true); }, 'Gründlichkeit'), el('p.klein', { style: 'margin:4px' }, st[p.stufe]),
-      el('h3', null, 'Startmasse'), el('div.gruppe', null, el('div.zeile', null, el('span', null, 'Anteil am Bauraum'), wert), el('div.mehr', null, el('input', { type: 'range', min: 5, max: 50, value: Math.round(100 * p.anteil), 'aria-label': 'Startmasse in Prozent des Bauraums', oninput: e => { p.anteil = e.target.value / 100; wert.textContent = `${zahl(100 * p.anteil, 0)} %, ${zahl(p.anteil * S.volumen * auf().werkstoff.rho, 3)} kg`; }, onchange: () => geaendert() }), el('p.klein', null, 'Damit sucht Myzel die Lastwege. Die endgültige Masse ergibt sich danach aus der zulässigen Spannung.'))),
+      el('h3', null, 'Startmasse'), el('div.gruppe', null, el('div.zeile', null, el('span', null, 'Anteil am Bauraum'), wert), el('div.mehr', null, el('input', { type: 'range', min: 5, max: 50, value: Math.round(100 * p.anteil), 'aria-label': 'Startmasse in Prozent des Bauraums', oninput: e => { p.anteil = e.target.value / 100; wert.textContent = text(); }, onchange: () => geaendert() }), el('p.klein', null, 'Damit sucht Myzel die Lastwege. Die endgültige Masse ergibt sich danach aus der zulässigen Spannung.'))),
       hinweisbox, el('button.knopf.blau.breit', { id: 'starten', style: 'margin-top:16px', disabled: !!fehler().length, onclick: starten }, S.ergebnis ? 'Neu berechnen' : 'Berechnen'),
-      el('p.klein.mitte', { style: 'margin-top:10px' }, S.ergebnis ? 'Das vorhandene Ergebnis wird dabei ersetzt.' : 'Die Rechnung läuft lokal und braucht je nach Teil einige Minuten bis Stunden.')];
+      el('p.klein.mitte', { style: 'margin-top:10px' }, S.ergebnis ? 'Das vorhandene Ergebnis wird erst ersetzt, wenn die neue Rechnung gelungen ist.' : 'Die Rechnung läuft lokal und braucht je nach Teil einige Minuten bis Stunden.')];
   },
   ergebnis() {
     const e = S.ergebnis; if (!e) return [el('h2', null, 'Ergebnis'), el('p', null, 'Hier erscheint das fertige Bauteil, sobald gerechnet wurde.')];
@@ -166,8 +173,8 @@ const SEITEN = {
     const genau = x => zahl(x, e.grenze < 100 || (!e.bestanden && Math.round(sp) == Math.round(e.grenze)) ? 1 : 0);      // sonst stünde da „20 von 20“ und trotzdem durchgefallen
     return [el('h2', null, 'Ergebnis'), e.veraltet && el('div.hinweis.fehler', null, el('span', null, 'Die Eingaben wurden seit dieser Rechnung geändert. ', el('button', { onclick: () => geh('rechnen') }, 'Neu berechnen'))), el('div.urteil' + (e.bestanden ? '' : '.nein'), null, svg(H + (e.bestanden ? '<path d="M9.5 15.5l4 4 7.5-8.5"/>' : '<path d="M15 8.5v8M15 21v.1"/>') + '</svg>'),
       el('span', null, e.bestanden ? 'Hält' : 'Grenze überschritten', el('small', null, `Höchste Spannung ${genau(sp)} von ${genau(e.grenze)} MPa` + (e.bestanden ? '' : e.stufe == 'entwurf' ? '. Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : e.stelle ? `. Die Spitze sitzt an der Bohrung ${e.stelle}. Dort hilft eine längere oder dickere Bohrung mehr als zusätzliche Masse.` : '. Mehr Startmasse oder ein größerer Bauraum helfen.')))),
-      el('div.werte', null, [['Masse', fest(e.masse, 3), 'kg'], ['Größte Spannung', genau(sp), 'MPa'], ['99 % liegen unter', zahl(n.p99, 0), 'MPa'], ['Verschiebung', fest(n.u, 2), 'mm']].map(([t, w, u]) => el('div', null, el('span', null, t), el('strong', null, w, el('em', null, u))))),
-      el('h3', null, 'Dateien'), el('div.laden', null, e.dateien.map(f => el('a.knopf', { href: `/api/datei?name=${encodeURIComponent(f.name)}&t=${encodeURIComponent(schluessel)}`, download: '', onclick: e => { if (S.start.eigen) { e.preventDefault(); sichern(f.name); } } }, { step: 'STEP (CAD)', stl: 'STL (Druck)', html: '3D-Bericht', inp: f.name == 'bauteil.inp' ? 'INP (CalculiX)' : `INP ${f.name.match(/_(\d+)\.inp/)?.[1] || ''}` }[f.name.split('.').pop()]))),
+      el('div.werte', null, [['Masse', ...kilo(e.masse)], ['Größte Spannung', genau(sp), 'MPa'], ['99 % liegen unter', zahl(n.p99, 0), 'MPa'], ['Verschiebung', fest(n.u, n.u < .1 ? 4 : 2), 'mm']].map(([t, w, u]) => el('div', null, el('span', null, t), el('strong', null, w, el('em', null, u))))),
+      el('h3', null, 'Dateien'), el('div.laden', null, e.dateien.map(f => el('a.knopf', { href: `/api/datei?name=${encodeURIComponent(f.name)}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}${f.name.endsWith('.html') ? '&zeigen=1' : ''}`, ...(f.name.endsWith('.html') ? { target: '_blank' } : { download: '' }), onclick: e => { if (S.start.eigen) { e.preventDefault(); f.name.endsWith('.html') ? sicher(hol)('zeigen', { name: f.name }) : sichern(f.name); } } }, { step: 'STEP (CAD)', stl: 'STL (Druck)', html: '3D-Bericht', inp: f.name == 'bauteil.inp' ? 'INP (CalculiX)' : `INP ${f.name.match(/_(\d+)\.inp/)?.[1] || ''}` }[f.name.split('.').pop()]))),
       el('button.knopf.breit', { style: 'margin-top:10px', onclick: sicher(() => hol('ordner', {})) }, 'Ordner öffnen'),
       el('h3', null, 'Nachweis'), el('div.gruppe', null, e.nachweis.map(x => zeile(`Netz ${zahl(x.netz, 1)} mm`, el('b', null, `${zahl(x.max, 0)} MPa`))), e.gegenprobe && zeile('Gegenprobe mit CalculiX', el('b', null, `${zahl(e.gegenprobe.max, 0)} MPa`)), zeile('Lagersitz', el('b', null, e.sitz == 'starr' ? 'starr' : 'elastisch')), zeile('Rechenzeit', el('b', null, dauer(e.dauer)))),
       n.faelle?.length > 1 && [el('h3', null, 'Lastfälle'), el('div.gruppe', null, n.faelle.map((f, i) => zeile(f.name || `Lastfall ${i + 1}`, el('b', null, `${zahl(f.max, 0)} MPa, ${fest(f.u, 2)} mm`))))]];
@@ -190,7 +197,7 @@ function laufseite() {
     el('p.mitte', { id: 'phase' }, L.phase || 'Rechenkern startet'), el('p.klein.mitte', { id: 'warum' }, ERKLAERT[L.phase] || ''),
     el('div.gruppe', { id: 'stand', hidden: !B.liste.length }, zeile('Masse jetzt', el('b', { id: 'masse' }, masse()))), el('h3', null, 'Protokoll'), el('pre', { id: 'text' }, L.text.slice(-300).join('\n')), el('button.knopf.rot.breit', { style: 'margin-top:14px', onclick: sicher(() => hol('stopp', {})) }, 'Abbrechen')];
 }
-const masse = () => { const b = B.liste.at(-1); return b ? `${fest(b.masse / 1000, 3)} kg` : ''; };
+const masse = () => { const b = B.liste.at(-1); return b ? gewicht(b.masse / 1000) : ''; };
 const starten = sicher(async () => { await speichern(); if (fehler().length) return geh('rechnen'); await hol('rechnen', {}); S.ergebnis = null; verfolge(); geh('rechnen'); });
 function verfolge() { if (S.lauf?.zustand == 'rechnet') return; S.lauf = { projekt: S.name, zustand: 'rechnet', n: 0, anteil: 0, t: 0, text: [] }; B.leere(); B.live = true; horch(S.lauf); }
 async function horch(L) {
@@ -211,10 +218,12 @@ async function horch(L) {
 }
 async function fertig(L) {
   if (S.name != L.projekt) return melde(L.zustand == 'fertig' ? `${L.projekt}: Rechnung fertig.` : `${L.projekt}: ${L.fehler || 'abgebrochen'}`);
-  if (L.zustand == 'fertig') { S.ergebnis = (await hol('ergebnis')).ergebnis; await ergebnisLaden(); geh('ergebnis'); }
-  else { B.leere(); A.setze('form', null); geh('rechnen'); if (L.zustand == 'fehler') melde(L.fehler); }
+  const e = (await hol('ergebnis', undefined, L.projekt)).ergebnis; if (S.name != L.projekt) return; S.ergebnis = e;
+  if (L.zustand == 'fertig') { await ergebnisLaden(); if (S.name == L.projekt) geh('ergebnis'); return; }
+  B.leere(); A.setze('form', null); geh('rechnen'); if (L.zustand == 'fehler') melde(L.fehler); if (e) { await ergebnisLaden(); await verlaufLaden(); }
 }
-async function ergebnisLaden() { A.setze('form', null); if (!S.ergebnis) return; A.smax = S.ergebnis.grenze; const d = await hol('ergebnisnetz'); A.netz('spannung', d, { farbe: METALL }); const { s, ...o } = d; A.netz('form', o, { farbe: METALL }); S.zeig.spannung ??= true; }
+async function verlaufLaden() { const n = S.name, r = await hol('verlauf'); if (S.name == n && !B.liste.length) { B.dazu(r.bilder); szene(); } }
+async function ergebnisLaden() { A.setze('form', null); if (!S.ergebnis) return; const n = S.name, d = await hol('ergebnisnetz'); if (S.name != n || !S.ergebnis) return; A.smax = S.ergebnis.grenze; A.netz('spannung', d, { farbe: METALL }); const { s, ...o } = d; A.netz('form', o, { farbe: METALL }); S.zeig.spannung ??= true; }
 
 /* ---------- 3D ---------- */
 function szene() {
@@ -256,12 +265,18 @@ function schritteMalen() {
   $('#schritte').replaceChildren(...SCHRITTE.map(([k, t]) => el('button', { role: 'tab', id: 'tab-' + k, 'aria-selected': String(k == S.schritt), disabled: k == 'ergebnis' && !S.ergebnis, onclick: () => geh(k) }, t, k in gut && el('i.' + (fehler(k).length ? 'offen' : gut[k] ? 'gut' : 'leer'), { title: fehler(k).length ? 'noch offen' : '' }))));
   const L = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name; $('#los').textContent = L ? 'Rechnet …' : 'Berechnen'; $('#los').onclick = L ? () => geh('rechnen') : () => fehler().length ? (geh(fehler()[0].schritt), melde(fehler()[0].text)) : geh('rechnen');
 }
-function male() { const t = $('#tafel'), y = t.scrollTop; t.replaceChildren(...SEITEN[S.schritt]().flat(9).filter(Boolean)); t.scrollTop = y; schritteMalen(); hinweiseMalen(); }
+let gemalt;
+function male() {
+  const t = $('#tafel'), y = t.scrollTop, stellen = () => [...t.querySelectorAll('input,select,button,a')], alt = document.activeElement, nr = gemalt == S.schritt ? stellen().indexOf(alt) : -1;
+  t.replaceChildren(...SEITEN[S.schritt]().flat(9).filter(Boolean)); t.scrollTop = y; schritteMalen(); hinweiseMalen(); gemalt = S.schritt;
+  const neu = nr < 0 ? null : stellen()[nr]; if (neu?.tagName == alt.tagName) neu.focus({ preventScroll: true });      // wer mit der Tabulatortaste arbeitet, bleibt an seiner Stelle
+}
 function geh(s) { S.schritt = s; $('#tafel').scrollTop = 0; male(); szene(); const p = $('#text'); if (p) p.scrollTop = 1e9; }
 
 function aufmachen(d) {
   $('#meldung').hidden = true;
   S.name = d.name; S.P = d.projekt; S.meldungen = d.meldungen; S.ergebnis = d.ergebnis; S.wahl = null; S.zeig = { bauraum: true, lasten: true };
+  for (const a of auf().anschluesse) if (a.bohrung == null) { const i = S.P.bohrungen.findIndex((b, i) => passt(a, b) && !auf().anschluesse.some(x => x.bohrung === i)); if (i >= 0) a.bohrung = i; }
   document.body.classList.remove('leer'); $('.marke span').textContent = d.name; document.title = `${d.name} | Myzel`;
   for (const k of [...A.teile.keys()]) A.setze(k, null);
   const V = zerlege(d.netz.p, Float32Array), I = zerlege(d.netz.i, Uint32Array), h = kantig(V, I);
@@ -269,7 +284,7 @@ function aufmachen(d) {
   S.volumen = Math.abs(v) / 6;
   A.setze('raum', { P: h.P, Q: h.Q, farbe: [.80, .84, .90], deckt: .30 }); A.setze('hauch', { P: h.P, Q: h.Q, farbe: [.72, .75, .80], deckt: .10 }); A.setze('kanten', { P: h.L, Q: h.L, farbe: [.45, .48, .54], deckt: .55, linien: true });
   A.einpassen(V); A.richtung('iso'); B.leere(); rand();
-  if (d.rechnet) verfolge(); else if (S.ergebnis) hol('verlauf').then(r => { if (S.name == d.name && !B.liste.length) { B.dazu(r.bilder); szene(); } }).catch(() => 0);
+  if (d.rechnet) { S.lauf = null; verfolge(); } else if (S.ergebnis) verlaufLaden().catch(() => 0);
   if (S.ergebnis) sicher(async () => { await ergebnisLaden(); szene(); })();
   geh(d.rechnet ? 'rechnen' : S.ergebnis ? 'ergebnis' : 'bauraum');
 }
@@ -277,13 +292,13 @@ async function heim() {
   if (S.P) await speichern(); S.P = S.name = null; B.leere(); B.sichtbar(false); document.body.classList.add('leer'); $('.marke span').textContent = 'Myzel'; document.title = 'Myzel'; $('#skala').hidden = true;
   for (const k of [...A.teile.keys()]) A.setze(k, null); A.beschrifte([]); A.waehlbar = [];
   S.start = await hol('start');
-  $('#projekte').replaceChildren(...(S.start.projekte.length ? [el('h3', null, 'Projekte'), el('div.gruppe', null, S.start.projekte.map(p => el('button.zeile.wahl', { onclick: sicher(async () => aufmachen(await hol('oeffnen', { name: p.name }))) }, el('span', null, p.name, el('small', null, new Date(p.zeit * 1000).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))), p.masse && el('b', null, `${fest(p.masse, 3)} kg`))))] : []));
+  $('#projekte').replaceChildren(...(S.start.projekte.length ? [el('h3', null, 'Projekte'), el('div.gruppe', null, S.start.projekte.map(p => el('button.zeile.wahl', { onclick: sicher(async () => aufmachen(await hol('oeffnen', { name: p.name }))) }, el('span', null, p.name, el('small', null, new Date(p.zeit * 1000).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))), p.name == S.start.rechnet ? el('b', null, 'rechnet …') : p.masse && el('b', null, gewicht(p.masse)))))] : []));
 }
 // Im eigenen Fenster öffnet Myzel die Dateidialoge des Systems. Die bleiben beliebig lange offen, darum wird nachgefragt statt gewartet
 async function dialog(was) { const { nr } = await hol('dialog', was); for (;;) { const r = await hol(`dialog?nr=${nr}`); if (r.fehler) throw new Error(r.fehler); if (r.fertig) return r.wert; } }
 const waehlen = sicher(async () => { const d = await dialog({ art: 'bauraum' }); if (d) aufmachen(d); });
 const sichern = sicher(async name => { const p = await dialog({ art: 'sichern', name }); if (p) melde(`Gesichert: ${p}`); });
-const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test(f.name)) throw new Error('Bitte eine STEP- oder STL-Datei wählen.'); aufmachen(await hol(`bauraum?name=${encodeURIComponent(f.name)}`, f)); });
+const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test(f.name)) throw new Error('Bitte eine STEP- oder STL-Datei wählen.'); if (S.P) await speichern(); aufmachen(await hol(`bauraum?name=${encodeURIComponent(f.name)}`, f)); });
 
 (async () => {
   A = new Ansicht($('#bild'), $('#schilder'), () => melde('Die 3D-Ansicht startet auf diesem Rechner nicht. Alles andere funktioniert, das Ergebnis lässt sich als STEP und STL sichern.'));
@@ -295,8 +310,8 @@ const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test
   $('#datei').onchange = e => { laden(e.target.files[0]); e.target.value = ''; };
   $('#ablage').onkeydown = e => { if (e.key == 'Enter' || e.key == ' ') { e.preventDefault(); $('#datei').click(); } };
   addEventListener('dragover', e => { e.preventDefault(); $('#ablage').classList.add('drauf'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('#ablage').classList.remove('drauf'); });
-  addEventListener('drop', e => { e.preventDefault(); $('#ablage').classList.remove('drauf'); if (!S.P) laden(e.dataTransfer.files[0]); });
-  addEventListener('resize', rand); addEventListener('pagehide', () => { if (S.P) navigator.sendBeacon(`/api/projekt?t=${encodeURIComponent(schluessel)}`, JSON.stringify(S.P)); });
+  addEventListener('drop', e => { e.preventDefault(); $('#ablage').classList.remove('drauf'); laden(e.dataTransfer.files[0]); });
+  addEventListener('resize', rand); addEventListener('pagehide', () => { if (S.P) navigator.sendBeacon(`/api/projekt?p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}`, JSON.stringify(S.P)); });
   setInterval(() => hol('puls', {}).catch(() => 0), 60000);
   await sicher(heim)();
   if (S.start?.rechnet) aufmachen(await hol('oeffnen', { name: S.start.rechnet }));

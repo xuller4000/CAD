@@ -38,8 +38,8 @@ const vec2 r2=vec2(-152.94239396,59.28637943),g2=vec2(4.27729857,2.82956604),b2=
 t=clamp(t,0.,1.);vec4 v=vec4(1,t,t*t,t*t*t);vec2 w=v.zw*v.z;return vec3(dot(v,r)+dot(w,r2),dot(v,g)+dot(w,g2),dot(v,b)+dot(w,b2));}`;
 const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);return o},p=gl.createProgram();
 gl.attachShader(p,sh(gl.VERTEX_SHADER,`#version 300 es
-in vec3 a,q;in float s;uniform mat3 R;uniform vec4 z;out vec3 m;out float t;
-void main(){vec3 v=R*a;m=R*q;t=s;gl_Position=vec4((v.xy+z.zw)*z.xy,-v.z/1500.,1);}`));
+in vec3 a,q;in float s;uniform mat3 R;uniform vec4 z;uniform float tief;out vec3 m;out float t;
+void main(){vec3 v=R*a;m=R*q;t=s;gl_Position=vec4((v.xy+z.zw)*z.xy,-v.z*tief,1);}`));
 gl.attachShader(p,sh(gl.FRAGMENT_SHADER,`#version 300 es
 precision highp float;in vec3 m;in float t;uniform float f;out vec4 o;${farbe}
 void main(){vec3 n=normalize(m);float d=max(dot(n,normalize(vec3(.4,.6,.8))),0.),e=max(dot(n,normalize(vec3(-.7,-.2,.5))),0.);
@@ -56,7 +56,7 @@ const dreh=(dx,dy)=>{const a=Math.cos(dx),b=Math.sin(dx),e=Math.cos(dy),f=Math.s
 dreh(.35,.75);let soll=false;
 function bild(){soll=false;const d=devicePixelRatio||1,w=innerWidth,h=innerHeight;if(c.width!=w*d||c.height!=h*d){c.width=w*d;c.height=h*d}
  gl.viewport(0,0,c.width,c.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
- const k=zoom*2.3/N.g*Math.min(w,h);gl.uniformMatrix3fv(U('R'),false,R);gl.uniform4f(U('z'),k/w,k/h,sx,sy);gl.uniform1f(U('f'),box.checked?1:0);
+ const k=zoom*2.3/N.g*Math.min(w,h);gl.uniformMatrix3fv(U('R'),false,R);gl.uniform4f(U('z'),k/w,k/h,sx,sy);gl.uniform1f(U('f'),box.checked?1:0);gl.uniform1f(U('tief'),1/N.g);
  gl.drawElements(gl.TRIANGLES,I.length,gl.UNSIGNED_INT,0)}
 const neu=()=>{if(!soll){soll=true;requestAnimationFrame(bild)}};
 const z=new Map();let ab=0;
@@ -82,25 +82,40 @@ def schreibe(pfad, V, F, spannung, zeilen, name="Myzel", hoechstwert=300):
     d = dict(p=b(np.round(V / m), "<i2"), i=b(F, "<u4"), s=b(np.clip(np.asarray(spannung) / hoechstwert, 0, 1) * 255, "u1"),
              m=m, g=float(np.linalg.norm(np.ptp(V, axis=0))))
     t = "".join(f"<tr><td>{html.escape(a)}</td><td>{html.escape(str(w))}</td></tr>" for a, w in zeilen)
-    aus = VORLAGE.replace("__NAME__", html.escape(name)).replace("__ZEILEN__", t).replace("__MAX__", f"{hoechstwert:g}")
+    aus = VORLAGE.replace("__NAME__", html.escape(name)).replace("__ZEILEN__", t).replace("<span>__MAX__ MPa</span>", f"<span>{hoechstwert:g} MPa</span>".replace(".", ",")).replace("__MAX__", f"{hoechstwert:g}")
     with open(pfad, "w", encoding="utf-8") as f:
         f.write(aus.replace("__DATEN__", json.dumps(d)))
 
 
-def aus_nachweis(pfad, bericht, bild, name="Myzel"):
-    """Außenhaut des FE-Netzes mit CalculiX-Spannung."""
+def haut_mit_spannung(bild):
+    """Außenhaut des Tetraedernetzes, gekrümmte Dreiecke in vier geteilt."""
     X, E, vm, _ = bild
-    T = E[:, :4]
-    f = np.concatenate([T[:, [0, 2, 1]], T[:, [0, 1, 3]], T[:, [1, 2, 3]], T[:, [0, 3, 2]]])
+    f = np.concatenate([E[:, [0, 2, 1]], E[:, [0, 1, 3]], E[:, [1, 2, 3]], E[:, [0, 3, 2]]])
+    m = np.concatenate([E[:, [6, 5, 4]], E[:, [4, 8, 7]], E[:, [5, 9, 8]], E[:, [7, 9, 6]]])
     _, i, z = np.unique(np.sort(f, 1), axis=0, return_index=True, return_counts=True)
-    f = f[i[z == 1]]
-    k, F = np.unique(f, return_inverse=True)
+    f, m = f[i[z == 1]], m[i[z == 1]]
+    F = np.concatenate([np.c_[f[:, 0], m[:, 0], m[:, 2]], np.c_[m[:, 0], f[:, 1], m[:, 1]], np.c_[m[:, 2], m[:, 1], f[:, 2]], m])
+    k, F = np.unique(F, return_inverse=True)
     F = F.reshape(-1, 3)
     V = X[k]
     if np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) < 0:
         F = F[:, ::-1]
-    n = bericht["nachweis"][-1]
+    return V, F, vm[k]
+
+
+def gewicht(kg):
+    """0,787 kg, aber 0,812 g statt 0,00 kg."""
+    x, e = (kg, "kg") if kg >= 0.1 else (1e3 * kg, "g")
+    n = max(0, (3 if e == "kg" else 2) - int(np.floor(np.log10(max(x, 1e-9)))))
+    return f"{x:.{min(n, 3)}f}".replace(".", ",") + " " + e
+
+
+def aus_nachweis(pfad, bericht, bild, name="Myzel"):
+    """Außenhaut des FE-Netzes mit Spannung; dunkelrot ist die zulässige Grenze."""
+    V, F, s = haut_mit_spannung(bild)
+    n, spitze, grenze = bericht["nachweis"][-1], max(x["max"] for x in bericht["nachweis"]), bericht["grenze"]
     de = lambda x, s: f"{x:.{s}f}".replace(".", ",")  # noqa: E731
-    schreibe(pfad, V, F, vm[k], [("Masse", de(bericht["masse"], 2) + " kg"), ("Verschiebung", de(n["u"], 1) + " mm"),
-             ("Spannung P99", f"{n['p99']:.0f} MPa"), ("zulässig", f"{bericht['grenze']:.0f} MPa"),
-             ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name)
+    st = int(grenze < 100 or not bericht["bestanden"])
+    schreibe(pfad, V, F, s, [("Masse", gewicht(bericht["masse"])), ("Verschiebung", de(n["u"], 2) + " mm"), ("Höchste Spannung", de(spitze, st) + " MPa"),
+             ("99 % liegen unter", de(n["p99"], st) + " MPa"), ("Zulässig", de(grenze, st) + " MPa"),
+             ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name, float(f"{grenze:.4g}"))
