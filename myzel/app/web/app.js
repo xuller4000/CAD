@@ -352,7 +352,8 @@ function daumen() {
 }
 // Am Mac sind Kopfzeile und Titelleiste eins: wo kein Knopf ist, lässt sich das Fenster ziehen
 let kopf = '';
-function kopfzeile() { document.body.classList.toggle('voll', innerHeight >= screen.height - 1); const r = [...document.querySelectorAll('header>*')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => [Math.floor(r.left), Math.ceil(r.right)]), t = JSON.stringify(r); if (t != kopf) { kopf = t; hol('kopf', { belegt: r }).catch(() => 0); } }
+window.vollbild = v => { document.body.classList.toggle('voll', v); if (S.P) daumen(); kopfzeile(); };      // ruft das Mac-Fenster: im Vollbild fehlen die drei Knöpfe
+function kopfzeile() { const r = [...document.querySelectorAll('header>*')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => [Math.floor(r.left), Math.ceil(r.right)]), t = JSON.stringify(r); if (t != kopf) { kopf = t; hol('kopf', { belegt: r }).catch(() => 0); } }
 let gemalt;
 function male() {
   const t = $('#tafel'), y = t.scrollTop, stellen = () => [...t.querySelectorAll('input,select,button,a')], alt = document.activeElement, nr = gemalt == S.schritt ? stellen().indexOf(alt) : -1;

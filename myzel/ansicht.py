@@ -9,20 +9,23 @@ VORLAGE = """<!DOCTYPE html>
 <html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__NAME__</title>
 <style>
-:root{color-scheme:light dark;--g:#f2f3f5;--t:#1c2024;--l:#6b7280;--k:#fffc}
-@media(prefers-color-scheme:dark){:root{--g:#14171a;--t:#e8eaed;--l:#9aa3ad;--k:#1d2125e6}}
-*{box-sizing:border-box}body{margin:0;background:var(--g);color:var(--t);font:14px/1.45 system-ui,sans-serif;overflow:hidden}
+:root{color-scheme:light dark;--g:radial-gradient(120% 90% at 60% 20%,#f8f9fb,#e6e8ed);--t:#1d1d1f;--l:#66686e;--k:#f6f7fac4;--s:0 0 0 .5px #0000001a,0 12px 34px #1c26401f;--r:#0000001a;--b:#0d479d}
+@media(prefers-color-scheme:dark){:root{--g:radial-gradient(120% 90% at 60% 20%,#26272c,#101013);--t:#f5f5f7;--l:#a1a1a8;--k:#25262bb8;--s:0 0 0 .5px #ffffff24,0 12px 34px #0008;--r:#ffffff1c;--b:#1d56b0}}
+*{box-sizing:border-box}body{margin:0;height:100vh;background:var(--g);color:var(--t);font:14px/1.45 -apple-system,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
 canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
-section{position:fixed;left:16px;top:16px;padding:14px 16px;background:var(--k);border-radius:8px;max-width:min(330px,calc(100% - 32px))}
-h1{font-size:16px;margin:0 0 8px}table{border-collapse:collapse;font-variant-numeric:tabular-nums}
-td{padding:2px 14px 2px 0;color:var(--l)}td+td{color:var(--t);padding-right:0}
-#b{height:10px;border-radius:3px;margin-top:10px}.s{display:flex;justify-content:space-between;color:var(--l);font-size:12px}
-label{display:block;margin-top:10px}
+section{position:fixed;left:18px;top:18px;padding:18px 20px 16px;background:var(--k);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);border-radius:26px;box-shadow:var(--s);width:min(340px,calc(100% - 36px));max-height:calc(100% - 36px);overflow:auto}
+h1{font-size:18px;letter-spacing:-.015em;margin:0 0 6px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td{padding:7px 14px 7px 0;color:var(--l);vertical-align:top;border-top:.5px solid var(--r)}td:first-child{white-space:nowrap}tr:first-child td{border:0}td+td{color:var(--t);font-weight:550;padding-right:0;text-align:right}
+#b{height:8px;border-radius:9px;margin-top:12px}.s{display:flex;justify-content:space-between;color:var(--l);font-size:12px;margin-top:4px}
+label{display:flex;justify-content:space-between;align-items:center;margin-top:12px;cursor:pointer}
+input{appearance:none;-webkit-appearance:none;margin:0;width:46px;height:27px;border-radius:99px;background:var(--r);position:relative;cursor:pointer;transition:background .25s}
+input:before{content:"";position:absolute;left:2px;top:2px;width:26px;height:23px;border-radius:99px;background:#fff;box-shadow:0 1px 4px #0004;transition:transform .35s cubic-bezier(.3,1.4,.5,1)}input:checked{background:var(--b)}input:checked:before{transform:translateX(16px)}input:focus-visible{outline:3px solid #1f5fc488;outline-offset:2px}
+@media(max-width:700px){section{top:auto;bottom:12px;left:12px;width:calc(100% - 24px);max-height:46%}}
 </style>
 <canvas id="c" aria-label="3D-Modell, mit der Maus oder dem Finger drehen"></canvas>
 <section><h1>__NAME__</h1><table>__ZEILEN__</table>
 <div id="b"></div><div class="s"><span>0</span><span>__MAX__ MPa</span></div>
-<label><input type="checkbox" id="f" checked> Spannung zeigen</label></section>
+<label>Spannung zeigen <input type="checkbox" id="f" checked></label></section>
 <script>
 const N=__DATEN__,max=__MAX__;
 const roh=(s,T)=>new T(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer);
@@ -54,19 +57,21 @@ let R=[1,0,0,0,1,0,0,0,1],zoom=1,sx=0,sy=0;
 const mul=(a,b)=>{const o=[];for(let j=0;j<3;j++)for(let i=0;i<3;i++)o.push(a[i]*b[j*3]+a[i+3]*b[j*3+1]+a[i+6]*b[j*3+2]);return o};
 const dreh=(dx,dy)=>{const a=Math.cos(dx),b=Math.sin(dx),e=Math.cos(dy),f=Math.sin(dy);R=mul([1,0,0,0,e,f,0,-f,e],mul([a,0,-b,0,1,0,b,0,a],R))};
 dreh(.35,.75);let soll=false;
+const frei=()=>innerWidth>700?[376,0]:[0,.46*innerHeight],mass=()=>zoom*2.05/N.g*Math.min(innerWidth-frei()[0],innerHeight-frei()[1]);      // neben oder über der Tafel
 function bild(){soll=false;const d=devicePixelRatio||1,w=innerWidth,h=innerHeight;if(c.width!=w*d||c.height!=h*d){c.width=w*d;c.height=h*d}
  gl.viewport(0,0,c.width,c.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
- const k=zoom*2.3/N.g*Math.min(w,h);gl.uniformMatrix3fv(U('R'),false,R);gl.uniform4f(U('z'),k/w,k/h,sx,sy);gl.uniform1f(U('f'),box.checked?1:0);gl.uniform1f(U('tief'),1/N.g);
+ const k=mass(),[fx,fy]=frei();gl.uniformMatrix3fv(U('R'),false,R);gl.uniform4f(U('z'),k/w,k/h,sx+fx/k,sy+fy/k);gl.uniform1f(U('f'),box.checked?1:0);gl.uniform1f(U('tief'),1/N.g);
  gl.drawElements(gl.TRIANGLES,I.length,gl.UNSIGNED_INT,0)}
 const neu=()=>{if(!soll){soll=true;requestAnimationFrame(bild)}};
 const z=new Map();let ab=0;
 c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);z.set(e.pointerId,[e.clientX,e.clientY]);ab=0};
 c.onpointerup=c.onpointercancel=e=>{z.delete(e.pointerId);ab=0};
 c.onpointermove=e=>{const a=z.get(e.pointerId);if(!a)return;const dx=e.clientX-a[0],dy=e.clientY-a[1];z.set(e.pointerId,[e.clientX,e.clientY]);
- const m=zoom*2.3/N.g*Math.min(innerWidth,innerHeight)/2;
+ const m=mass()/2;
  if(z.size==2){const[q,r]=[...z.values()],l=Math.hypot(q[0]-r[0],q[1]-r[1]);if(ab)zoom*=l/ab;ab=l;sx+=dx/2/m;sy-=dy/2/m}
  else if(e.buttons==2||e.shiftKey){sx+=dx/m;sy-=dy/m}else dreh(dx*.008,dy*.008);neu()};
-c.oncontextmenu=e=>e.preventDefault();c.onwheel=e=>{e.preventDefault();zoom*=Math.exp(-e.deltaY*.001);neu()};
+c.oncontextmenu=e=>e.preventDefault();c.onwheel=e=>{e.preventDefault();zoom*=Math.exp(-e.deltaY*(e.ctrlKey?.01:.001));neu()};
+let g0=1;c.addEventListener('gesturestart',e=>{e.preventDefault();g0=zoom});c.addEventListener('gesturechange',e=>{e.preventDefault();zoom=g0*e.scale;neu()});
 box.onchange=neu;onresize=neu;
 document.getElementById('b').style.background='linear-gradient(90deg,#30123b,#4675ed,#1bcfd4,#61fc6c,#d1e834,#fe9b2d,#d93806,#7a0403)';
 bild();

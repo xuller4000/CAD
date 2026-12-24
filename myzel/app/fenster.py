@@ -99,8 +99,11 @@ class Mac:
 
     def richte_ein(self):
         import AppKit
-        n = self.n = self.f.w.native
-        w = n.contentView()
+        from webview.platforms.cocoa import BrowserView
+        n, w = self.f.w.native, BrowserView.instances[self.f.w.uid].webview
+        self.n = n
+        n.setContentView_(w)                                    # pywebview hängt die Seite sonst erst ein, wenn sie geladen ist
+        n.makeFirstResponder_(w)
         n.setBackgroundColor_(AppKit.NSColor.windowBackgroundColor())       # hell und dunkel, wie das System gerade ist
         w.setValue_forKey_(False, "drawsBackground")            # kein weißer Blitz beim Start im dunklen Modus
         w.setAllowsMagnification_(False)                        # Spreizen gehört der 3D-Ansicht
@@ -115,6 +118,9 @@ class Mac:
         n.setStyleMask_(maske | AppKit.NSWindowStyleMaskFullSizeContentView)
         n.setTitlebarAppearsTransparent_(True)
         n.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+        leiste = n.standardWindowButton_(AppKit.NSWindowCloseButton).superview().superview()
+        if leiste.respondsToSelector_("setBackgroundColor:"):   # pywebview färbt sie ein, dann läge ein Balken über der Kopfzeile
+            leiste.setBackgroundColor_(AppKit.NSColor.clearColor())
         self.hoch, durch = self.HOEHE, False
         for self.hoch in (self.HOEHE, 0):                       # 0: Leiste so niedrig lassen, wie macOS sie macht
             self._ampel()
@@ -133,7 +139,12 @@ class Mac:
         z = AppKit.NSNotificationCenter.defaultCenter()
         for name in ("NSWindowDidResizeNotification", "NSWindowDidExitFullScreenNotification", "NSWindowDidBecomeKeyNotification", "NSWindowDidResignKeyNotification"):
             z.addObserverForName_object_queue_usingBlock_(name, n, None, lambda _: self._ampel())
+        z.addObserverForName_object_queue_usingBlock_("NSWindowWillEnterFullScreenNotification", n, None, lambda _: self._voll(w, "true"))
+        z.addObserverForName_object_queue_usingBlock_("NSWindowWillExitFullScreenNotification", n, None, lambda _: self._voll(w, "false"))
         self.horcher = AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskLeftMouseDown, self._maus)
+
+    def _voll(self, w, ja):
+        w.evaluateJavaScript_completionHandler_(f"window.vollbild && vollbild({ja})", None)
 
     def _ampel(self):
         """Schließen, Minimieren und Zoomen auf die Mitte der Kopfzeile setzen."""
@@ -153,10 +164,12 @@ class Mac:
 
     def _maus(self, e):
         """Neben den Knöpfen der Kopfzeile lässt sich das Fenster ziehen, Doppelklick zoomt."""
+        import AppKit
         try:
             if e.window() == self.n and self.frei is not None:
                 p, r = e.locationInWindow(), self.n.frame().size
-                if r.height - self.HOEHE < p.y < r.height - 4 and p.x > 96 and not any(a <= p.x <= b for a, b in self.frei):
+                voll = self.n.styleMask() & AppKit.NSWindowStyleMaskFullScreen
+                if not voll and r.height - self.HOEHE < p.y < r.height - 4 and p.x > 96 and not any(a <= p.x <= b for a, b in self.frei):
                     if e.clickCount() == 2:
                         self.n.performZoom_(None)
                     else:
@@ -196,12 +209,14 @@ class Fenster:
         self.mac = Mac(self) if sys.platform == "darwin" else None
         if self.mac:
             self.eingerichtet = threading.Event()
-            self.w.events.before_show += lambda: _haupt(self._mac_an)
+            self.w.events.before_show += self._mac_an           # läuft im Hauptfaden, bevor das Fenster zu sehen ist
         server.fenster = self
 
     def _mac_an(self):
         try:
             self.mac.richte_ein()
+        except Exception as e:                                  # dann eben das gewöhnliche Fenster
+            print(f"Mac-Fenster: {type(e).__name__}: {e}", file=sys.stderr)
         finally:
             self.eingerichtet.set()
 
@@ -320,18 +335,38 @@ def mac_probe(f, js, sag, im_hauptfaden):
                 art, (x, hoch - y), 0, time.time(), n.windowNumber(), None, 0, 1, 1.0))
     warte_auf(lambda: klick(x, y))
     time.sleep(1)
-    pruefe(js("window.__klicks") == 1, f"Ein Klick auf die Kopfzeile kommt nicht an ({js('window.__klicks')})")
+    klicks = js("window.__klicks")
+    pruefe(klicks == 1, f"Ein Klick auf die Kopfzeile kommt nicht an ({klicks})")
     e = AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_(
         AppKit.NSEventTypeLeftMouseDown, (x, hoch - y), 0, time.time(), n.windowNumber(), None, 0, 1, 1.0)
     pruefe(warte_auf(lambda: f.mac._maus(e)) is e, "Der Knopf würde das Fenster ziehen")
     f.tippe()
+    dunkel = lambda q: warte_auf(lambda: AppKit.NSApp().setAppearance_(AppKit.NSAppearance.appearanceNamed_(q) if q else None))  # noqa: E731
+    dunkel("NSAppearanceNameDarkAqua")
+    time.sleep(0.8)
+    pruefe(js("matchMedia('(prefers-color-scheme: dark)').matches"), "Der Dunkelmodus kommt in der Seite nicht an")
+    yield "macdunkel"
+    dunkel(None)
+    vorher = tuple(n.frame().size)
+    warte_auf(lambda: n.toggleFullScreen_(None))
+    time.sleep(3)
+    weiss = js("document.body.classList.contains('voll')")
+    sag(f"Vollbild {bool(n.styleMask() & AppKit.NSWindowStyleMaskFullScreen)}, Seite weiß es: {weiss}")
+    yield "macvoll"
+    if n.styleMask() & AppKit.NSWindowStyleMaskFullScreen:
+        warte_auf(lambda: n.toggleFullScreen_(None))
+        time.sleep(3)
+        pruefe(tuple(n.frame().size) == vorher and not js("document.body.classList.contains('voll')"), "Nach dem Vollbild ist das Fenster nicht wie vorher")
+        ampel = warte_auf(lambda: [tuple(n.standardWindowButton_(k).convertRect_toView_(n.standardWindowButton_(k).bounds(), None).origin) for k in (0, 1, 2)])
+        pruefe(all(25 < hoch - y < 60 for _, y in ampel), f"Nach dem Vollbild sitzen die Fensterknöpfe falsch: {ampel}")
     f.mac.dock("42 %")
     time.sleep(0.5)
     pruefe(warte_auf(lambda: str(AppKit.NSApp().dockTile().badgeLabel())) == "42 %", "Das Dock zeigt den Fortschritt nicht")
     f.mac.dock(None)
     js("window.__bilder = 0; (() => { const t0 = performance.now(), z = () => { window.__bilder++; if (performance.now() - t0 < 1000) requestAnimationFrame(z); }; requestAnimationFrame(z); })(); 1")
     time.sleep(1.5)
-    sag(f"Trackpad und Dock ansprechbar, {js('window.__bilder')} Bilder je Sekunde, Bildschirm {n.screen().maximumFramesPerSecond()} Hz")
+    bilder = js("window.__bilder")
+    sag(f"Trackpad und Dock ansprechbar, {bilder} Bilder je Sekunde, Bildschirm {n.screen().maximumFramesPerSecond()} Hz")
 
 
 def probe(args):
@@ -409,7 +444,8 @@ def probe(args):
             if sys.platform == "darwin":
                 bild("mac", 3)
                 try:
-                    mac_probe(f, js, sag, im_hauptfaden)
+                    for name in mac_probe(f, js, sag, im_hauptfaden):
+                        bild(name, 3)
                 except Exception as e:
                     sag(f"MANGEL AM MAC: {type(e).__name__}: {e}")
             sag("Zeichnet mit " + str(js("(() => { const g = document.querySelector('#bild').getContext('webgl2'), i = g && g.getExtension('WEBGL_debug_renderer_info'); return !g || g.isContextLost() ? JSON.stringify('nichts') : JSON.stringify(g.getParameter(i ? i.UNMASKED_RENDERER_WEBGL : g.RENDERER)); })()")))
