@@ -24,10 +24,13 @@ jobs:
           - { os: ubuntu-latest, name: Linux }
           - { os: windows-latest, name: Windows }
           - { os: macos-15, name: Mac Apple }
-          - { os: "${{ inputs.intel || 'macos-15' }}", name: Mac Intel, arch: x64 }
+          - { os: "${{ inputs.intel || 'macos-15' }}", name: Mac Intel, arch: x64, shell: 'arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}' }
     name: pruefen (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    defaults:
+      run:
+        shell: ${{ matrix.shell || 'bash' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -36,6 +39,7 @@ jobs:
           architecture: ${{ matrix.arch }}
           cache: pip
           cache-dependency-path: myzel/requirements.txt
+      - name: Läuft hier wirklich die richtige Bauart?
+        run: python -c "import platform; m = platform.machine(); print(m); assert '${{ matrix.arch }}' != 'x64' or m == 'x86_64'"
       - run: pip install -r myzel/requirements.txt pytest
-      - run: python -c "import platform; print(platform.machine(), platform.processor())"
       - run: python -m pytest -q --durations=5 tests

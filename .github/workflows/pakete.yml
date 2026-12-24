@@ -21,13 +21,13 @@ jobs:
         include:
           - { os: windows-latest, name: Myzel-Windows-x64, start: Myzel/Myzel.exe }
           - { os: macos-15, name: Myzel-macOS-AppleSilicon, start: Myzel-macOS-AppleSilicon/Myzel.app/Contents/MacOS/Myzel }
-          - { os: macos-15, arch: x64, name: Myzel-macOS-Intel, start: Myzel-macOS-Intel/Myzel.app/Contents/MacOS/Myzel }
+          - { os: macos-15, arch: x64, shell: 'arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}', name: Myzel-macOS-Intel, start: Myzel-macOS-Intel/Myzel.app/Contents/MacOS/Myzel }
           - { os: ubuntu-22.04, name: Myzel-Linux-x64, start: Myzel/Myzel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
-        shell: bash
+        shell: ${{ matrix.shell || 'bash' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -36,6 +36,8 @@ jobs:
           architecture: ${{ matrix.arch }}
           cache: pip
           cache-dependency-path: paket/requirements.txt
+      - name: Läuft hier wirklich die richtige Bauart?
+        run: python -c "import platform; m = platform.machine(); print(m); assert '${{ matrix.arch }}' != 'x64' or m == 'x86_64'"
       - run: pip install -r paket/requirements.txt
       - run: python paket/bauen.py
       - name: Paket an einem anderen Ort auspacken
