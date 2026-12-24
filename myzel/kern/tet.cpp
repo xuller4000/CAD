@@ -36,6 +36,27 @@ double ableitung(const double *X, const int64_t *t, int g, double D[10][3]) {
 }
 }
 
+// Ermüdungsauslastung aus Spannungen (xx yy zz xy yz zx): Hauptspannungen, Zug mit kz und Druck mit kd gewichtet, daraus
+// q * größte Normalspannung + (1 - q) * Gestaltänderungsenergie. e: Hauptwerte geschlossen, ohne Iteration.
+template <class Z> static void nutzung(int64_t n, const Z *S, double kz, double kd, double q, Z *a) {
+    teile(n, [&](int64_t a0, int64_t b0) {
+        for (int64_t i = a0; i < b0; i++) {
+            const Z *s = S + 6 * i;
+            double m = ((double)s[0] + s[1] + s[2]) / 3, x = s[0] - m, y = s[1] - m, z = s[2] - m, e[3];
+            double j = (x * x + y * y + z * z) / 6 + ((double)s[3] * s[3] + (double)s[4] * s[4] + (double)s[5] * s[5]) / 3;
+            if (!(j > 0)) { e[0] = e[1] = e[2] = m; }
+            else {
+                double p = std::sqrt(j), d = (x * (y * z - (double)s[4] * s[4]) - s[3] * ((double)s[3] * z - (double)s[4] * s[5]) + s[5] * ((double)s[3] * s[4] - y * s[5])) / (2 * j * p);
+                double w = std::acos(std::min(1.0, std::max(-1.0, d))) / 3;
+                e[0] = m + 2 * p * std::cos(w); e[1] = m + 2 * p * std::cos(w + 2.0943951023931953); e[2] = m + 2 * p * std::cos(w - 2.0943951023931953);
+            }
+            for (double &v : e) v *= v > 0 ? kz : kd;
+            double gh = std::sqrt(0.5 * ((e[0] - e[1]) * (e[0] - e[1]) + (e[1] - e[2]) * (e[1] - e[2]) + (e[2] - e[0]) * (e[2] - e[0])));
+            double nh = std::max(std::fabs(e[0]), std::max(std::fabs(e[1]), std::fabs(e[2])));
+            a[i] = (Z)(q * nh + (1 - q) * gh);
+        }
+    });
+}
 extern "C" {
 // nr[k] >= 0: laufende Nummer des freien Knotens; nr[k] < 0: Starrkörperknoten -1-nr[k] mit den Spalten R (nr x 3 x m).
 // Aufruf 1 (wert == nullptr) füllt nur zeile (3 nf + 1), Aufruf 2 alles. koppel: 3 nf x m, starr: m x m.
@@ -150,6 +171,9 @@ EXPORT void mz_tet_spannung(int64_t ne, const int64_t *T, const double *X, int64
     for (int64_t i = 0; i < 10 * ne; i++) { n[T[i]]++; for (int q = 0; q < 6; q++) S[6 * T[i] + q] += E[6 * i + q]; }
     for (int64_t k = 0; k < nk; k++) if (n[k]) for (int q = 0; q < 6; q++) S[6 * k + q] /= n[k];
 }
+
+EXPORT void mz_nutzung(int64_t n, const double *S, double kz, double kd, double q, double *a) { nutzung(n, S, kz, kd, q, a); }
+EXPORT void mz_nutzung_f(int64_t n, const float *S, double kz, double kd, double q, float *a) { nutzung(n, S, kz, kd, q, a); }
 
 // Spitzenmaß: Summe (Vergleichsspannung / bezug)^p über alle Integrationspunkte und ihre Ableitung nach den Knotenverschiebungen.
 // gew: Gewicht je Element. Rückgabe: Summe, f (nk x 3) = Ableitung.

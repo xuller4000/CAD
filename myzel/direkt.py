@@ -244,8 +244,9 @@ class System:
         self.lo.frei()
 
 
-def loese(X, T, satz, auf, lasten):
-    """Liste je Lastfall: (Knotenspannungen (n,6), Verschiebung am Lastpunkt, Restfehler). Eine Zerlegung je Angriffsfläche und Lastpunkt."""
+def loese(X, T, satz, auf, lasten, dabei=None):
+    """Liste je Lastfall: (Knotenspannungen (n,6), Verschiebung am Lastpunkt, Restfehler). Eine Zerlegung je Angriffsfläche und Lastpunkt.
+    dabei(i, y): weitere Auswertung des Lastfalls i, solange das zerlegte System y noch steht."""
     gruppen, aus = {}, [None] * len(lasten)
     for i, l in enumerate(lasten):
         gruppen.setdefault((tuple(sorted(l["an"])), tuple(np.round(l["p"], 9))), []).append(i)
@@ -255,6 +256,8 @@ def loese(X, T, satz, auf, lasten):
             for i in nr:
                 u, uq = y.verschiebung(lasten[i])
                 aus[i] = y.spannung(u), uq, y.rest
+                if dabei:
+                    dabei(i, y)
         finally:
             y.zu()
     return aus

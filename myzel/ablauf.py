@@ -6,10 +6,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ansicht, feinform, nachweis, umlage
+from . import ansicht, feinform, fertigung, kern, nachweis, umlage
 from .aufgabe import Aufgabe, lade_netz
 from .kerben import kerbwachstum
+from .kern import nd
 from .lauf import VOREINSTELLUNG, lauf
+from .naehrboden import naehrboden
 
 # raster: Faktor auf alle Gitterweiten, danach Rundenzahlen
 STUFEN = dict(
@@ -43,6 +45,27 @@ def einstellungen(d, V, stufe="standard", anteil=0.2):
     return grob, fein, dict(runden=S["umlage"], netz=4.0 * q**0.5)
 
 
+def zugrichtung(norm, d, m, h, melde=print):
+    """Legt fest, in welche Richtung entformt oder gefräst wird, und dreht dafür nötigenfalls das Rechengitter. Schreibt es in die Datei norm."""
+    f = d.get("fertigung") or {}
+    if fertigung.VERFAHREN[f.get("verfahren") or "frei"].get("zwang") != "zug":
+        return
+    v = fertigung.vektor(f.get("zug"))
+    if v is None:
+        A = Aufgabe(norm, h)
+        q, kosten = fertigung.zugachse(A, naehrboden(A, 0.2, 14, melde=None)[0])
+        v = A.Q[q]
+        melde(f"Entformungsrichtung: {'xyz'[q]}-Achse des Gitters, Füllmaterial je Achse {', '.join(f'{100 * k:.0f} %' for k in kosten)}")
+    else:
+        k = d.get("kos") or dict(ursprung=[0, 0, 0], x=[1, 0, 0], z=[0, 0, 1])
+        z, x = (np.asarray(k[q], float) / np.linalg.norm(k[q]) for q in "zx")
+        if max(abs(v @ z), abs(v @ x), abs(v @ np.cross(z, x))) < 0.99999:      # schräg zum Gitter: eigenes KOS mit z in Zugrichtung
+            x = np.eye(3)[np.argmin(np.abs(v))]
+            d = {**d, "kos": dict(ursprung=k["ursprung"], z=v.tolist(), x=(x - v * (x @ v)).tolist())}
+    d = {**d, "fertigung": {**f, "zug": np.asarray(v, float).tolist()}}
+    norm.write_text(json.dumps(d), encoding="utf-8")
+
+
 def bohrung_bei(auf, ort):
     """Name der Bohrung, auf deren Wand oder Kante der Punkt ort liegt, sonst None."""
     for a in auf.anschluesse:
@@ -50,6 +73,20 @@ def bohrung_bei(auf, ort):
         if a.R - 0.5 < r[0] < a.R + max(1.0, 0.04 * a.R) and abs(z[0]) < a.L / 2 + 1:
             return a.name
     return None
+
+
+def voller_bauraum(B, z, grenze, sitze, netz, melde=print):
+    """Findet das Umlagern keine haltende Form: Hielte wenigstens der ganze Bauraum? Wenn nicht, steht hier, wo er überlastet ist."""
+    bau, o, h = z[2], np.asarray(z[3], float), float(z[4])
+    stirn = umlage.stirnraum(B, nd.Gitter(o, h, bau.shape))
+    g = bau if stirn is None else np.maximum(bau, stirn)
+    try:
+        e = umlage.spannungen(B, kern.abstand(g.astype(np.float32), h), umlage.bohrungen(B, g.shape, o, h), o, h, netz, sitze)
+    except RuntimeError as x:                                   # nur eine Auskunft, kein Nachweis
+        return melde(f"Voller Bauraum nicht prüfbar: {x}")
+    i = int(e.s.argmax())
+    melde(f"Zum Vergleich der volle Bauraum: {e.masse:.3f} kg, Spitze {e.s[i]:.0f} von {grenze:.0f} MPa bei {np.round(e.X[i]).astype(int).tolist()}")
+    return dict(max=float(e.s[i]), ort=e.X[i].tolist(), masse=float(e.masse)) if e.s[i] > grenze else None
 
 
 def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None):
@@ -61,9 +98,11 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     tri = lade_netz(Path(pfad).parent / d["bauraum"])
     m = massstab(tri)
     norm = ordner / "aufgabe_norm.json"
-    norm.write_text(json.dumps({**d, "massstab": m, "bauraum": str((Path(pfad).parent / d["bauraum"]).resolve())}), encoding="utf-8")
+    echt = {**d, "massstab": m, "bauraum": str((Path(pfad).parent / d["bauraum"]).resolve())}
+    norm.write_text(json.dumps(echt), encoding="utf-8")
     grob, fein, um = einstellungen({**d, "werkstoff": {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}}, volumen(tri) / m**3, stufe, anteil)
     voll = {**VOREINSTELLUNG, **grob}
+    zugrichtung(norm, echt, m, 1.6 * voll["h"], melde)
     zul = fein["grenze"]
     reihenfolge = dict(naehrboden=(0.03, "Nährboden"), keimung=(0.06, "Keimung"), anpassung=(0.08, "Stränge anpassen"), optimum=(0.10, "Lastwege suchen"),
                        haut=(0.22, "Form wachsen lassen"), fein=(0.38, "Feinschritt"), form=(0.46, "Glätten und dimensionieren"))
@@ -86,7 +125,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     z = umlage.anbinden(B, z, melde=melde)
     zeige(z[0])
     phase("Kerben ausheilen", 0.60)
-    
+
     def kerbe(i, g):
         phase("Kerben ausheilen", 0.60 + 0.10 * i / max(1, fein["kerbrunden"]))
         zeige(g)
@@ -96,37 +135,58 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     verlauf = []
 
     def runde(i, g, e):
-        verlauf.append(dict(masse=e.masse, max=float(e.s.max())))
+        verlauf.append(dict(masse=e.masse, max=float(e.s.max()), **({"knick": e.knick} if np.isfinite(e.knick) else {})))
         phase("Umlagern bis jeder Knoten hält", 0.70 + 0.20 * min(1, (i + 1) / um["runden"]))
         zeige(g)
     weich = any(a.sitz for a in B.anschluesse)
     sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
+    um["knicken"] = B.knicken
     reserve = 0.975                                             # der CAD-Körper weicht in der dritten Stelle vom Gitter ab
+    pruefung = []
+
+    def moeglich():
+        """Einmal nachsehen, sobald das Umlagern nicht von selbst ans Ziel kommt."""
+        if not pruefung:
+            pruefung.append(voller_bauraum(B, z, zul, sitze, um["netz"], melde))
+        return pruefung[0] is None
     for versuch in range(4):
-        g, v, haelt = umlage.umlagern(B, (g, *z[1:]), reserve * zul, melde=melde, merken=runde, sitze=sitze, **um)
+        g, v, haelt = umlage.umlagern(B, (g, *z[1:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich, sitze=sitze, **um)
         phase("CAD-Körper und Nachweis", 0.91 + 0.02 * versuch)
         zeige(g)
         b, _, bild = feinform.abliefern(B, (g, *z[1:]), ordner, name, melde, **fein)
         spitze = max(n["max"] for n in b["nachweis"])
-        if spitze <= zul or versuch == 3 or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" else 1e9) * zul:
+        if b["knicken"]:                                        # Auslastung auf Knicken als Spannung ausgedrückt, damit beides an einer Grenze hängt
+            spitze = max(spitze, B.knicken / b["knicken"]["faktor"] * zul)
+        if spitze <= zul or versuch == 3 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" else 1e9) * zul:
             break
         reserve *= max(0.94, 0.99 * zul / spitze)
         um = {**um, "runden": 6, "rate": 0.0, "nur_halten": True}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
-        melde(f"CAD-Nachweis: Spitze {spitze:.0f} über {zul:.0f} MPa, noch eine Runde mit mehr Reserve")
+        melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde mit mehr Reserve")
     b["bestanden"] = bool(spitze <= zul)
     phase("Dateien schreiben", 0.98)
-    X, E, vm, rk = bild
+    X, E, vm, rk, form = bild
     w = fein["netze"][-1]
     satz = nachweis.saetze(X, rk, w, B)
-    C = Aufgabe(pfad, 20.0 * m)                                 # ab hier wieder echte Maße
-    X, bild = X * m, (X * m, E, vm, rk)
-    for n in b["nachweis"] + ([b["gegenprobe"]] if b["gegenprobe"] else []):
+    C = Aufgabe(norm, 20.0 * m, 1.0)                            # ab hier wieder echte Maße
+    X, bild = X * m, (X * m, E, vm, rk, form)
+    p = b["gegenprobe"]
+    for n, liste in [(n, C.nachweise) for n in b["nachweis"]] + ([(p, [C.nachweise[p["fall"]]])] if p else []):
         for q in (n, *n["faelle"]):
             q["u"], q["ort"] = q["u"] * m, [c * m for c in q["ort"]]
-        for q, l in zip(n["faelle"], C.nachweise):
+        for q, l in zip(n["faelle"], liste):
             q["kraft"], q["u_vektor"] = l["F"].tolist(), [c * m for c in q["u_vektor"]]
             if q["reaktionen"]:
                 q["reaktionen"] = {k: [c * m * m for c in v] for k, v in q["reaktionen"].items()}
+        if "mises_ort" in n:
+            n["mises_ort"] = [c * m for c in n["mises_ort"]]
+        if "ermuedung" in n:
+            n["ermuedung"]["ort"] = [c * m for c in n["ermuedung"]["ort"]]
+    if b["knicken"] and b["knicken"]["ort"] is not None:
+        b["knicken"]["ort"] = [c * m for c in b["knicken"]["ort"]]
+    zuviel = None if b["bestanden"] or moeglich() else pruefung[0]
+    if zuviel:
+        zuviel["ort"] = [c * m for c in zuviel["ort"]]
+        b["voll"] = {**zuviel, "stelle": bohrung_bei(C, zuviel["ort"])}
     b["stelle"] = bohrung_bei(C, max(b["nachweis"], key=lambda n: n["max"])["ort"])
     for i, l in enumerate(C.nachweise):
         nachweis.schreibe_inp(ordner / (f"{name}.inp" if len(C.nachweise) == 1 else f"{name}_{i + 1}.inp"), X, E, satz, C, l)

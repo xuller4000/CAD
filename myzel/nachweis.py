@@ -404,37 +404,63 @@ def auswerten(X, T, vol, auf, vm, abstand=3.0):
     return dict(p99=q99, p999=q999, max=float(vm[i]), ort=X[i].tolist())
 
 
-def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, loeser="auto"):
-    """Alle Lastfälle auf einem Netz. Rückgabe: Kennwerte (Einhüllende und je Fall), größte Vergleichsspannung je Knoten."""
-    from . import direkt
+def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, loeser="auto", knick=False):
+    """Alle Lastfälle auf einem Netz. Rückgabe: Kennwerte (Einhüllende und je Fall), größte Vergleichsspannung je Knoten.
+    Schwingende Lastfälle zählen in max und p99 mit ihrer Ermüdungsauslastung mal zulässiger Spannung, "mises" bleibt die reine Spannung.
+    knick=True: dazu der kleinste Knickfaktor je Lastfall, die Form der maßgebenden steht danach in aus["knicken"]["form"]."""
+    from . import direkt, knicken
+    from .ermuedung import Huelle
     from .kern import mises
     schnell = loeser == "direkt" or loeser == "auto" and (direkt.vorhanden() or not finde_ccx())
+    stab = {}
+
+    def dabei(i, y):
+        stab[i] = knicken.kleinster(knicken.Knicken(y, lasten[i]), lasten[i], 2)
     if schnell:
-        roh = [(s, u, None, f) for s, u, f in direkt.loese(X, T, satz, auf, lasten)]
+        roh = [(s, u, None, f) for s, u, f in direkt.loese(X, T, satz, auf, lasten, dabei if knick else None)]
     else:
         roh = [calculix(ordner, name + (f"_{i + 1}" if len(lasten) > 1 else ""), X, T, satz, auf, l, kerne) for i, l in enumerate(lasten)]
-    huelle, faelle = np.zeros(len(X)), []
-    for l, (s, u, RF, fehler) in zip(lasten, roh):
+        if knick:
+            direkt.loese(X, T, satz, auf, lasten, dabei)
+    sammel, faelle, e = Huelle(auf), [], getattr(auf, "ermuedung", None)
+    for i, (l, (s, u, RF, fehler)) in enumerate(zip(lasten, roh)):
         vm = mises(s)
-        huelle = np.maximum(huelle, vm)
-        faelle.append(dict(name=l["name"], kraft=np.asarray(l["F"]).tolist(), u=float(np.linalg.norm(u)), u_vektor=np.asarray(u).tolist(), **auswerten(X, T, vol, auf, vm),
-                           reaktionen=None if RF is None else {k: v.tolist() for k, v in RF.items()}, fehler=fehler))
+        voll = sammel.dazu(l, s, vm)
+        f = dict(name=l["name"], kraft=np.asarray(l["F"]).tolist(), u=float(np.linalg.norm(u)), u_vektor=np.asarray(u).tolist(), **auswerten(X, T, vol, auf, voll),
+                 reaktionen=None if RF is None else {k: v.tolist() for k, v in RF.items()}, fehler=fehler)
+        if e:
+            a = e.nutzung(l, s)
+            f.update(mises=auswerten(X, T, vol, auf, vm)["max"], R=l["R"], spiele=l["spiele"], nutzung=None if a is None else auswerten(X, T, vol, auf, a)["max"])
+        if i in stab:
+            f.update(knickfaktor=float(stab[i].faktor))
+        faelle.append(f)
+    huelle = sammel.wert()
     aus = dict(loeser=(direkt.art() or "SuperLU") if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
                u=max(f["u"] for f in faelle), **auswerten(X, T, vol, auf, huelle), faelle=faelle)
+    if e:
+        a, w = sammel.nutzung(), auswerten(X, T, vol, auf, sammel.vm)
+        aus.update(mises=w["max"], mises_ort=w["ort"])
+        if a is not None:
+            w = auswerten(X, T, vol, auf, a)
+            aus.update(ermuedung=dict(nutzung=w["max"], ort=w["ort"], werte={l["name"]: e.beschreibung(l) for l in lasten if l["R"] < 1}))
+    if stab:
+        i = min(stab, key=lambda i: stab[i].faktor)
+        aus.update(knicken=dict(faktor=float(stab[i].faktor), fall=lasten[i]["name"], ort=stab[i].ort, form=stab[i].form))
     melde(f"{aus['loeser']} {name}: {aus['masse']:.3f} kg  u {aus['u']:.2f} mm  P99 {aus['p99']:.0f}  P99,9 {aus['p999']:.0f}  "
           f"max {aus['max']:.0f} MPa bei {np.round(aus['ort']).astype(int).tolist()}"
-          + ("  (" + ", ".join(f"{f['name']} {f['max']:.0f}" for f in faelle) + ")" if len(faelle) > 1 else ""))
+          + ("  (" + ", ".join(f"{f['name']} {f['max']:.0f}" for f in faelle) + ")" if len(faelle) > 1 else "")
+          + (f"  Knickfaktor {aus['knicken']['faktor']:.2f}" if stab else "") + (f"  Ermüdung {100 * aus['ermuedung']['nutzung']:.0f} %" if "ermuedung" in aus else ""))
     return aus, huelle
 
 
-def rechne_sicher(ordner, name, m, h, auf, lasten, melde=print, loeser="auto"):
+def rechne_sicher(ordner, name, m, h, auf, lasten, melde=print, loeser="auto", knick=False):
     """Vernetzen und rechnen, bei einem Fehler neu vernetzen. SPOOLES (in CalculiX) liefert mit mehreren Threads sporadisch
     örtlich falsche Lösungen; die fallen über das Gleichgewicht auf und werden mit einem Thread wiederholt."""
     for faktor in (1, 1.05, 0.96):
         X, E, satz, vol, rk = volumennetz(m, h * faktor, auf, melde=melde)
         for kerne in (None, 1):
             try:
-                e, vm = rechne(ordner, name, X, E, satz, vol, auf, lasten, melde=melde, kerne=kerne, loeser=loeser)
+                e, vm = rechne(ordner, name, X, E, satz, vol, auf, lasten, melde=melde, kerne=kerne, loeser=loeser, knick=knick)
                 return e, X, E, vm, rk
             except RuntimeError as f:
                 fehler = f

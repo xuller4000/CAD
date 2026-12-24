@@ -11,11 +11,20 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 #include "kern.h"
 using std::vector;
 typedef int32_t i32;
 
 // ---------------------------------------------------------------- Thread-Pool
+// Apple-Chips: ohne diese Angabe darf macOS die Rechenfaeden auf die sparsamen Kerne schieben, dann wartet jede Schleife auf den langsamsten
+static void auf_schnelle_kerne() {
+#ifdef __APPLE__
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#endif
+}
 struct Pool {
   std::mutex m;
   std::condition_variable cv;
@@ -27,7 +36,9 @@ struct Pool {
   void start(int k) {
     if (n) return;
     n = k > 0 ? k : std::max(1u, std::thread::hardware_concurrency());
+    auf_schnelle_kerne();
     for (int i = 1; i < n; i++) std::thread([this] {
+      auf_schnelle_kerne();
       uint64_t g = 0;
       for (;;) {
         for (int s = 0; s < 4000 && gen.load(std::memory_order_acquire) == g; s++) std::this_thread::yield();

@@ -13,6 +13,13 @@ vec3 n=normalize(m);if(!gl_FrontFacing)n=-n;
 float d=max(dot(n,normalize(vec3(.35,.55,.85))),0.),e=max(dot(n,normalize(vec3(-.8,-.1,.45))),0.),h=.5+.5*n.y,f=pow(1.-max(n.z,0.),3.);
 vec3 g=smax>0.?k(t/smax):c.rgb;if(wander>0.)g=mix(g,t>0.?vec3(.13,.74,.36):vec3(.98,.20,.30),glut*smoothstep(.03,.25,abs(t)/wander));o=vec4(g*(.30+.16*h+.52*d+.16*e)+vec3(.10)*f+vec3(.16)*pow(max(dot(n,normalize(vec3(.2,.35,1.))),0.),48.),c.a);}`;
 
+// Drehmatrix (spaltenweise) und Quaternion
+function quat(R) {
+  const [a, b, c, d, e, f, g, h, i] = R, s = [1 + a + e + i, 1 + a - e - i, 1 - a + e - i, 1 - a - e + i], k = s.indexOf(Math.max(...s)), r = 2 * Math.sqrt(s[k]);
+  return [[r / 4, (f - h) / r, (g - c) / r, (b - d) / r], [(f - h) / r, r / 4, (d + b) / r, (g + c) / r], [(g - c) / r, (d + b) / r, r / 4, (h + f) / r], [(b - d) / r, (g + c) / r, (h + f) / r, r / 4]][k];
+}
+function matrix(q) { const l = Math.hypot(...q), [w, x, y, z] = q.map(v => v / l); return [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y), 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x), 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]; }
+
 export const zerlege = (s, T) => new T(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
 
 function normalen(V, I) {
@@ -64,7 +71,7 @@ export class Ansicht {
   constructor(c, schilder, ohne = () => 0) {
     this.ohne = ohne; this.versuch = 0; this.schilder = schilder; this.teile = new Map(); this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; this.M = [0, 0, 0]; this.g = 100; this.zoom = 1; this.s = [0, 0]; this.namen = []; this.waehlbar = [];
     this.smax = 0; this.zurueck = 0; this.glut = 1; this.rand = { l: 0, r: 0, o: 0, u: 0 };
-    this.waechter = new ResizeObserver(() => this.neu()); this.nimm(c);
+    this.ruhig = matchMedia('(prefers-reduced-motion: reduce)'); this.fahrt = 0; this.waechter = new ResizeObserver(() => this.neu()); this.nimm(c);
     this.dreh(-.6, 0); this.dreh(0, -1.0);
   }
   // Der Grafikprozess darf jederzeit wegbrechen (Treiber, Ruhezustand, Speicher). Die Netze bleiben darum hier liegen und gehen danach neu auf die Karte
@@ -134,6 +141,8 @@ export class Ansicht {
     const h = kantig(new Float32Array(V), new Uint32Array(I)); this.setze(name, { P: h.P, Q: h.Q, farbe, deckt });
   }
   static zylinder(p, a, R, L, zug) { return drehkoerper(p, a, [[-L / 2, .001], [-L / 2, R], [L / 2, R], [L / 2, .001]], 56, 0, zug); }
+  static reif(p, a, R, d, zug) { const n = 12, profil = []; for (let i = 0; i <= n; i++) { const w = 2 * Math.PI * i / n; profil.push([d * Math.sin(w), R + d * Math.cos(w)]); } return drehkoerper(p, a, profil, 64, 0, zug); }
+  static kugel(p, R) { const n = 14, profil = []; for (let i = 0; i <= n; i++) { const w = Math.PI * i / n; profil.push([-R * Math.cos(w), Math.max(.001 * R, R * Math.sin(w))]); } return drehkoerper(p, [0, 0, 1], profil, 24); }
   static pfeil(von, nach, d) {
     const a = nach.map((x, k) => x - von[k]), l = Math.hypot(...a), e = a.map(x => x / l), k = Math.min(4.2 * d, .5 * l);
     return drehkoerper(von, e, [[0, .001], [0, d], [l - k, d], [l - k, 2.3 * d], [l, .001]], 28);
@@ -150,16 +159,38 @@ export class Ansicht {
   einpassen(V) {
     const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     for (let i = 0; i < V.length; i++) { const k = i % 3; if (V[i] < lo[k]) lo[k] = V[i]; if (V[i] > hi[k]) hi[k] = V[i]; }
-    this.M = lo.map((x, k) => (x + hi[k]) / 2); this.g = Math.hypot(...hi.map((x, k) => x - lo[k])); this.box = [lo, hi]; this.mitte();
+    this.M = lo.map((x, k) => (x + hi[k]) / 2); this.g = Math.hypot(...hi.map((x, k) => x - lo[k])); this.box = [lo, hi]; this.halt(); this.zoom = 1; this.s = [0, 0]; this.neu();
   }
-  mitte() { this.zoom = 1; this.s = [0, 0]; this.neu(); }
+  mitte() { this.fahre(this.R, 1, [0, 0]); }
+  naeher(f, x, y) {      // auf den Punkt unter dem Zeiger zu
+    const z1 = Math.min(60, Math.max(.2, this.zoom * f)), m = this.masse(), u = (2 * x / m.w - 1) / m.x, v = (1 - 2 * y / m.h) / m.y, q = this.zoom / z1; this.zoom = z1; const n = this.masse(); this.s[0] += u * q - u + m.ox - n.ox; this.s[1] += v * q - v + m.oy - n.oy; this.neu();
+  }
+  halt() { cancelAnimationFrame(this.fahrt); this.fahrt = 0; }
+  // Kamerafahrt: Drehung über die Kugel, Ausschnitt gleitet mit. Jede Berührung übernimmt sofort
+  fahre(R, zoom, s) {
+    this.halt(); if (this.ruhig.matches || !this.gl) { this.R = [...R]; this.zoom = zoom; this.s = [...s]; return this.neu(); }
+    const a = quat(this.R), b = quat(R), z0 = this.zoom, s0 = [...this.s], t0 = performance.now(); let c = a.reduce((x, y, i) => x + y * b[i], 0); if (c < 0) { c = -c; b.forEach((x, i) => b[i] = -x); }
+    const w = Math.acos(Math.min(1, c)), D = 380 + 160 * w, schritt = t => {
+      const x = Math.min(1, Math.max(0, (t - t0) / D)), e = 1 - (1 - x) ** 4, [p, q] = w < 1e-3 ? [1 - e, e] : [Math.sin((1 - e) * w) / Math.sin(w), Math.sin(e * w) / Math.sin(w)];
+      this.R = x == 1 ? [...R] : matrix(a.map((v, i) => p * v + q * b[i])); this.zoom = z0 * (zoom / z0) ** e; this.s = s0.map((v, i) => v + e * (s[i] - v)); this.neu(); this.fahrt = x < 1 ? requestAnimationFrame(schritt) : 0;
+    };
+    this.fahrt = requestAnimationFrame(schritt);
+  }
+  roll(w) { const c = Math.cos(w), s = Math.sin(w); this.R = this.mul([c, s, 0, -s, c, 0, 0, 0, 1], this.R); this.neu(); }
+  // Loslassen mit Schwung dreht weiter und läuft aus
+  schwinge(dx, dy) {
+    this.halt(); if (this.ruhig.matches) return; let t0 = performance.now();
+    const schritt = t => { const d = Math.min(40, Math.max(0, t - t0)); t0 = t; this.dreh(dx * d, dy * d); const f = Math.exp(-d / 260); dx *= f; dy *= f; this.fahrt = Math.hypot(dx, dy) > 4e-5 ? requestAnimationFrame(schritt) : 0; }; this.fahrt = requestAnimationFrame(schritt);
+  }
   mul(a, b) { const o = []; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) o.push(a[i] * b[j * 3] + a[i + 3] * b[j * 3 + 1] + a[i + 6] * b[j * 3 + 2]); return o; }
   dreh(dx, dy) { const a = Math.cos(dx), b = Math.sin(dx), e = Math.cos(dy), f = Math.sin(dy); this.R = this.mul([1, 0, 0, 0, e, f, 0, -f, e], this.mul([a, 0, -b, 0, 1, 0, b, 0, a], this.R)); this.neu(); }
-  richtung(name) {
+  richtung(name, sofort) {
+    const vor = this.R;
     // Spalten: Bild der Achsen x, y, z
     const w = { X: [0, 0, 1, 1, 0, 0, 0, 1, 0], Y: [-1, 0, 0, 0, 0, 1, 0, 1, 0], Z: [1, 0, 0, 0, 1, 0, 0, 0, 1] }[name];
     if (w) this.R = w; else { this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; const a = Math.PI / 4, c = Math.cos(a), s = Math.sin(a), e = .62, f = Math.sqrt(1 - e * e); this.R = this.mul([1, 0, 0, 0, e, -f, 0, f, e], [c, -s, 0, s, c, 0, 0, 0, 1]); }
-    this.neu();
+    if (sofort) { this.halt(); this.zoom = 1; this.s = [0, 0]; return this.neu(); }
+    const R = this.R; this.R = vor; this.fahre(R, this.zoom, this.s);
   }
   masse() {
     const w = this.c.clientWidth || 1, h = this.c.clientHeight || 1, r = this.rand, fw = Math.max(w - r.l - r.r, 160), fh = Math.max(h - r.o - r.u, 160);
@@ -199,19 +230,27 @@ export class Ansicht {
   }
   beschrifte(liste) { this.schilder.replaceChildren(); this.namen = liste.map(n => { const el = document.createElement('b'); el.textContent = n.text; el.className = n.art; this.schilder.append(el); return { ...n, el }; }); this.neu(); }
   maus() {
-    const c = this.c, z = new Map(); let ab = 0, weg = 0;
-    c.onpointerdown = e => { c.setPointerCapture(e.pointerId); z.set(e.pointerId, [e.clientX, e.clientY]); ab = 0; weg = 0; };
+    const c = this.c, z = new Map(); let ab = 0, weg = 0, tempo = [0, 0, 0];
+    c.onpointerdown = e => { c.setPointerCapture(e.pointerId); this.halt(); z.set(e.pointerId, [e.clientX, e.clientY]); ab = 0; weg = 0; tempo = [0, 0, 0]; };
     const los = e => { z.delete(e.pointerId); ab = 0; };
-    c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY)); };
+    c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && !z.size && weg > 8 && e.timeStamp - tempo[2] < 45 && Math.hypot(tempo[0], tempo[1]) > 3e-4) this.schwinge(tempo[0], tempo[1]); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY)); };
     c.onpointercancel = los;
     c.onpointermove = e => {
       const a = z.get(e.pointerId); if (!a) { c.classList.toggle('zeigt', this.treffer(e.clientX, e.clientY) >= 0); return; }
       const dx = e.clientX - a[0], dy = e.clientY - a[1]; weg += Math.abs(dx) + Math.abs(dy); z.set(e.pointerId, [e.clientX, e.clientY]); const m = this.masse().k / 2;
       if (z.size == 2) { const [q, r] = [...z.values()], l = Math.hypot(q[0] - r[0], q[1] - r[1]); if (ab) this.zoom *= l / ab; ab = l; this.s[0] += dx / 2 / m; this.s[1] -= dy / 2 / m; this.neu(); }
       else if (e.buttons == 2 || e.buttons == 4 || e.shiftKey) { this.s[0] += dx / m; this.s[1] -= dy / m; this.neu(); }
-      else this.dreh(dx * .008, dy * .008);
+      else { this.dreh(dx * .008, dy * .008); const t = e.timeStamp, d = Math.max(4, Math.min(50, t - tempo[2])); tempo = [.5 * tempo[0] + .5 * dx * .008 / d, .5 * tempo[1] + .5 * dy * .008 / d, t]; }
     };
     c.oncontextmenu = e => e.preventDefault(); c.ondblclick = () => this.mitte();
-    c.addEventListener('wheel', e => { e.preventDefault(); const f = Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * .0016), z1 = Math.min(60, Math.max(.2, this.zoom * f)), m = this.masse(), u = (2 * e.clientX / m.w - 1) / m.x, v = (1 - 2 * e.clientY / m.h) / m.y, q = this.zoom / z1; this.zoom = z1; const n = this.masse(); this.s[0] += u * q - u + m.ox - n.ox; this.s[1] += v * q - v + m.oy - n.oy; this.neu(); }, { passive: false });
+    c.addEventListener('wheel', e => {
+      e.preventDefault(); this.halt(); const k = this.masse().k / 2;
+      if (e.shiftKey || e.altKey) { const q = e.shiftKey && !e.deltaX; this.s[0] -= (q ? e.deltaY : e.deltaX) / k; this.s[1] += (q ? 0 : e.deltaY) / k; return this.neu(); }
+      this.naeher(Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * (e.ctrlKey ? .011 : .0016)), e.clientX, e.clientY);      // mit ctrlKey melden Chrome und Edge das Spreizen auf dem Trackpad
+    }, { passive: false });
+    let mass = 1, winkel = 0;      // Safari und das Mac-Fenster melden Trackpad-Gesten eigens
+    c.addEventListener('gesturestart', e => { e.preventDefault(); this.halt(); mass = 1; winkel = 0; });
+    c.addEventListener('gesturechange', e => { e.preventDefault(); if (z.size) return; this.naeher(e.scale / mass, e.clientX, e.clientY); mass = e.scale; this.roll((winkel - e.rotation) * Math.PI / 180); winkel = e.rotation; });
+    c.addEventListener('gestureend', e => e.preventDefault());
   }
 }

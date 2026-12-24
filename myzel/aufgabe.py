@@ -8,7 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import kern
+from . import fertigung, kern
+from .ermuedung import Ermuedung
 from .kern import nd
 from scipy import ndimage
 
@@ -136,7 +137,7 @@ def loch_schliessen(T, p, a, R):
 
 
 class Aufgabe:
-    def __init__(self, pfad, h=2.0):
+    def __init__(self, pfad, h=2.0, massstab=None):
         self.pfad = Path(pfad)
         d = self.d = json.loads(self.pfad.read_text(encoding="utf-8"))
         k = d.get("kos", {"ursprung": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]})
@@ -146,7 +147,7 @@ class Aufgabe:
         self.Q = np.array([x, np.cross(z, x), z])           # lokal = Q (global - o)
         # Ähnlichkeit: sehr kleine und sehr große Teile werden auf Normalgröße gerechnet. Kräfte gehen mit dem Quadrat des Maßstabs mit,
         # Spannungen und Masse bleiben dadurch die des wirklichen Teils. global_() rechnet auf echte Maße zurück.
-        self.m = m = float(d.get("massstab", 1))
+        self.m = m = float(massstab or d.get("massstab", 1))
         self.werkstoff = {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}
         self.tri = (lade_netz(self.pfad.parent / d["bauraum"], 0.05 * m) - self.o) @ self.Q.T / m
         for l in d.get("sperrzonen_loeschen", []):             # Angaben im lokalen KOS
@@ -164,9 +165,13 @@ class Aufgabe:
         dreh = np.eye(3) if d.get("lasten_im_lokalen_kos") else self.Q
         self.lasten = [dict(name=l["name"], p=self.lokal(l["punkt"]), F=dreh @ np.array(l["kraft"], float) / m**2,
                             M=dreh @ np.array(l.get("moment", [0, 0, 0]), float) / m**3, an=l["an"],
-                            gewicht=float(l.get("gewicht", 1)), nachweis=bool(l.get("nachweis", len(d["lasten"]) == 1)))
+                            gewicht=float(l.get("gewicht", 1)), nachweis=bool(l.get("nachweis", len(d["lasten"]) == 1)),
+                            R=float(1 if l.get("R") is None else l["R"]), spiele=float(l["spiele"]) if l.get("spiele") else None)
                        for l in d["lasten"]]
         self.nachweise = [l for l in self.lasten if l["nachweis"]] or self.lasten[:1]
+        self.verfahren = fertigung.lies(d.get("fertigung"), self.werkstoff, m, self.tri)._richten(self.Q)
+        self.ermuedung = Ermuedung(self.werkstoff, d.get("ermuedung"), self.verfahren.rz) if any(l["R"] < 1 for l in self.nachweise) else None
+        self.knicken = float(d.get("knicken") or 0)             # geforderter Abstand zur Knicklast, 0 = nicht rechnen
         self.gitter(h)
 
     def lokal(self, p):

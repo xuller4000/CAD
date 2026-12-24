@@ -110,7 +110,7 @@ def test_server(dienst):
     assert dienst("api/oeffnen", dict(name="../.."))[0] == 400
     p = json.loads(dienst("api/beispiel", {})[1])["projekt"]
     p["aufgabe"]["werkstoff"]["sigma_zul"] = 100
-    assert json.loads(dienst("api/projekt", p)[1]) == dict(meldungen=[], veraltet=False)
+    assert json.loads(dienst("api/projekt", p)[1]) == dict(meldungen=[], veraltet=False, werte={})
     n = [q["name"] for q in json.loads(dienst("api/start")[1])["projekte"]]
     assert len(n) == 2 and "Beispiel Kragarm" in n
     assert json.loads(dienst("api/oeffnen", dict(name="Beispiel Kragarm"))[1])["projekt"]["aufgabe"]["werkstoff"]["sigma_zul"] == 100
@@ -444,3 +444,75 @@ sys.exit(rechner.main("x.json", sys.argv[1], "bauteil", "entwurf", 0.2))"""
 def test_gewicht_im_bericht():
     from myzel.ansicht import gewicht
     assert [gewicht(x) for x in (0.787, 3.6041, 123.4, 0.0123, 0.000812)] == ["0,787 kg", "3,604 kg", "123,4 kg", "12,3 g", "0,812 g"]
+
+
+def test_eingaben_fuer_schwingende_last_und_verfahren():
+    def aufgabe(**k):
+        d = copy.deepcopy(KRAGARM)
+        d["werkstoff"].update(gruppe="gjs", Rp=350, Rm=450)
+        for w, v in k.items():
+            if w in ("R", "spiele"):
+                d["lasten"][0][w] = v
+            elif w in ("gruppe", "Rp", "Rm", "sigma_zul"):
+                d["werkstoff"][w] = v
+            else:
+                d[w] = v
+        return d
+    for gut in ({}, dict(R=-1), dict(R=0, spiele=5e4), dict(knicken=3), dict(fertigung=dict(verfahren="sandguss", zug=[0, 0, 1], schraege=0)),
+                dict(R=0, gruppe="alguss"), dict(gruppe=None), dict(fertigung=dict(verfahren="lpbf"))):
+        assert not fehler(aufgabe(**gut)), gut
+    for schlecht, schritt in ((dict(R=1.5), "lasten"), (dict(R=-1, spiele=10), "lasten"), (dict(R=0, gruppe=None), "werkstoff"), (dict(R=0, Rm=None), "werkstoff"),
+                              (dict(Rm=300), "werkstoff"), (dict(knicken=0.5), "werkstoff"), (dict(fertigung=dict(verfahren="kneten")), "fertigung"),
+                              (dict(fertigung=dict(verfahren="sandguss", zug=[0, 0, 0])), "fertigung"), (dict(fertigung=dict(verfahren="sandguss", wand=-1)), "fertigung")):
+        m = fehler(aufgabe(**schlecht))
+        assert [q["schritt"] for q in m] == [schritt], (schlecht, m)
+    def hinweise(**k):
+        return " ".join(q["text"] for q in pruefung.pruefe(aufgabe(**k)) if q["art"] == "hinweis")
+    assert "nicht üblich" in hinweise(fertigung=dict(verfahren="druckguss")) and "spröde" in hinweise(gruppe="gjl", Rm=360, Rp=350, sigma_zul=230)
+
+
+def test_was_nichts_bewirkt_macht_kein_ergebnis_alt():
+    a = copy.deepcopy(KRAGARM)
+    b = copy.deepcopy(a)
+    b["lasten"][0].update(R=1, spiele=None, eigenR=True)
+    b.update(ermuedung=dict(folgen="hoch"), fertigung=dict(verfahren="frei", wand=3), knicken=None)
+    b["werkstoff"]["gruppe"] = "gjs"
+    assert server._inhalt(a) == server._inhalt(b)
+    for aendern in (lambda d: d["lasten"][0].update(R=0), lambda d: d.update(knicken=3), lambda d: d["fertigung"].update(verfahren="sandguss")):
+        c = copy.deepcopy(b)
+        aendern(c)
+        assert server._inhalt(a) != server._inhalt(c)
+
+
+def test_werte_des_verfahrens_und_titelleiste(dienst):
+    p = json.loads(dienst("api/beispiel", {})[1])["projekt"]
+    assert not json.loads(dienst("api/projekt", p)[1])["werte"]
+    p["aufgabe"]["fertigung"] = dict(verfahren="sandguss", wand=30)
+    w = json.loads(dienst("api/projekt", p)[1])["werte"]
+    assert 3 <= w["wand"] < 30 and w["schraege"] > 0 and w["radius"] > 0 and w["quelle"]        # Richtwert, nicht die eigene Eingabe
+    assert dienst("api/kopf", dict(belegt=[]))[0] == 200 and dienst("api/haptik", {})[0] == 200  # im Browser ohne Wirkung
+    assert json.loads(dienst("api/start")[1])["mac"] is False
+    f = dienst.server.fenster = _Scheinfenster()
+    f.kopf, f.tipps, f.stellen = True, 0, None
+    f.belegt, f.tippe = lambda b: setattr(f, "stellen", b), lambda: setattr(f, "tipps", f.tipps + 1)
+    assert json.loads(dienst("api/start")[1])["mac"] is True
+    dienst("api/kopf", dict(belegt=[[10, 200], [300, 420.5]]))
+    dienst("api/haptik", {})
+    assert f.stellen == [[10, 200], [300, 420.5]] and f.tipps == 1
+
+
+def test_voller_bauraum_zeigt_unmoegliche_lasten(tmp_path):
+    """Reicht der ganze Bauraum nicht, sagt Myzel das und nennt die Stelle. Reicht er, bleibt es still."""
+    from myzel import haut, kern
+    d = copy.deepcopy(KRAGARM)
+    d["bauraum"] = str(ORDNER / d["bauraum"])
+    q = tmp_path / "a.json"
+    q.write_text(json.dumps(d), encoding="utf-8")
+    B = Aufgabe(q, 3.0)
+    haut.vorbereiten(B)
+    o, h = B.g0 + B.h / 2, B.h
+    bau = kern.abstand(np.asarray(B.f_bau, np.float32), h)
+    z = (None, None, bau, o, h)
+    a = ablauf.voller_bauraum(B, z, 1.0, ((1.0, 1.0),), 8.0, melde=lambda s: None)
+    assert a["max"] > 1 and abs(a["masse"] / (ablauf.volumen(B.tri) * B.werkstoff["rho"]) - 1) < 0.1
+    assert ablauf.voller_bauraum(B, z, 1.01 * a["max"], ((1.0, 1.0),), 8.0, melde=lambda s: None) is None

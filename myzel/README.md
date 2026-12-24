@@ -31,6 +31,9 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 | Spitzen (älter) | `spitzen.py` | Ein adjungierter Gradient zeigt, wo Material die letzten Spitzen senkt oder erhöht. Mulden an der Bauraumgrenze werden gestreckt |
 | CAD | `flaeche.py` | Bézier-Patches, exakte Zylinderbohrungen, STEP |
 | Nachweis | `nachweis.py` | C3D10-Netz vom CAD-Körper, mehrere Netzweiten |
+| Ermüdung | `ermuedung.py` | Ertragbarer Ausschlag je Knoten, angelehnt an den örtlichen FKM-Nachweis. Geht als umgerechnete Spannung in Formen und Umlagern ein |
+| Knicken | `knicken.py` | Lineare Beulrechnung am selben Netz. Der kleinste Faktor formt mit, sobald er unter die Vorgabe rutscht |
+| Fertigung | `fertigung.py` | Formzwang je Verfahren (Hinterschnitte füllen, Schräge, Gusskehlen, Mindestwand) und die Prüfung am fertigen Körper |
 
 `ablauf.py` ruft das alles auf und leitet die Einstellungen aus Bauraumgröße, zulässiger Spannung und Stufe ab. Sehr kleine und sehr große Teile rechnet es auf Normalgröße umskaliert.
 
@@ -50,9 +53,14 @@ Stellschrauben stehen in `lauf.VOREINSTELLUNG` und `feinform.FEIN`, auf der Komm
 
 Für deutlich niedrigere Spannungen reicht es nicht, nur `spitze` zu senken: Die Topologie muss mehr Masse bekommen. Ein brauchbarer Startpunkt für 233 MPa am Querlenker (dort in Teilläufen gerechnet, nicht als ein Durchlauf geprüft): `--grob '{"masse": 3.8, "p99": 150}'` und `--fein '{"ziele": [147, 122], "kerbziel": 138, "grenze": 195, "spitze": 233, "spitzen": {"tempo": 0.9, "breit_q": 0.96}}'`. `masse` gehört zum Bauteil und muss angepasst werden.
 
+Für schwingende Lasten bekommt der Lastfall `"R"` (kleinste durch größte Last, also 0 für schwellend und -1 für wechselnd) und wahlweise `"spiele"`; ohne Angabe ist dauerfest gemeint. Der Werkstoff braucht dann `"gruppe"` und `"Rm"`. `"knicken": 3` fordert den dreifachen Abstand zur Knicklast. `"fertigung": {"verfahren": "sandguss"}` schaltet den Formzwang ein, dazu wahlweise `zug` (Richtung oder `"x"`, `"y"`, `"z"`), `wand`, `radius` und `schraege`.
+
 ## Grenzen
 
-- Statik, linear-elastisch. Beulen, Ermüdung und Gießbarkeit (Entformung, Kerne) prüft das Programm nicht.
+- Statik, linear-elastisch. Kontakt und Plastifizieren kommen nicht vor.
+- Die Ermüdung folgt der FKM-Richtlinie im Aufbau, ersetzt sie aber nicht. Eigenspannungen und Schweißnähte fehlen, die Kennwerte der Druckwerkstoffe stammen aus Veröffentlichungen.
+- Knicken wird an der idealen Form gerechnet. Krumm gewachsene Stäbe tragen weniger, deshalb die 3 als Voreinstellung.
+- Bei der Fertigung zählen geometrische Regeln. Ob die Form sauber füllt und lunkerfrei erstarrt, zeigt nur eine Gießsimulation oder der erste Abguss.
 - Bei starrem Sitz zählt die Spannung ab 3 mm Abstand zur Bohrung, direkt am Rand entstehen Spitzen ohne Aussage. Mit elastischem Sitz (`sitz`) zählt jeder Knoten bis an den Bohrungsrand. Zusätzlich muss das Maximum in diesem Bereich unter `spitze` bleiben (Standard 350 MPa, die Streckgrenze von EN-GJS-450-18). Beide Grenzen gehören zum Werkstoff, bei anderem Material also `grenze` und `spitze` anpassen.
 - Auf einem einzelnen groben Netz kann ein Ausreißer auftauchen. Maßgebend ist die feinste Stufe, immer mit der nächstgröberen vergleichen.
 - Glieder unter etwa 5 mm Dicke werden aufgedickt.

@@ -114,10 +114,11 @@ def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.
         schritt = np.where(lies(bau, V) > -0.3, np.minimum(schritt, 0), schritt)
         D = np.maximum(D + weich.solve(fl * schritt), np.where(frei > 0.5, unten, 0))
         neu = kern.abstand(kern.netzabstand((V0 + D[:, None] * N0)[F], n, o, h, 8 * h), h)
-        neu = haut.mindestdicke(neu, h)
+        neu = haut.mindestdicke(neu, h, auf.verfahren.dicke(2.4))
         neu = np.where((fest < 0) & (g0 < 0), np.minimum(neu, g0), neu)
         neu = kehl_max(kehl_min(neu, fest, 5.0, h), bau, 3.0, h)
-        neu = haut.mindestdicke(kern.abstand(np.asarray(neu, np.float32), h), h, 2.2)
-        g = riefen_weg(neu, fest, mantel, bau, o, h)
+        neu = haut.mindestdicke(kern.abstand(np.asarray(neu, np.float32), h), h, auf.verfahren.dicke(2.2))
+        g = auf.verfahren.formen(riefen_weg(neu, fest, mantel, bau, o, h), h, bau, fest)
     melde(f"Bester Stand: Runde {best[2]}")
-    return nasen_weg(auf, best[1], o, h, best[3], best[4], sigma, bau, melde=melde), verl, best[2]
+    g = nasen_weg(auf, best[1], o, h, best[3], best[4], sigma, bau, melde=melde)
+    return auf.verfahren.formen(g, h, bau, fest), verl, best[2]

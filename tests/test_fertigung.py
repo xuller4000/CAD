@@ -1,0 +1,168 @@
+"""Formzwang und Prüfungen der Fertigungsverfahren an Körpern, deren Antwort feststeht."""
+import json
+
+import numpy as np
+import pytest
+import trimesh
+
+from myzel import fertigung as F
+from myzel import kern
+
+h = 1.0
+Z = np.stack(np.meshgrid(*[np.arange(n) - (n - 1) / 2 for n in (61, 51, 41)], indexing="ij"), -1).astype(np.float32)
+
+
+def quader(mitte, halb):
+    d = np.abs(Z - np.asarray(mitte, np.float32)) - np.asarray(halb, np.float32)
+    return np.linalg.norm(np.maximum(d, 0), axis=-1) + np.minimum(d.max(-1), 0)
+
+
+def kugel(mitte, r):
+    return np.linalg.norm(Z - np.asarray(mitte, np.float32), axis=-1) - r
+
+
+def verfahren(name, gruppe="gjs", achse=2, **k):
+    v = F.lies(dict(verfahren=name, zug="xyz"[achse], **k), dict(gruppe=gruppe), 1.0, trimesh.creation.box((60, 50, 40)).triangles)
+    return v._richten(np.eye(3))
+
+
+def luecken(g, achse):
+    """Zellen, die zwischen Material und Material liegen."""
+    a = np.moveaxis(g < 0, achse, 0)
+    return int((~a & np.logical_or.accumulate(a) & np.logical_or.accumulate(a[::-1])[::-1]).sum())
+
+
+C_PROFIL = np.minimum(quader((-20, 0, 0), (4, 15, 14)), np.minimum(quader((0, 0, 11), (20, 15, 3)), quader((0, 0, -11), (20, 15, 3))))
+
+
+def test_hinterschnitt_wird_gefuellt():
+    """Ein liegendes C hat längs z eine Lücke, längs y keine."""
+    raum = quader((0, 0, 0), (28, 23, 18))
+    v = verfahren("sandguss")
+    assert luecken(C_PROFIL, 2) > 5000
+    g = v.formen(C_PROFIL, h, raum)
+    assert luecken(g, 2) == 0 and (g < 0).sum() > 1.5 * (C_PROFIL < 0).sum()
+    y = verfahren("sandguss", achse=1, schraege=0.0, radius=3.0).formen(C_PROFIL, h, raum)
+    assert abs((y < 0).sum() / (C_PROFIL < 0).sum() - 1) < 0.015                # nur die beiden Innenecken bekommen ihre Kehle
+
+
+def test_gusskehlen():
+    """Ein stehendes L: Die Innenecke bekommt den Radius, Außenecken und Wände bleiben, und es entsteht kein Hinterschnitt."""
+    l = np.minimum(quader((-14, 0, 0), (5, 18, 12)), quader((0, -13, 0), (19, 5, 12)))
+    r = 6.0
+    g = F.kehlen(l, h, 2, r, 80)
+    neu = (g < 0) & (l >= 0)
+    soll, ist = (1 - np.pi / 4) * r * r * 24, neu.sum() * h**3
+    assert 0.6 * soll < ist < 1.5 * soll, (soll, ist)
+    x, y, z = np.moveaxis(Z, -1, 0)
+    assert np.abs(x[neu] + 9).max() < 1.6 * r and np.abs(y[neu] + 8).max() < 1.6 * r and np.abs(z[neu]).max() <= 12 + h
+    assert (g <= l).all() and luecken(g, 2) == 0
+
+
+def test_formschraege_nach_aussen_und_innen():
+    k = quader((0, 0, 0), (15, 12, 14))
+    t = np.tan(np.radians(5))
+    aussen = verfahren("sandguss", schraege=5.0).formen(k, h, quader((0, 0, 0), (28, 23, 18)))
+    innen = verfahren("sandguss", schraege=5.0).formen(k, h, k)
+    for g, soll in ((aussen, 15 + 14 * t), (innen, 15 - 14 * t)):
+        breite = lambda i: float(np.interp(0, g[30:50, 25, i], np.arange(20)))  # noqa: E731
+        mitte, rand = breite(20), breite(8)
+        assert mitte - rand == pytest.approx(12 * t, abs=0.25) and abs((mitte if soll > 15 else breite(7)) - soll) < 0.4
+    assert not ((innen < -0.3) & (k > 0.3)).any()               # nie über den Bauraum hinaus
+
+
+def test_schraege_laesst_duenne_waende_stehen():
+    """Eine 5 mm dicke Wand an der Bauraumgrenze darf durch die Schräge nach innen nicht verschwinden, nur dünner werden."""
+    w = quader((0, 0, 0), (25, 2.5, 18))
+    g = verfahren("sandguss", schraege=3.0).formen(w, h, w)
+    assert ((g < 0).any((1, 2))).sum() > 45 and (g < 0).sum() > 0.5 * (w < 0).sum()
+
+
+def test_rundum_erreichbar():
+    """Ein Tunnel ist für fünf Achsen offen, eine Kammer mit engem, abgewinkeltem Zugang nicht."""
+    block = quader((0, 0, 0), (22, 18, 15))
+    tunnel = np.maximum(block, -(np.linalg.norm(Z[..., 1:], axis=-1) - 6))
+    assert ((F.zugaenglich(tunnel) < 0) ^ (tunnel < 0)).sum() == 0
+    kammer = np.maximum(block, -kugel((0, 0, 0), 9))
+    assert (F.zugaenglich(kammer) < 0).sum() == (block < 0).sum() == (F.hohlraeume_zu(kern.abstand(kammer, h), h) < 0).sum()
+
+
+def test_ableitung_des_dichtefilters():
+    rng = np.random.default_rng(1)
+    x, d = rng.random((9, 8, 7)).astype(np.float32), rng.random((9, 8, 7))
+    fest = rng.random(x.shape) < 0.1
+    for v in (verfahren("sandguss"), verfahren("fraesen5", "al")):
+        y, zurueck = v.dichte(x, fest)
+        assert (y >= x).all()
+        s = rng.standard_normal(x.shape) * ~fest
+        e = 1e-4
+        gerade = ((v.dichte(x + e * s, fest)[0].astype(float) - v.dichte(x - e * s, fest)[0]) * d).sum() / 2 / e
+        assert gerade == pytest.approx((zurueck(d) * s).sum(), rel=0.02)
+
+
+def test_waermeknoten():
+    """Zwei Kugeln an dünnem Steg brauchen zwei Speiser, an dickem Steg reicht einer."""
+    a, b = kugel((-18, 0, 0), 9), kugel((18, 0, 0), 7)
+    duenn = F.waermeknoten(kern.abstand(np.minimum(np.minimum(a, b), quader((0, 0, 0), (18, 3, 3))), h), h, 2.5)
+    dick = F.waermeknoten(kern.abstand(np.minimum(np.minimum(a, b), quader((0, 0, 0), (18, 7, 7))), h), h, 2.5)
+    assert [round(k["r"]) for k in duenn] == [9, 7] and 2 < duenn[1]["hals"] < 4 and len(dick) == 1
+    assert np.allclose(duenn[0]["i"], (12, 25, 20), atol=1.5)
+
+
+def test_kleinste_wand():
+    k = np.minimum(quader((-15, 0, 0), (12, 20, 15)), quader((8, 0, 0), (14, 20, 2.0)))
+    d, wo = F.kleinste_wand(kern.abstand(k, h), h, 8.0)
+    assert 3.4 <= d <= 5.2 and Z[tuple(wo)][0] > -5
+    assert F.kleinste_wand(kern.abstand(quader((0, 0, 0), (20, 15, 10)), h), h, 8.0)[0] == np.inf
+
+
+def test_pulver_braucht_ein_loch():
+    schale = np.maximum(quader((0, 0, 0), (20, 16, 14)), -quader((0, 0, 0), (15, 11, 9)))
+    zu, _ = F.eingeschlossen(kern.abstand(schale, h), h, 1.75)
+    offen, _ = F.eingeschlossen(kern.abstand(np.maximum(schale, -(np.linalg.norm(Z[..., :2], axis=-1) - 5)), h), h, 1.75)
+    assert zu == pytest.approx(30 * 22 * 18, rel=0.25) and offen == 0
+
+
+def test_taschentiefe():
+    block = quader((0, 0, 0), (25, 20, 15))
+    tasche = np.maximum(block, -quader((0, 0, 8), (10, 3, 18)))  # 25 tief, 6 breit
+    t, wo = F.taschen(tasche, h, 2)
+    assert t == pytest.approx(25 / 6, rel=0.25) and F.taschen(block, h, 2)[0] == 0
+
+
+def test_baulage_legt_die_platte_hin():
+    """Pilz: am wenigsten Überhang, wenn er auf dem Hut steht."""
+    pilz = trimesh.util.concatenate([trimesh.creation.box((60, 60, 5), trimesh.transformations.translation_matrix((0, 0, 42.5))), trimesh.creation.box((12, 12, 40), trimesh.transformations.translation_matrix((0, 0, 20)))])
+    l = F.baulage(pilz, 45.0)
+    assert np.allclose(l["richtung"], (0, 0, -1)) and l["flaeche"] < 145       # 12 x 12 liegen am Hut an
+    assert F.baulage(trimesh.creation.box((80, 40, 10)), 45.0)["hoehe"] == pytest.approx(10)
+
+
+def test_teilung_eben_und_gekroepft():
+    gerade, eben = F.teilung(quader((0, 0, 0), (20, 15, 10)), h, 2)
+    assert eben and np.ptp(gerade) == 0
+    stufe = np.minimum(quader((-14, 0, -11), (15, 15, 4)), quader((14, 0, 11), (15, 15, 4)))
+    zp, eben = F.teilung(stufe, h, 2)
+    assert not eben and zp[8, 25] < 15 and zp[52, 25] > 25
+
+
+@pytest.mark.parametrize("name", list(F.VERFAHREN))
+def test_kennwerte_je_verfahren(name):
+    v = F.VERFAHREN[name]
+    for g in v.get("gruppen", ("stahl", "al", "gjs", "pa12", None)):
+        a = verfahren(name, g)
+        assert name == "frei" or 0.4 <= a.wand <= 20 and 0.5 <= a.radius <= 30 and 0 <= a.schraege <= 10 and v["quelle"]
+    eigen = verfahren(name, "al", wand=7.5, schraege=1.0, radius=4.0)
+    assert (eigen.wand, eigen.schraege, eigen.radius) == (7.5, 1.0, 4.0)
+
+
+def test_alte_aufgaben_bleiben_frei(tmp_path):
+    from myzel.aufgabe import Aufgabe
+    trimesh.creation.box((60, 40, 20)).export(tmp_path / "b.stl")
+    d = dict(name="t", bauraum="b.stl", werkstoff=dict(E=70000, nu=0.33, rho=2.7e-6, sigma_zul=100), lasten=[dict(name="F", punkt=[25, 0, 0], kraft=[0, 0, 100], an=["B"])],
+             anschluesse=[dict(name="A", typ="lager", mitte=[-20, 0, 0], achse=[0, 0, 1], radius=5, laenge=20, wand=3), dict(name="B", typ="last", mitte=[20, 0, 0], achse=[0, 0, 1], radius=5, laenge=20, wand=3)])
+    (tmp_path / "a.json").write_text(json.dumps(d))
+    A = Aufgabe(tmp_path / "a.json", 3.0)
+    assert A.verfahren.frei and A.ermuedung is None and A.knicken == 0 and A.verfahren.dicke(2.4) == 2.4
+    g = np.zeros(3)
+    assert A.verfahren.formen(g, 1, None) is g and A.verfahren.dichte(g, None)[0] is g

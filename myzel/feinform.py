@@ -59,6 +59,8 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
     P = {**FEIN, **kw}
     A = r["auf"]
     B = Aufgabe(pfad, P["h"])
+    V = B.verfahren
+    P["steg"], P["kehle"] = V.dicke(P["steg"]), V.kehle(P["kehle"])
     haut.vorbereiten(B)
     ziel = (B.g0 + B.h / 2, B.n, B.h)
     f = umfuellen(r["f"], (A.g0 + A.h / 2, A.h), ziel)
@@ -69,13 +71,14 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
     gut = None
     for runde, sigma in enumerate(P["ziele"]):
         if runde:
-            n, f, _, _ = pruefen.kalte_glieder(B, n, f, vm, st, sigma, zeit=20, melde=melde)
+            if not V.zwang:
+                n, f, _, _ = pruefen.kalte_glieder(B, n, f, vm, st, sigma, zeit=20, melde=melde)
             f, _ = pruefen.schaelen(B, f, vm, st, sigma, melde=melde)
         vorher, alt = f, nachgiebigkeit(B, f, st)
         for schwelle in (0.45, 0.2, 0.0):                       # schwach belastete Teile: auch Stege mit wenig Spannung können der Lastpfad sein
             f = vereinfachen(B, vorher, vm, sigma, P["steg"], P["kehle"], melde, schwelle)
             f = haut.straken(f, o, B.h, P["straken"], melde=melde)
-            f = _anbinden(B, haut.mindestdicke(_ab(f, B.h), B.h, 2.6))
+            f = _anbinden(B, haut.mindestdicke(_ab(f, B.h), B.h, V.dicke(2.6)))
             c = nachgiebigkeit(B, f, st)
             if 0 < c < 1.5 * alt:
                 break
@@ -126,18 +129,18 @@ def nachstraken(auf, z, staerke=2.0, melde=print):
         if 0 < nachher < 1.1 * vorher:
             return neu
         melde(f"Glättung {k * staerke:g} kostet zu viel Steifigkeit, Nachgiebigkeit {nachher:.0f} statt {vorher:.0f}")
-    return (haut.mindestdicke(z[0], z[4], 2.4), *z[1:])
+    return (haut.mindestdicke(z[0], z[4], auf.verfahren.dicke(2.4)), *z[1:])
 
 
 def _nachstraken(auf, z, staerke, melde):
     g, loch, bau, o, h = z
     X = nd.Gitter(o, h, g.shape)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0).astype(np.float32)
-    v = haut.schliessen(haut.mindestdicke(g, h, 2.6), h, 6.0)
+    v = haut.schliessen(haut.mindestdicke(g, h, auf.verfahren.dicke(2.6)), h, auf.verfahren.kehle(6.0))
     v = _ab(haut.straken(_ab(v, h), o, h, staerke, melde=melde), h)
     v = np.where(fest < 0, np.minimum(v, g), np.where(fest < 4, np.minimum(v, g + 0.5), v))
     v = _ab(kehl_max(kehl_min(v, fest, 5.0, h), bau, 3.0, h), h)
-    return haut.mindestdicke(v, h, 2.4), loch, bau, o, h
+    return auf.verfahren.formen(haut.mindestdicke(v, h, auf.verfahren.dicke(2.4)), h, bau, fest), loch, bau, o, h
 
 
 def freiform_im_bauraum(g, bau, o, h, kante, melde=print):
@@ -162,7 +165,8 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     ordner.mkdir(parents=True, exist_ok=True)
     g, loch, bau, o, h = z
     B, Q, bericht, G = freiform_im_bauraum(g, bau, o, h, P["kante"], melde)
-    K = flaeche.bohre(flaeche.koerper(B, Q), auf, flaeche.Feld(G, o, h), melde)
+    roh = flaeche.koerper(B, Q)
+    K = flaeche.bohre(roh, auf, flaeche.Feld(G, o, h), melde)
     k = flaeche.pruefe_koerper(K)
     if not k["gueltig"] or k["koerper"] != 1:
         raise RuntimeError(f"CAD-Körper ungültig: {k}")
@@ -173,9 +177,15 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     aus.export(ordner / f"{name}.stl")
     masse = k["volumen"] * auf.werkstoff["rho"]
     melde(f"CAD: {k['flaechen']} Flächen, 1 Körper, gültig, {masse:.3f} kg")
-    stufen, bild = [], None
+    if auf.verfahren.zwang == "zug":                            # Guss, Schmiedestück oder Rohling, die Bohrungen kommen danach
+        flaeche.schreibe_step(flaeche.in_ursprung(roh, auf), ordner / f"{name}_rohteil.step")
+    fertig = auf.verfahren.pruefe(auf, G, o, h, bau, m)
+    for p in fertig["punkte"] if fertig else ():
+        melde(f"{fertig['titel']}: {p['titel']} {p['wert']}{', Vorgabe ' + p['soll'] if p['soll'] else ''}{'' if p['gut'] is None else ' (gut)' if p['gut'] else ' (offen)'}")
+    stufen, bild, knick = [], None, None
     for w in P["netze"]:
-        e, X, E, vm, rk = nachweis.rechne_sicher(ordner / "ccx", f"{name}_h{w:g}", m, w, auf, auf.nachweise, melde)
+        e, X, E, vm, rk = nachweis.rechne_sicher(ordner / "ccx", f"{name}_h{w:g}", m, w, auf, auf.nachweise, melde, knick=bool(auf.knicken) and w == P["netze"][-1])
+        knick = e.pop("knicken", None)
         stufen.append(dict(netz=w, **e))
         bild = X, E, vm, rk
     probe = None
@@ -184,15 +194,19 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     elif stufen[0]["loeser"] != "CalculiX":                    # unabhängige Gegenprobe: schärfster Lastfall, gröbstes Netz
         i = int(np.argmax([f["max"] for f in stufen[0]["faelle"]]))
         probe = nachweis.rechne_sicher(ordner / "ccx", f"{name}_probe", m, P["netze"][0], auf, [auf.nachweise[i]], melde, "calculix")[0]
+        probe["fall"] = i
         d = abs(probe["max"] / stufen[0]["faelle"][i]["max"] - 1)
         melde(f"Gegenprobe CalculiX: Spitze {probe['max']:.1f} statt {stufen[0]['faelle'][i]['max']:.1f} MPa")
         if d > 0.05 or abs(probe["u"] / stufen[0]["faelle"][i]["u"] - 1) > 0.01:
             raise RuntimeError("CalculiX bestätigt den schnellen Löser nicht")
-    b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, gegenprobe=probe, grenze=P["grenze"],
-             spitze=P["spitze"], bestanden=bool(stufen[-1]["p99"] <= P["grenze"] and stufen[-1]["max"] <= (P["spitze"] or np.inf)),
+    form = knick.pop("form") if knick else None
+    if knick:
+        knick["soll"] = auf.knicken
+    b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, gegenprobe=probe, grenze=P["grenze"], knicken=knick, fertigung=fertig,
+             spitze=P["spitze"], bestanden=bool(stufen[-1]["p99"] <= P["grenze"] and stufen[-1]["max"] <= (P["spitze"] or np.inf) and (not knick or knick["faktor"] >= auf.knicken)),
              stand=time.strftime("%Y-%m-%d %H:%M"))
     (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
-    return b, m, bild
+    return b, m, (*bild, form)
 
 
 def alles(pfad, ordner, name="myzel", melde=print, merken=None, grob=None, **kw):

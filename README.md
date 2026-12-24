@@ -32,11 +32,23 @@ python -m myzel
 
 1. **Bauraum** als STEP oder STL laden. Er muss die Bohrungen für Lager und Schrauben schon enthalten.
 2. **Anschlüsse**: Bohrung anklicken, Lager (drehbar oder fest eingespannt), Last oder frei wählen.
-3. **Lasten**: Kraft und Moment eintragen, bei Bedarf mehrere Lastfälle.
-4. **Werkstoff** wählen oder eigene Werte eingeben, dazu die zulässige Spannung.
-5. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
-6. **Ergebnis**: Masse, Spannungen, Verschiebung und die Dateien (STEP, STL, INP für CalculiX, 3D-Bericht).
+3. **Lasten**: Kraft und Moment eintragen, bei Bedarf mehrere Lastfälle. Schwingt die Last, den Verlauf angeben (schwellend, wechselnd oder ein eigenes Verhältnis).
+4. **Werkstoff** wählen oder eigene Werte eingeben, dazu die zulässige Spannung und die geforderte Knicksicherheit.
+5. **Fertigung**: Verfahren wählen. Mindestwand, Radien und Formschräge sind vorbelegt und lassen sich überschreiben.
+6. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
+7. **Ergebnis**: Masse, Auslastung auf Festigkeit, Ermüdung und Knicken, die Prüfungen des Verfahrens und die Dateien (STEP, STL, INP für CalculiX, 3D-Bericht).
 
-Gerechnet wird statisch und linear-elastisch. Ermüdung, Knicken und Gießbarkeit prüft Myzel nicht, der Nachweis für ein echtes Bauteil gehört in fachkundige Hände.
+## Was nachgewiesen wird
+
+| Thema | Wie | Grenze der Aussage |
+|---|---|---|
+| Festigkeit | Vergleichsspannung nach von Mises an jedem Knoten, linear-elastisch, Gegenprobe mit CalculiX | kein Plastifizieren, kein Kontakt |
+| Ermüdung | örtlicher Nachweis angelehnt an die FKM-Richtlinie, mit Mittelspannung und Rauheit. Die Stützwirkung im Kerbgrund bleibt weg, das liegt auf der sicheren Seite | ersetzt keinen geprüften FKM-Nachweis, Druckwerkstoffe nur mit Literaturwerten |
+| Knicken | lineare Beulrechnung, der kleinste Faktor zählt | ohne Vorverformung, darum ist 3 als Sicherheit voreingestellt |
+| Fertigung | Sandguss, Kokillenguss, Druckguss, Feinguss, Gesenkschmieden, Fräsen mit 3 oder 5 Achsen, Metalldruck, SLS, FDM | geometrische Regeln, keine Füll- oder Erstarrungssimulation |
+
+Das Verfahren redet schon beim Wachsen mit: Bei geteilten Formen entstehen keine Hinterschnitte, die Schräge ist eingebaut, dünne Stege werden dicker. Schafft selbst der volle Bauraum die Last nicht, sagt Myzel das und nennt die Bohrung, an der es klemmt.
+
+Den Nachweis für ein echtes Bauteil muss trotzdem jemand mit Fachkenntnis prüfen und unterschreiben.
 
 Wie der Rechenkern arbeitet, steht in [myzel/README.md](myzel/README.md).

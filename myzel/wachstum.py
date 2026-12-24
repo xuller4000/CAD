@@ -5,6 +5,7 @@ import numpy as np
 from scipy import fft, ndimage
 
 from . import kern
+from .ermuedung import Huelle
 
 DORN = 30.0      # Steifigkeit der starren Dorne relativ zum Werkstoff
 LEER = 0.02      # Zellen unter dieser Dichte existieren für den Löser nicht
@@ -88,8 +89,13 @@ class Statik:
         return e
 
     def mises(self):
-        """Größte Werkstoffspannung über die Nachweis-Lastfälle, je Zelle, in MPa."""
-        return np.max([kern.mises(self.L.spannung(self.u(i))) for i in self.haupt], 0) * self.auf.werkstoff["E"]
+        """Größte Vergleichsspannung über die Nachweis-Lastfälle, je Zelle, in MPa. Schwingende Lastfälle zählen mit ihrer Ermüdung."""
+        if not getattr(self.auf, "ermuedung", None):
+            return np.max([kern.mises(self.L.spannung(self.u(i))) for i in self.haupt], 0) * self.auf.werkstoff["E"]
+        h = Huelle(self.auf)
+        for i in self.haupt:
+            h.dazu(self.auf.lasten[i], self.L.spannung(self.u(i)) * np.float32(self.auf.werkstoff["E"]))
+        return h.wert()
 
 
 class Faltung:

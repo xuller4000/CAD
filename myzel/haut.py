@@ -23,7 +23,8 @@ def einspannen(auf, f, kern_f=None, kehle=9.0):
     if kern_f is not None:
         f = kehl_min(f, kern_f, 3.0, auf.h)
     f = kehl_min(f, auf.f_fest_glatt, kehle, auf.h)
-    return kehl_max(f, auf.f_bau, 3.0, auf.h)
+    f = kehl_max(f, auf.f_bau, 3.0, auf.h)
+    return auf.verfahren.formen(f, auf.h, auf.f_bau, auf.f_fest_glatt) if auf.verfahren.zwang else f
 
 
 def schliessen(f, h, r):

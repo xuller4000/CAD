@@ -66,6 +66,122 @@ def _platz():
     return 1530, 960
 
 
+def _haupt(tu):
+    """macOS lässt Fenster nur im Hauptfaden anfassen."""
+    from PyObjCTools import AppHelper
+
+    def sicher():
+        try:
+            tu()
+        except Exception as e:                                  # Zierde darf nie etwas anhalten
+            print(f"Mac-Fenster: {type(e).__name__}: {e}", file=sys.stderr)
+    AppHelper.callAfter(sicher)
+
+
+def _dunkel():
+    """Steht Windows auf dunkel? Sonst blitzt das Fenster beim Öffnen weiß auf. Der Mac regelt das selbst."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+class Mac:
+    """Was das Fenster am Mac zum Mac-Fenster macht: Kopfzeile und Titelleiste in einem, 120 Bilder je Sekunde, spürbares Trackpad, Fortschritt im Dock."""
+    HOEHE = 72                                                  # Kopfzeile der Seite
+
+    def __init__(self, fenster):
+        self.f, self.n, self.frei, self.kopf, self.marke = fenster, None, None, False, None
+
+    def richte_ein(self):
+        import AppKit
+        n = self.n = self.f.w.native
+        w = n.contentView()
+        n.setBackgroundColor_(AppKit.NSColor.windowBackgroundColor())       # hell und dunkel, wie das System gerade ist
+        w.setValue_forKey_(False, "drawsBackground")            # kein weißer Blitz beim Start im dunklen Modus
+        w.setAllowsMagnification_(False)                        # Spreizen gehört der 3D-Ansicht
+        try:                                                    # WebKit zeichnet sonst auf 120-Hz-Bildschirmen nur 60 Bilder je Sekunde
+            from WebKit import WKPreferences
+            for m in WKPreferences._features():
+                if m.key() == "PreferPageRenderingUpdatesNear60FPSEnabled":
+                    w.configuration().preferences()._setEnabled_forFeature_(False, m)
+        except Exception as e:
+            print(f"120 Hz nicht einstellbar: {e}", file=sys.stderr)
+        maske, sicht = n.styleMask(), n.titleVisibility()
+        n.setStyleMask_(maske | AppKit.NSWindowStyleMaskFullSizeContentView)
+        n.setTitlebarAppearsTransparent_(True)
+        n.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+        self.hoch, durch = self.HOEHE, False
+        for self.hoch in (self.HOEHE, 0):                       # 0: Leiste so niedrig lassen, wie macOS sie macht
+            self._ampel()
+            r = n.frame().size
+            ziel = w.superview().hitTest_((r.width / 2, r.height - 36))
+            durch = ziel is not None and (ziel == w or ziel.isDescendantOf_(w))
+            print(f"Kopfzeile mit Leiste {self.hoch}: Klicks landen in {ziel.className() if ziel else None}", file=sys.stderr)
+            if durch:
+                break
+        if not durch:                                           # die Titelleiste schluckt die Klicks: dann lieber das gewöhnliche Fenster
+            n.setStyleMask_(maske)
+            n.setTitlebarAppearsTransparent_(False)
+            n.setTitleVisibility_(sicht)
+            return
+        self.kopf = True
+        z = AppKit.NSNotificationCenter.defaultCenter()
+        for name in ("NSWindowDidResizeNotification", "NSWindowDidExitFullScreenNotification", "NSWindowDidBecomeKeyNotification", "NSWindowDidResignKeyNotification"):
+            z.addObserverForName_object_queue_usingBlock_(name, n, None, lambda _: self._ampel())
+        self.horcher = AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskLeftMouseDown, self._maus)
+
+    def _ampel(self):
+        """Schließen, Minimieren und Zoomen auf die Mitte der Kopfzeile setzen."""
+        import AppKit
+        if self.n.styleMask() & AppKit.NSWindowStyleMaskFullScreen:
+            return
+        for i, k in enumerate((AppKit.NSWindowCloseButton, AppKit.NSWindowMiniaturizeButton, AppKit.NSWindowZoomButton)):
+            b = self.n.standardWindowButton_(k)
+            leiste = b.superview()                              # die Leiste ist niedriger als die Kopfzeile, also erst sie höher machen
+            kasten = leiste.superview()
+            r = kasten.frame()
+            if i == 0 and self.hoch and abs(r.size.height - self.hoch) > 0.5:
+                oben = r.origin.y + r.size.height
+                kasten.setFrame_(((r.origin.x, oben - self.hoch), (r.size.width, self.hoch)))
+            g = b.frame().size
+            b.setFrameOrigin_((24 + 22 * i, (leiste.frame().size.height - g.height) / 2))
+
+    def _maus(self, e):
+        """Neben den Knöpfen der Kopfzeile lässt sich das Fenster ziehen, Doppelklick zoomt."""
+        try:
+            if e.window() == self.n and self.frei is not None:
+                p, r = e.locationInWindow(), self.n.frame().size
+                if r.height - self.HOEHE < p.y < r.height - 4 and p.x > 96 and not any(a <= p.x <= b for a, b in self.frei):
+                    if e.clickCount() == 2:
+                        self.n.performZoom_(None)
+                    else:
+                        self.n.performWindowDragWithEvent_(e)
+                    return None
+        except Exception as x:
+            print(f"Ziehen am Kopf: {x}", file=sys.stderr)
+        return e
+
+    def tippe(self):
+        import AppKit
+        _haupt(lambda: AppKit.NSHapticFeedbackManager.defaultPerformer().performFeedbackPattern_performanceTime_(AppKit.NSHapticFeedbackPatternAlignment, AppKit.NSHapticFeedbackPerformanceTimeNow))
+
+    def dock(self, text):
+        import AppKit
+        if text != self.marke:
+            self.marke = text
+            _haupt(lambda: AppKit.NSApp().dockTile().setBadgeLabel_(text))
+
+    def fertig(self):
+        """Das Symbol hüpft einmal, wenn gerade ein anderes Programm vorn ist."""
+        import AppKit
+        _haupt(lambda: AppKit.NSApp().requestUserAttention_(AppKit.NSInformationalRequest))
+
+
 class Fenster:
     """Das Fenster lebt im Hauptfaden, der Server in einem eigenen. Fenster zu heißt Programm aus."""
 
@@ -75,14 +191,53 @@ class Fenster:
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["ALLOW_FILE_URLS"] = False
         b, h = (int(min(g, 0.94 * p)) for g, p in zip((1440, 920), _platz()))
-        self.w = webview.create_window("Myzel", server.adresse, width=b, height=h, min_size=(min(820, b), min(600, h)), background_color="#F5F5F7", text_select=True)
+        self.w = webview.create_window("Myzel", server.adresse, width=b, height=h, min_size=(min(820, b), min(600, h)), background_color="#101013" if _dunkel() else "#E9EBEF", text_select=True)
         self.w.events.closing += self._schliessen
+        self.mac = Mac(self) if sys.platform == "darwin" else None
+        if self.mac:
+            self.eingerichtet = threading.Event()
+            self.w.events.before_show += lambda: _haupt(self._mac_an)
         server.fenster = self
+
+    def _mac_an(self):
+        try:
+            self.mac.richte_ein()
+        finally:
+            self.eingerichtet.set()
+
+    @property
+    def kopf(self):
+        """Liegt die Kopfzeile der Seite in der Titelleiste?"""
+        return bool(self.mac and self.eingerichtet.wait(3) and self.mac.kopf)
+
+    def belegt(self, stellen):
+        if self.mac:
+            self.mac.frei = [(float(a), float(b)) for a, b in stellen]
+
+    def tippe(self):
+        if self.mac:
+            self.mac.tippe()
+
+    def _zeige_stand(self):
+        """Fortschritt am Programmsymbol, solange gerechnet wird."""
+        lief = None
+        while True:
+            time.sleep(1)
+            l = self.server.werkstatt.lauf
+            if l and not l.ende:
+                lief = l
+                self.mac.dock(f"{100 * l.anteil:.0f} %")
+            elif lief:
+                self.mac.dock(None)
+                if lief.ende == "fertig":
+                    self.mac.fertig()
+                lief = None
 
     def laufe(self, dazu=None):
         """Kehrt zurück, wenn das Fenster zu ist."""
         if sys.platform == "darwin":                            # sonst legt macOS das Programm im Hintergrund schlafen
             from Foundation import NSProcessInfo
+            threading.Thread(target=self._zeige_stand, daemon=True).start()
             self.wach = NSProcessInfo.processInfo().beginActivityWithOptions_reason_(0x00EFFFFF, "Myzel rechnet")
         self.webview.start(dazu, localization=DEUTSCH)
 
@@ -125,6 +280,58 @@ class Fenster:
         time.sleep(0.4)                                         # die Seite sichert Eingaben 0,25 s nach der letzten Änderung
         self.aufraeumen()
         return True
+
+
+def mac_probe(f, js, sag, im_hauptfaden):
+    """Kopfzeile in der Titelleiste, 120 Hz, Klicks dort, Ziehen, Trackpad und Dock am echten Fenster prüfen."""
+    import AppKit
+    erg = {}
+
+    def pruefe(gut, mangel):
+        sag(f"MANGEL AM MAC: {mangel}") if not gut else None
+
+    def warte_auf(tu):
+        fertig = threading.Event()
+
+        def lauf():
+            try:
+                erg["r"] = tu()
+            except Exception as e:
+                erg["r"] = e
+            fertig.set()
+        im_hauptfaden(lauf)
+        assert fertig.wait(10)
+        if isinstance(erg["r"], Exception):
+            raise erg["r"]
+        return erg["r"]
+    n = f.w.native
+    sag(f"Kopfzeile in der Titelleiste: {f.kopf}, Belegung {f.mac.frei}, Fenster {tuple(n.frame().size)}, Inhalt {tuple(n.contentView().frame().size)}")
+    pruefe(f.kopf and js("document.body.classList.contains('mac')"), "Die Kopfzeile liegt nicht in der Titelleiste")
+    ampel = warte_auf(lambda: [tuple(n.standardWindowButton_(k).convertRect_toView_(n.standardWindowButton_(k).bounds(), None).origin) for k in (0, 1, 2)])
+    hoch = n.frame().size.height
+    sag(f"Ampel bei {[(round(x), round(hoch - y)) for x, y in ampel]}")
+    pruefe(all(25 < hoch - y < 60 for _, y in ampel), "Die Fensterknöpfe sitzen nicht auf der Kopfzeile")
+    x, y = js("(() => { const r = document.querySelector('#heim').getBoundingClientRect(); return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()")
+    js("window.__klicks = 0; document.querySelector('#heim').addEventListener('click', () => window.__klicks++, true); 1")
+
+    def klick(x, y):
+        for art in (AppKit.NSEventTypeLeftMouseDown, AppKit.NSEventTypeLeftMouseUp):
+            AppKit.NSApp().sendEvent_(AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_(
+                art, (x, hoch - y), 0, time.time(), n.windowNumber(), None, 0, 1, 1.0))
+    warte_auf(lambda: klick(x, y))
+    time.sleep(1)
+    pruefe(js("window.__klicks") == 1, f"Ein Klick auf die Kopfzeile kommt nicht an ({js('window.__klicks')})")
+    e = AppKit.NSEvent.mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure_(
+        AppKit.NSEventTypeLeftMouseDown, (x, hoch - y), 0, time.time(), n.windowNumber(), None, 0, 1, 1.0)
+    pruefe(warte_auf(lambda: f.mac._maus(e)) is e, "Der Knopf würde das Fenster ziehen")
+    f.tippe()
+    f.mac.dock("42 %")
+    time.sleep(0.5)
+    pruefe(warte_auf(lambda: str(AppKit.NSApp().dockTile().badgeLabel())) == "42 %", "Das Dock zeigt den Fortschritt nicht")
+    f.mac.dock(None)
+    js("window.__bilder = 0; (() => { const t0 = performance.now(), z = () => { window.__bilder++; if (performance.now() - t0 < 1000) requestAnimationFrame(z); }; requestAnimationFrame(z); })(); 1")
+    time.sleep(1.5)
+    sag(f"Trackpad und Dock ansprechbar, {js('window.__bilder')} Bilder je Sekunde, Bildschirm {n.screen().maximumFramesPerSecond()} Hz")
 
 
 def probe(args):
@@ -199,6 +406,12 @@ def probe(args):
                 warte("!!myzel.A.gl", "3D-Ansicht läuft", 40)
             except AssertionError:                              # Rechner ohne Grafikkarte: die Oberfläche muss trotzdem ganz bedienbar bleiben
                 sag("OHNE 3D-ANSICHT: dieser Rechner gibt keinen Grafikkontext her")
+            if sys.platform == "darwin":
+                bild("mac", 3)
+                try:
+                    mac_probe(f, js, sag, im_hauptfaden)
+                except Exception as e:
+                    sag(f"MANGEL AM MAC: {type(e).__name__}: {e}")
             sag("Zeichnet mit " + str(js("(() => { const g = document.querySelector('#bild').getContext('webgl2'), i = g && g.getExtension('WEBGL_debug_renderer_info'); return !g || g.isContextLost() ? JSON.stringify('nichts') : JSON.stringify(g.getParameter(i ? i.UNMASKED_RENDERER_WEBGL : g.RENDERER)); })()")))
             if sys.platform in ("darwin", "win32"):             # der echte Dateidialog: aufgehen lassen und abbrechen
                 js("document.querySelector('#datei').click(); 1")

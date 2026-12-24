@@ -81,18 +81,24 @@ def mkl():
 
 def zeichen(ordner):
     """Programmsymbol aus der SVG-Vorlage nachgezeichnet, damit kein SVG-Werkzeug nötig ist."""
-    from PIL import Image, ImageDraw
-    n = 1024
+    from PIL import Image, ImageDraw, ImageFilter
+    n = 2048                                                    # doppelt so groß gezeichnet, dann verkleinert: glatte Kanten
     b = Image.new("RGBA", (n, n))
-    z, k = ImageDraw.Draw(b), n / 72
-    p = lambda x, y: ((x + 4) * k, (y + 4) * k)  # noqa: E731
+    rand, k = (n * 100 / 1024, n * 824 / 1024 / 64) if MAC else (n / 18, n / 72)      # Raster von Apple: 824 von 1024 Punkten, sonst wirkt das Symbol im Dock zu groß
+    z = ImageDraw.Draw(b)
+    p = lambda x, y: (x * k + rand, y * k + rand)  # noqa: E731
     verlauf = Image.new("RGBA", (n, n))
     v = ImageDraw.Draw(verlauf)
     for y in range(n):
-        t = y / n
-        v.line([(0, y), (n, y)], fill=(int(47 - 37 * t), int(140 - 50 * t), int(255 - 41 * t), 255))
+        t = min(1, max(0, (y - rand) / (n - 2 * rand)))
+        v.line([(0, y), (n, y)], fill=(int(31 - 25 * t), int(95 - 57 * t), int(196 - 104 * t), 255))
     maske = Image.new("L", (n, n))
-    ImageDraw.Draw(maske).rounded_rectangle([*p(0, 0), *p(64, 64)], 15 * k, fill=255)
+    ImageDraw.Draw(maske).rounded_rectangle([*p(0, 0), *p(64, 64)], 14.4 * k if MAC else 15 * k, fill=255)
+    if MAC:                                                     # der übliche weiche Schatten
+        s = Image.new("RGBA", (n, n))
+        s.paste((0, 0, 0, 77), (0, n * 12 // 1024), maske)
+        b.alpha_composite(s.filter(ImageFilter.GaussianBlur(n * 10 / 1024)))
+        z = ImageDraw.Draw(b)
     b.paste(verlauf, (0, 0), maske)
 
     def bogen(*q):
@@ -107,6 +113,7 @@ def zeichen(ordner):
     bogen(((32, 33), (37, 35), (42, 40), (49, 46)), ((15, 19), (20, 21), (24, 28), (32, 33)))
     for x, y in ((15, 47), (15, 19), (49, 17), (49, 46)):
         z.ellipse([*p(x - 5.5, y - 5.5), *p(x + 5.5, y + 5.5)], fill="white")
+    b = b.resize((1024, 1024), Image.LANCZOS)
     pfad = ordner / ("myzel.icns" if MAC else "myzel.ico")
     b.save(pfad, **({} if MAC else dict(sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])))
     return pfad

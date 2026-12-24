@@ -89,7 +89,7 @@ def schreibe(pfad, V, F, spannung, zeilen, name="Myzel", hoechstwert=300):
 
 def haut_mit_spannung(bild):
     """Außenhaut des Tetraedernetzes, gekrümmte Dreiecke in vier geteilt."""
-    X, E, vm, _ = bild
+    X, E, vm, *_ = bild
     f = np.concatenate([E[:, [0, 2, 1]], E[:, [0, 1, 3]], E[:, [1, 2, 3]], E[:, [0, 3, 2]]])
     m = np.concatenate([E[:, [6, 5, 4]], E[:, [4, 8, 7]], E[:, [5, 9, 8]], E[:, [7, 9, 6]]])
     _, i, z = np.unique(np.sort(f, 1), axis=0, return_index=True, return_counts=True)
@@ -116,6 +116,15 @@ def aus_nachweis(pfad, bericht, bild, name="Myzel"):
     n, spitze, grenze = bericht["nachweis"][-1], max(x["max"] for x in bericht["nachweis"]), bericht["grenze"]
     de = lambda x, s: f"{x:.{s}f}".replace(".", ",")  # noqa: E731
     st = int(grenze < 100 or not bericht["bestanden"])
+    erm, kn, ft = max((x.get("ermuedung") or {}).get("nutzung") or 0 for x in bericht["nachweis"]), bericht.get("knicken"), bericht.get("fertigung")
+    spitze = max(x.get("mises") or x["max"] for x in bericht["nachweis"])
+    mehr = [("Ermüdung", de(100 * erm, 0) + " % ausgelastet")] if erm else []
+    if kn:
+        f = kn.get("faktor")
+        mehr.append(("Knickt beim", f"{de(f, 1)}-fachen der Last, gefordert {de(kn['soll'], 1)}" if f and np.isfinite(f) else "nichts steht unter Druck"))
+    if ft:
+        offen = [p["titel"] for p in ft["punkte"] if p["gut"] is False]
+        mehr.append((ft["titel"], "alle Vorgaben eingehalten" if not offen else "offen: " + ", ".join(offen)))
     schreibe(pfad, V, F, s, [("Masse", gewicht(bericht["masse"])), ("Verschiebung", de(n["u"], 2) + " mm"), ("Höchste Spannung", de(spitze, st) + " MPa"),
-             ("99 % liegen unter", de(n["p99"], st) + " MPa"), ("Zulässig", de(grenze, st) + " MPa"),
+             ("99 % liegen unter", de(n["p99"], st) + " MPa"), ("Zulässig", de(grenze, st) + " MPa"), *mehr,
              ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name, float(f"{grenze:.4g}"))

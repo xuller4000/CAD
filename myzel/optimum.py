@@ -65,7 +65,7 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         beta = [1, 1.5, 2, 3, 4.5, 6][min(5, int(6 * it / N1))] if not zwei else min(16, 6 * 1.12**(it - N1))
         if it == N1:
             mma = kern.MMA(np.zeros(n), np.ones(n))
-        xf = H(x)
+        xf, auf_x = auf.verfahren.dichte(H(x), fest)            # beim Gießen, Schmieden und Fräsen ohne unerreichbare Stellen
         th = np.tanh(beta * 0.5)
         rho = np.where(fest, 1, (th + np.tanh(beta * (xf - 0.5))) / (2 * th) * innen)
         dr = np.where(fest, 0, beta * (1 - np.tanh(beta * (xf - 0.5))**2) / (2 * th))
@@ -81,11 +81,11 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
             continue
         gut = x.copy()
         V = float(rho[innen].sum())
-        dV = H.T(dr * innen)[entwurf]
+        dV = H.T(auf_x(dr * innen))[entwurf]
         if not zwei:
             vm = st.mises()
             dc = np.where(st.maske, -3 * np.maximum(rho, 1e-3)**2 * st.energie_nachweis() * auf.werkstoff["E"], 0)
-            df, g, dg = 10 / c * H.T(dc * dr)[entwurf], [V / v1 - 1], [dV / v1]
+            df, g, dg = 10 / c * H.T(auf_x(dc * dr))[entwurf], [V / v1 - 1], [dV / v1]
         else:
             pn, dp, vm = spannungsmass(st, rho, grenze, p, zone)
         m = (rho > 0.5) & st.maske & innen
@@ -93,7 +93,7 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         if zwei:
             ist = p99 / grenze / pn                      # P-Norm auf das 99 %-Quantil eichen
             fak = ist if it == N1 else 0.5 * fak + 0.5 * ist
-            df, g, dg = 10 * dV / v1, [3 * (fak * pn - 1)], [3 * fak * H.T(dp.astype(np.float32) * dr)[entwurf]]
+            df, g, dg = 10 * dV / v1, [3 * (fak * pn - 1)], [3 * fak * H.T(auf_x(dp.astype(np.float32) * dr))[entwurf]]
         verl.append(dict(it=it, c=c, masse=V * kg, p99=p99, max=float(vm[m].max()), t=time.time() - t0))
         if merken:
             merken(it, xf, rho, vm)

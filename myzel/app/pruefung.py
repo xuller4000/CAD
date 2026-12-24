@@ -1,6 +1,8 @@
 """Eingaben prüfen, bevor gerechnet wird. Jede Meldung sagt, was fehlt und in welchem Schritt."""
 import numpy as np
 
+from .. import ermuedung, fertigung
+
 
 def _achse(a):
     v = np.asarray(a["achse"], float)
@@ -65,8 +67,44 @@ def pruefe(d):
         sag("fehler", "werkstoff", "Die Querkontraktionszahl muss zwischen 0 und 0,5 liegen.")
     if w.get("Rp") and w.get("sigma_zul") and w["sigma_zul"] > w["Rp"]:
         sag("hinweis", "werkstoff", "Die zulässige Spannung liegt über der Streckgrenze.")
+    schwingt = False
+    for l in faelle:
+        R = l.get("R")
+        if R is not None and not -1 <= float(R) <= 1:
+            sag("fehler", "lasten", f"{l['name']}: Das Lastverhältnis muss zwischen -1 und 1 liegen. Eingetragen wird immer die größere der beiden Lasten.")
+        schwingt |= R is not None and float(R) < 1
+        if l.get("spiele") is not None and not float(l["spiele"]) >= 1000:
+            sag("fehler", "lasten", f"{l['name']}: Unter 1000 Lastwechseln zählt nur die ruhende Festigkeit. Dann bitte „ruhend“ wählen.")
+    g = w.get("gruppe")
+    if schwingt:
+        if g not in ermuedung.GRUPPEN:
+            sag("fehler", "werkstoff", "Für die schwingende Last fehlt die Werkstoffgruppe.")
+        elif "sw" not in ermuedung.GRUPPEN[g] and not float(w.get("Rm") or 0) > 0:
+            sag("fehler", "werkstoff", "Für die schwingende Last fehlt die Zugfestigkeit.")
+        elif g in ermuedung.AUSSERHALB:
+            sag("hinweis", "werkstoff", "Für diesen Werkstoff gibt es keine FKM-Kennwerte. Die Ermüdung wird mit Versuchswerten aus der Literatur geschätzt, das ersetzt keinen Nachweis.")
+    if w.get("Rp") and w.get("Rm") and w["Rm"] < w["Rp"]:
+        sag("fehler", "werkstoff", "Die Zugfestigkeit liegt unter der Streckgrenze.")
+    k = d.get("knicken")
+    if k and float(k) < 1:
+        sag("fehler", "werkstoff", "Die Knicksicherheit muss mindestens 1 sein.")
+    f = d.get("fertigung") or {}
+    v = fertigung.VERFAHREN.get(f.get("verfahren") or "frei")
+    if v is None:
+        sag("fehler", "fertigung", "Dieses Fertigungsverfahren kennt Myzel nicht.")
+    elif (f.get("verfahren") or "frei") != "frei":
+        if v.get("gruppen") and g and g not in v["gruppen"]:
+            sag("hinweis", "fertigung", f"{v['titel']} ist für {w.get('name') or 'diesen Werkstoff'} nicht üblich. Gerechnet wird trotzdem.")
+        z = f.get("zug")
+        if v.get("zwang") == "zug" and isinstance(z, list) and not np.linalg.norm(z) > 0:
+            sag("fehler", "fertigung", "Die Entformungsrichtung hat die Länge null.")
+        for q, t, bis in (("wand", "Mindestwand", 200), ("radius", "Mindestradius", 100), ("schraege", "Formschräge", 20)):
+            if f.get(q) is not None and not (0 if q == "schraege" else 1e-9) <= float(f[q]) <= bis:
+                sag("fehler", "fertigung", f"{t}: Bitte einen Wert bis {bis} eintragen.")
+    if g == "gjl" and w.get("Rm") and w.get("sigma_zul") and w["sigma_zul"] > w["Rm"] / 2:
+        sag("hinweis", "werkstoff", "Grauguss bricht spröde. Die zulässige Spannung sollte höchstens die halbe Zugfestigkeit sein.")
     starr = [a["name"] for a in lager + last if not a.get("sitz")]
-    if starr and not aus:
+    if starr and not any(m["art"] == "fehler" for m in aus):
         sag("hinweis", "anschluesse", f"Starrer Sitz bei {', '.join(starr)}: Direkt am Bohrungsrand ist die Spannung dort nicht auswertbar, "
             "der Nachweis zählt ab 3 mm Abstand.")
     return aus

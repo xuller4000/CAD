@@ -31,6 +31,9 @@ def _rechnen(a):
     melde(f"{'BESTANDEN' if b['bestanden'] else 'NICHT BESTANDEN'}: {b['masse']:.3f} kg, P99 {n['p99']:.0f} von {b['grenze']:.0f} MPa, "
           f"Spitze {spitze:.{st}f}{f' von %.{st}f' % b['spitze'] if b['spitze'] else ''} MPa"
           f"{' an Bohrung ' + b['stelle'] if b.get('stelle') and not b['bestanden'] else ''}. Ergebnisse in {ordner}")
+    if b.get("voll"):
+        melde(f"Auch der volle Bauraum käme auf {b['voll']['max']:.0f} MPa{' an Bohrung ' + b['voll']['stelle'] if b['voll']['stelle'] else ''}: "
+              "Dort fehlt Platz, oder die Last ist zu groß.")
     return 0 if b["bestanden"] else 1
 
 

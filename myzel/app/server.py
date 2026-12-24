@@ -18,22 +18,41 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import __version__
+import numpy as np
+
+from .. import __version__, ermuedung, fertigung
 from .pruefung import pruefe
 
 WEB = Path(__file__).parent / "web"
 BEISPIEL = Path(__file__).parent.parent / "aufgaben"
+# Richtwerte. EN-GJL-250: kipp.es und ke-ag.de (Rp ist Rp0,1). EN AC-46000: kippwerk.de (Rp, Rm), mfgrobots.com nach EN 1706 (E, Dichte). 1.4404: Swiss Steel und
+# Team Edelstahl nach EN 10088-3. EN AW-7075 T6: Wieland. G20Mn5: makeitfrom.com (E), Rp nach Totalmateria, Rm als untere Grenze angesetzt.
 WERKSTOFFE = [
-    dict(name="EN-GJS-450-18", art="Sphäroguss", E=169000, nu=0.275, rho=7.1e-6, Rp=350, Rm=450),
-    dict(name="EN-GJS-500-14", art="Sphäroguss", E=169000, nu=0.275, rho=7.1e-6, Rp=400, Rm=500),
-    dict(name="S355J2", art="Baustahl", E=210000, nu=0.3, rho=7.85e-6, Rp=355, Rm=470),
-    dict(name="42CrMo4 +QT", art="Vergütungsstahl", E=210000, nu=0.3, rho=7.85e-6, Rp=900, Rm=1100),
-    dict(name="EN AC-42100 T6", art="Aluguss", E=72000, nu=0.33, rho=2.68e-6, Rp=210, Rm=290),
-    dict(name="EN AW-6082 T6", art="Aluminium", E=70000, nu=0.33, rho=2.7e-6, Rp=250, Rm=295),
-    dict(name="AlSi10Mg (L-PBF)", art="3D-Druck", E=70000, nu=0.33, rho=2.67e-6, Rp=230, Rm=350),
-    dict(name="Ti-6Al-4V", art="Titan", E=114000, nu=0.34, rho=4.43e-6, Rp=880, Rm=950),
-    dict(name="PA12 (SLS)", art="3D-Druck", E=1650, nu=0.4, rho=1.01e-6, Rp=40, Rm=48),
+    dict(name="EN-GJS-450-18", art="Sphäroguss", gruppe="gjs", E=169000, nu=0.275, rho=7.1e-6, Rp=350, Rm=450),
+    dict(name="EN-GJS-500-14", art="Sphäroguss", gruppe="gjs", E=169000, nu=0.275, rho=7.1e-6, Rp=400, Rm=500),
+    dict(name="EN-GJL-250", art="Grauguss", gruppe="gjl", E=103000, nu=0.26, rho=7.2e-6, Rp=165, Rm=250),
+    dict(name="G20Mn5", art="Stahlguss", gruppe="stahlguss", E=190000, nu=0.3, rho=7.8e-6, Rp=300, Rm=480),
+    dict(name="S355J2", art="Baustahl", gruppe="stahl", E=210000, nu=0.3, rho=7.85e-6, Rp=355, Rm=470),
+    dict(name="42CrMo4 +QT", art="Vergütungsstahl", gruppe="stahl", E=210000, nu=0.3, rho=7.85e-6, Rp=900, Rm=1100),
+    dict(name="1.4404 (316L)", art="Nichtrostender Stahl", gruppe="rostfrei", E=200000, nu=0.3, rho=8.0e-6, Rp=200, Rm=500),
+    dict(name="EN AC-42100 T6", art="Aluguss", gruppe="alguss", E=72000, nu=0.33, rho=2.68e-6, Rp=210, Rm=290),
+    dict(name="EN AC-46000 (Druckguss)", art="Aluguss", gruppe="alguss", E=75000, nu=0.33, rho=2.75e-6, Rp=140, Rm=240),
+    dict(name="EN AW-6082 T6", art="Aluminium", gruppe="al", E=70000, nu=0.33, rho=2.7e-6, Rp=250, Rm=295),
+    dict(name="EN AW-7075 T6", art="Aluminium", gruppe="al", E=72000, nu=0.33, rho=2.8e-6, Rp=485, Rm=540),
+    dict(name="AlSi10Mg (L-PBF)", art="3D-Druck", gruppe="alsi_druck", E=70000, nu=0.33, rho=2.67e-6, Rp=230, Rm=350),
+    dict(name="Ti-6Al-4V", art="Titan", gruppe="titan", E=114000, nu=0.34, rho=4.43e-6, Rp=880, Rm=950),
+    dict(name="PA12 (SLS)", art="3D-Druck", gruppe="pa12", E=1650, nu=0.4, rho=1.01e-6, Rp=40, Rm=48),
 ]
+
+
+def _gruppe(a):
+    """Ältere Projekte kennen die Werkstoffgruppe noch nicht: aus dem Namen ergänzen."""
+    w = a["werkstoff"]
+    if not w.get("gruppe"):
+        v = next((v for v in WERKSTOFFE if v["name"] == w.get("name")), None)
+        if v:
+            w["gruppe"] = v["gruppe"]
+            w.setdefault("Rm", v["Rm"])
 
 
 def sauberer_name(s):
@@ -73,6 +92,7 @@ class Lauf:
             umgebung["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).parents[2]), umgebung.get("PYTHONPATH", "")]).rstrip(os.pathsep)
         extra = dict(creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
         self.p = subprocess.Popen(befehl, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=umgebung, **extra)
+        self.anteil = 0.0
         self.faden = threading.Thread(target=self._lies, daemon=True)
         self.faden.start()
 
@@ -89,6 +109,7 @@ class Lauf:
                 for z in zeilen:
                     try:
                         self.zeilen.append(json.loads(z))
+                        self.anteil = max(self.anteil, self.zeilen[-1].get("anteil") or 0)
                     except ValueError:                          # eine kaputte Zeile darf die Anzeige nicht anhalten
                         pass
             if code is not None:
@@ -160,8 +181,17 @@ class Werkstatt:
         marke = p, q.st_mtime_ns, q.st_size
         if self.netz.get("marke") != marke:
             V, F, b = erkennen.lies(p)
-            self.netz = dict(marke=marke, b=b, json=netz_json(V, F))
+            self.netz = dict(marke=marke, b=b, json=netz_json(V, F), tri=np.asarray(V, float)[np.asarray(F)])
         return self.netz
+
+    def _werte(self, o, a):
+        """Vorgaben des gewählten Verfahrens für Größe und Werkstoff dieses Teils."""
+        f = a.get("fertigung") or {}
+        try:
+            v = fertigung.lies({k: q for k, q in f.items() if k == "verfahren"}, a["werkstoff"], 1.0, self._netz(o / a["bauraum"])["tri"])
+        except (KeyError, ValueError, TypeError):
+            return {}
+        return {} if v.frei else dict(wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), rz=v.rz, quelle=v.v["quelle"])
 
     def neu(self, datei, inhalt):
         endung = Path(datei).suffix.lower()
@@ -182,7 +212,7 @@ class Werkstatt:
                 raise ValueError("Der Körper in der Datei ist nicht geschlossen. Bitte als Volumenkörper exportieren.") from None
             raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
         w = {k: v for k, v in WERKSTOFFE[0].items() if k != "art"}
-        d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff={**w, "sicherheit": 1.5, "sigma_zul": round(w["Rp"] / 1.5, 1)}, anschluesse=[], lasten=[])
+        d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff={**w, "sicherheit": 1.5, "sigma_zul": round(w["Rp"] / 1.5, 1)}, anschluesse=[], lasten=[], knicken=3)
         self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2))
         self.offen = name
         return self.lade(name)
@@ -207,9 +237,10 @@ class Werkstatt:
         if not self.rechnet(name):                              # Myzel wurde mitten in einer Rechnung hart beendet
             _aufraeumen(o, (o / "ergebnis" / "ergebnisnetz.json").is_file())
         p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
+        _gruppe(p["aufgabe"])
         n = self._netz(o / p["aufgabe"]["bauraum"])
         self.offen = name
-        return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))
+        return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), werte=self._werte(o, p["aufgabe"]), ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))
 
     def speichere(self, p, name=None):
         o = self.pfad(name)
@@ -217,7 +248,7 @@ class Werkstatt:
         p["aufgabe"]["bauraum"], p["bohrungen"] = alt["aufgabe"]["bauraum"], alt["bohrungen"]
         self._schreibe(o, p)
         e = self.ergebnis(name)
-        return dict(meldungen=pruefe(p["aufgabe"]), veraltet=bool(e and e["veraltet"]))
+        return dict(meldungen=pruefe(p["aufgabe"]), werte=self._werte(o, p["aufgabe"]), veraltet=bool(e and e["veraltet"]))
 
     def rechnen(self, name=None):
         with self.schloss:
@@ -225,6 +256,7 @@ class Werkstatt:
                 raise ValueError(f"Es läuft schon eine Rechnung, und zwar für „{self.lauf.projekt}“. Zwei zugleich wären zusammen langsamer als nacheinander.")
             o = self.pfad(name)
             p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
+            _gruppe(p["aufgabe"])
             f = [m["text"] for m in pruefe(p["aufgabe"]) if m["art"] == "fehler"]
             if f:
                 raise ValueError(f[0])
@@ -307,7 +339,15 @@ def _aufraeumen(o, gelungen):
 def _inhalt(d):
     """Aufgabe ohne Angaben, die nichts bewirken: leere Werte und Null-Momente ergänzt die Oberfläche schon beim Ansehen."""
     if isinstance(d, dict):
-        return {k: _inhalt(v) for k, v in d.items() if v is not None and k != "bohrung" and not (k == "moment" and not any(v))}
+        weg = {"bohrung", "eigenR"}
+        if "werkstoff" in d and "lasten" in d:                  # die ganze Aufgabe: was ohne schwingende Last oder ohne Verfahren keine Rolle spielt
+            schwingt, f = any(l.get("R") is not None and l["R"] < 1 for l in d["lasten"]), d.get("fertigung") or {}
+            weg |= set() if schwingt else {"ermuedung"}
+            if f.get("verfahren", "frei") == "frei":
+                weg.add("fertigung")
+                if not schwingt:
+                    d = {**d, "werkstoff": {k: v for k, v in d["werkstoff"].items() if k not in ("gruppe", "Rm")}}
+        return {k: _inhalt(v) for k, v in d.items() if v is not None and k not in weg and not (k == "moment" and not any(v)) and not (k == "R" and v == 1) and not (k == "knicken" and not v)}
     return [_inhalt(v) for v in d] if isinstance(d, list) else d
 
 
@@ -413,8 +453,9 @@ def mach_server(ordner=None, port=0):
                 if a == "start":
                     from .. import direkt, nachweis
                     l = W.lauf
-                    return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=WERKSTOFFE, loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
-                                                 kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None))
+                    return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=WERKSTOFFE, gruppen={k: g["titel"] for k, g in ermuedung.GRUPPEN.items()}, geschaetzt=sorted(ermuedung.AUSSERHALB), guss=[k for k, g in ermuedung.GRUPPEN.items() if g["guss"]],
+                                                 verfahren=[dict(key=k, titel=v["titel"], kurz=v["kurz"], zug=v.get("zwang") == "zug", gruppen=v.get("gruppen")) for k, v in fertigung.VERFAHREN.items()], loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
+                                                 kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None, mac=bool(getattr(self.server.fenster, "kopf", False))))
                 if a == "dialog":
                     return self._sende(200, dialoge[q["nr"]].stand(20))
                 if a == "stand":
@@ -463,6 +504,10 @@ def mach_server(ordner=None, port=0):
                     if f:
                         f.nach_vorn()
                     return self._sende(200, dict(vorn=f is not None))
+                if a in ("kopf", "haptik"):                     # Titelleiste und Trackpad am Mac
+                    if f:
+                        f.belegt(json.loads(daten)["belegt"]) if a == "kopf" else f.tippe()
+                    return self._sende(200, dict(ok=True))
                 if a == "dialog":
                     if not f:
                         raise ValueError("Hier gibt es keine Systemdialoge.")

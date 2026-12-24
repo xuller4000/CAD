@@ -95,9 +95,13 @@ def main(pfad, ordner, name, stufe, anteil):
         b, bild = ablauf.rechne(pfad, ordner, name, stufe, anteil, melde=melde, phase=phase,
                                 vorschau=lambda f, o, h, A: zeichner.zeige(f, o, h, A, schritt[0]))
         from ..aufgabe import Aufgabe
-        A = Aufgabe(pfad, 50.0)
+        A = Aufgabe(ordner / "aufgabe_norm.json", 50.0, 1.0)
         V, F, s = haut_mit_spannung(bild)
-        ablegen("ergebnisnetz.json", netz_json(A.global_(V), F, s))
+        netz = netz_json(A.global_(V), F, s)
+        if bild[4] is not None:                                 # Knickform je Punkt, größter Ausschlag 1
+            k = haut_mit_spannung((*bild[:2], bild[4]))[2] @ A.Q
+            netz["k"] = b64(k / max(float((k**2).sum(1).max())**0.5, 1e-30), "<f4")
+        ablegen("ergebnisnetz.json", netz)
         zeichner.fertig()
         sag(fertig=True, bestanden=b["bestanden"])
         return 0

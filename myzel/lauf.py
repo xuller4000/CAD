@@ -67,7 +67,7 @@ def endform(auf, f, h, kehle, straken=3.0, melde=None):
 
     def sauber(g):
         return haut.augen_saeubern(haut.augen_saeubern(g, fest, h), gross, h, film=4.5)
-    g = sauber(haut.mindestdicke(kern.abstand(g, h), h))
+    g = sauber(haut.mindestdicke(kern.abstand(g, h), h, auf.verfahren.dicke(2.4)))
     if straken:
         g = sauber(kern.abstand(haut.straken(g, o, h, straken, melde=melde), h))
     g = kehl_min(g, fest, 5.0, h)
@@ -79,8 +79,8 @@ def endform(auf, f, h, kehle, straken=3.0, melde=None):
     g = haut.schliessen(np.asarray(g, np.float32), h, kehle)
     g = kehl_max(g, bau, 3.0, h)
     g = kern.abstand(np.asarray(nd.gaussian_filter(g, 0.8 / h), np.float32), h)
-    g = haut.mindestdicke(g, h)                             # das Ausrunden kann Reste wieder verbinden
-    return g, loch, bau, o, h
+    g = haut.mindestdicke(g, h, auf.verfahren.dicke(2.4))   # das Ausrunden kann Reste wieder verbinden
+    return auf.verfahren.formen(g, h, bau, fest), loch, bau, o, h
 
 
 def lauf(pfad, melde=print, merken=None, **kw):
@@ -88,6 +88,8 @@ def lauf(pfad, melde=print, merken=None, **kw):
     t0 = time.time()
     M = merken or (lambda *a: None)
     A = Aufgabe(pfad, P["h"])
+    V = A.verfahren
+    P["r_filter"], P["kehle"] = max(P["r_filter"], 2 * V.dicke(0)), V.kehle(P["kehle"])
     x, S = naehrboden(A, P["anteil"], melde=melde)
     M("naehrboden", A, x)
     n = keimen(A, S, dichte=x, abstand=P["abstand"], r0=P["rmin"], saat=P["saat"])
@@ -107,10 +109,14 @@ def lauf(pfad, melde=print, merken=None, **kw):
         r = optimiere(A, 0.15 + 0.45 * x + 0.55 * netzfeld, P["masse"], P["p99"], P["r_filter"], (P["optimum"], 0), melde=melde,
                       statik=S, merken=lambda it, xf, rho, vm: M("optimum", A, (0.5 - rho) * A.h))
         haut_f = kern.abstand(np.where(A.innen, 0.5 - r["xf"], 0.5).astype(np.float32), A.h)
-        f = weich_min(f, haut_f, 6.0)
+        c = pruefen.nachgiebigkeit(A, haut.einspannen(A, haut_f), S) if V.zwang else 0
+        # Mit Formzwang wüchse zwischen übereinanderliegenden Strängen eine Wand, dort zählt nur die Haut, solange sie allein trägt
+        f = haut_f if 0 < c < 1.5 * r["verlauf"][-1]["c"] else weich_min(f, haut_f, 6.0)
         v1 = r["verlauf"]
 
     def kernnetz(B, netz):
+        if V.zwang:
+            return None
         k = netz.kopie()
         k.R[:] = 0.8 * P["rmin"]
         return form(B, k, mit_loch=False)[0]
@@ -123,7 +129,7 @@ def lauf(pfad, melde=print, merken=None, **kw):
         return aus
     f, v2, _, vm = w(A, f, P["haut"], S, "haut")
     protokoll = []
-    for r in range(P["runden"]):
+    for r in range(0 if V.zwang else P["runden"]):
         liste, weg, nr, zelle, c0 = pruefen.pruefe(A, n, f, S, grenze=P["grenze"], zeit=15, melde=melde)
         raus, kn = [], 0
         if weg:
@@ -171,7 +177,8 @@ def lauf(pfad, melde=print, merken=None, **kw):
     k = P["haut_fein"] // 4
     f, v, st, vm = w(B, straken(f), k, None, "fein")
     v2 += v
-    n, f, kn, _ = pruefen.kalte_glieder(B, n, f, vm, st, P["p99"], zeit=30, melde=melde)
+    if not V.zwang:
+        n, f, kn, _ = pruefen.kalte_glieder(B, n, f, vm, st, P["p99"], zeit=30, melde=melde)
     f, _ = pruefen.schaelen(B, f, vm, st, P["p99"], melde=melde)
     for ruhe in (2.0, 3.0, 4.5):                                # immer ruhiger wachsen, dazwischen straken
         f, v, st, vm = w(B, straken(f), k, st, "fein", glatt=3.0, ruhe=ruhe)
