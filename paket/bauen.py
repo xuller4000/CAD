@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
 ARM = platform.machine().lower() in ("arm64", "aarch64")
-MACOS = (12, 0)                                                 # älteste Version, auf der das Paket laufen soll
+MACOS = (12, 3)                                                 # älteste Version, auf der das Paket laufen soll
 
 
 def alte_macs():
@@ -25,7 +25,7 @@ def alte_macs():
     import importlib.metadata as im
     with tempfile.TemporaryDirectory() as t:
         subprocess.run([sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--only-binary=:all:", "--python-version", f"{sys.version_info[0]}.{sys.version_info[1]}",
-                        "--platform", f"macosx_{MACOS[0]}_{MACOS[1]}_{'arm64' if ARM else 'x86_64'}", "-d", t, *(f"{p}=={im.version(p)}" for p in ("numpy", "scipy"))], check=True)
+                        "--platform", f"macosx_{MACOS[0]}_0_{'arm64' if ARM else 'x86_64'}", "-d", t, *(f"{p}=={im.version(p)}" for p in ("numpy", "scipy"))], check=True)
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--force-reinstall", "--no-deps", *map(str, Path(t).glob("*.whl"))], check=True)
 
 
@@ -116,7 +116,7 @@ def feinschliff(app):
     """Angaben, die PyInstaller nicht setzt: deutsche Systemdialoge und Zugriff der WebKit-Ansicht auf den eigenen Rechner. Danach neu versiegeln."""
     neu = {q.name: v for q in app.rglob("*") if q.is_file() and not q.is_symlink() and (v := verlangt(q)) and v > MACOS}
     if neu:
-        raise SystemExit(f"Läuft nicht ab macOS {MACOS[0]}: {neu}")
+        raise SystemExit(f"Läuft nicht ab macOS {MACOS[0]}.{MACOS[1]}: {neu}")
     p = app / "Contents" / "Info.plist"
     d = plistlib.loads(p.read_bytes())
     from myzel import __version__

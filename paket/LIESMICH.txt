@@ -4,7 +4,7 @@ Myzel
 Starten
   Windows: ZIP entpacken (Rechtsklick, "Alle extrahieren"), dann Myzel.exe im Ordner doppelklicken.
            Meldet sich "Der Computer wurde durch Windows geschützt": Weitere Informationen, Trotzdem ausführen.
-  macOS:   ab Version 12. ZIP doppelklicken, Myzel.app in den Ordner Programme ziehen und öffnen.
+  macOS:   ab Version 12.3. ZIP doppelklicken, Myzel.app in den Ordner Programme ziehen und öffnen.
            Beim ersten Mal meldet macOS, es könne nicht prüfen, ob Myzel frei von Schadsoftware ist. Das kommt bei jedem
            Programm ohne gekaufte Signatur. "Fertig" klicken, nicht "In den Papierkorb legen". Dann Systemeinstellungen,
            Datenschutz & Sicherheit, ganz unten "Dennoch öffnen". Der Knopf ist nach dem Startversuch etwa eine Stunde da.
