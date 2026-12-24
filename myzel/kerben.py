@@ -83,7 +83,16 @@ def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.
     unten = np.maximum(-0.3 * r0, np.minimum(rmin - rp, 0.4))   # kein Strang wird dünner als rmin
     frei = np.clip((lies(fest, V0) - 0.5) / 2, 0, 1)            # Lageraugen und Bohrungsfüllung bleiben stehen
     D, g0 = np.zeros(len(V0)), g
-    verl, best = [], None
+
+    def form(D):
+        """Feld zur Ausgangsfläche, je Punkt um D nach außen versetzt."""
+        neu = kern.abstand(kern.netzabstand((V0 + D[:, None] * N0)[F], n, o, h, 8 * h), h)
+        neu = haut.mindestdicke(neu, h, auf.verfahren.dicke(2.4))
+        neu = np.where((fest < 0) & (g0 < 0), np.minimum(neu, g0), neu)
+        neu = kehl_max(kehl_min(neu, fest, 5.0, h), bau, 3.0, h)
+        neu = haut.mindestdicke(kern.abstand(np.asarray(neu, np.float32), h), h, auf.verfahren.dicke(2.2))
+        return auf.verfahren.formen(riefen_weg(neu, fest, mantel, bau, o, h), h, bau, fest)
+    verl, best, stand = [], None, None
     for r in range(runden + 1):
         t0 = time.time()
         if merken:
@@ -99,6 +108,12 @@ def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.
             best = guete, g.copy(), r, K, vm
         if r == runden:
             break
+        if stand is not None and erg["u"] > 1.5 * stand[0]:     # beim Wachsen ist ein Strang gerissen: zurück und rundum etwas dicker
+            melde("  Dabei ist ein Strang gerissen, zurück zum letzten Stand und rundum dicker")
+            D = stand[1] + 0.4 * frei
+            g, stand = form(D), (stand[0], D)
+            continue
+        stand = erg["u"], D
         gut = np.ones(len(rk), bool)
         for a in auf.anschluesse:                              # Einspannränder sind Artefakte der starren Kopplung
             q, z = a.radial(K[rk])
@@ -113,12 +128,7 @@ def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.
         schritt = np.clip((r0 + D) * (s - 1) / 2.5, -0.04 * r0, 0.2 * r0) * frei
         schritt = np.where(lies(bau, V) > -0.3, np.minimum(schritt, 0), schritt)
         D = np.maximum(D + weich.solve(fl * schritt), np.where(frei > 0.5, unten, 0))
-        neu = kern.abstand(kern.netzabstand((V0 + D[:, None] * N0)[F], n, o, h, 8 * h), h)
-        neu = haut.mindestdicke(neu, h, auf.verfahren.dicke(2.4))
-        neu = np.where((fest < 0) & (g0 < 0), np.minimum(neu, g0), neu)
-        neu = kehl_max(kehl_min(neu, fest, 5.0, h), bau, 3.0, h)
-        neu = haut.mindestdicke(kern.abstand(np.asarray(neu, np.float32), h), h, auf.verfahren.dicke(2.2))
-        g = auf.verfahren.formen(riefen_weg(neu, fest, mantel, bau, o, h), h, bau, fest)
+        g = form(D)
     melde(f"Bester Stand: Runde {best[2]}")
     g = nasen_weg(auf, best[1], o, h, best[3], best[4], sigma, bau, melde=melde)
     return auf.verfahren.formen(g, h, bau, fest), verl, best[2]

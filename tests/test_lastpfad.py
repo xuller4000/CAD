@@ -47,6 +47,21 @@ def test_glaettung_die_reisst_wird_verworfen(voll, monkeypatch):
     assert np.array_equal(g, f)
 
 
+def test_hilft_kein_glaetten_wird_die_form_dicker(voll, monkeypatch):
+    auf, f = voll
+    d = np.maximum(f + 6, auf.f_bau).astype(np.float32)         # rundum 6 mm dünner als der Bauraum, damit Platz zum Zulegen ist
+    d = np.where(auf.f_fest < 0, f, d)
+
+    def glaetten(a, z, staerke, melde):
+        return (scheibe_raus(auf, z[0]) if z[0].min() > d.min() - 0.7 else z[0], *z[1:])
+    monkeypatch.setattr(feinform, "_nachstraken", glaetten)
+    texte = []
+    g = feinform.nachstraken(auf, (d, -auf.f_loch, auf.f_bau, auf.g0 + auf.h / 2, auf.h), melde=texte.append)[0]
+    assert sum("mm dicker" in t for t in texte) == 1            # 0,4 mm genügen noch nicht, 0,8 mm schon
+    assert (g < 0).sum() > (d < 0).sum()
+    assert (g >= auf.f_bau - 1e-4).all()
+
+
 def test_spitze_wird_der_bohrung_zugeordnet(voll):
     from myzel.ablauf import bohrung_bei
     auf, _ = voll

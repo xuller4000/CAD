@@ -128,12 +128,12 @@ def nachstraken(auf, z, staerke=2.0, melde=print):
     st = Statik(auf)
     st.nur_nachweis()
     vorher = c(z[0])
-    for k in (1.0, 0.5, 0.25):
-        neu = _nachstraken(auf, z, k * staerke, melde)
+    for k, dicker in ((1.0, 0.0), (0.5, 0.0), (0.25, 0.0), (0.5, 0.4), (0.5, 0.8), (0.5, 1.2)):     # hilft weniger Glätten nicht, muss die Form dicker werden
+        neu = _nachstraken(auf, (np.maximum(z[0] - np.float32(dicker), z[2]), *z[1:]) if dicker else z, k * staerke, melde)
         nachher = c(neu[0])
         if 0 < nachher < 1.1 * vorher:
             return neu
-        melde(f"Glättung {k * staerke:g} kostet zu viel Steifigkeit, Nachgiebigkeit {nachher:.0f} statt {vorher:.0f}")
+        melde(f"Glättung {k * staerke:g} kostet zu viel Steifigkeit, Nachgiebigkeit {nachher:.0f} statt {vorher:.0f}" + (f", obwohl {dicker:g} mm dicker" if dicker else ""))
     return (haut.mindestdicke(z[0], z[4], auf.verfahren.dicke(2.4)), *z[1:])
 
 

@@ -266,7 +266,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             g = V.formen(g, h, frei, fest, zp)
         return kern.abstand(_groesstes(g), h)
     zp = V.teilung(g, h)                                        # die Teilung der Form bleibt ab hier, wo sie ist
-    i, letzte, lam, luft = 0, P["runden"] - 1, 0.0, 0.0
+    i, letzte, lam, luft, polster = 0, P["runden"] - 1, 0.0, 0.0, 0
     t0, verlauf, beste, grund = time.time(), [], None, np.full(g.shape, 99, np.float32)
     g = sauber(g, dick=not V.frei)
     if not ganz(g):
@@ -298,6 +298,14 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
                 letzte += 3
         if i == letzte or haelt and P["nur_halten"]:
             break
+        # Liegt ein großer Teil der Form weit über der Grenze, ist ein Strang gerissen oder alles viel zu dünn. Umschichten hilft da nicht,
+        # also rundum dicker werden, bis es wieder etwas zu verteilen gibt
+        if polster < 6 and smax > 3 * grenze and (e.s > grenze).mean() > 0.06:
+            neu = sauber(g - np.float32(0.5))
+            if (neu < 0).sum() > 1.01 * (g < 0).sum() and ganz(neu):
+                melde("  Weit über der Grenze: die Form wird rundum 0,5 mm dicker")
+                g, polster, i, letzte = neu, polster + 1, i + 1, letzte + 1
+                continue
         ruhe = max(0.35, 1 - i / P["runden"]) * P["schritt"]    # gegen Ende kleinere Schritte
         A = _randflaeche(e.X, e.T)
         fl = nd.gaussian_filter(_aufs_gitter(g.shape, o, h, e.X, A), P["weite"] / h)
