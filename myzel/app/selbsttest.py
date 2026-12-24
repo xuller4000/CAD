@@ -51,15 +51,23 @@ def _pruefe(args):
             raise SystemExit("FEHLER: Server lässt fremde Anfragen durch")
         except urllib.error.HTTPError as e:
             assert e.code == 403
-        for f in ("", "app.js", "ansicht.js", "aufbau.js", "app.css", "zeichen.svg"):
+        for f in ("", "app.js", "ansicht.js", "aufbau.js", "stoffe.js", "teile.js", "app.css", "zeichen.svg"):
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(basis + f, timeout=20) as a:
                 assert len(a.read()) > 300, f
         d = hol("beispiel", {})
         p = d["projekt"]
         assert len(p["bohrungen"]) == 3 and not [m for m in d["meldungen"] if m["art"] == "fehler"], d["meldungen"]
         sag(f"Server und Beispiel in Ordnung, Projekt „{d['name']}“")
+        w = hol("werkstoff", dict(werkstoff={**{k: v for k, v in hol("start")["werkstoffe"][0].items() if k != "herkunft"}, "name": "Prüfwerkstoff ß"}))
+        assert w["name"] == "Prüfwerkstoff ß" and len(w["werkstoffe"]) > 200 and len(hol("werkstoff_weg", dict(name=w["name"]))["werkstoffe"]) == len(w["werkstoffe"]) - 1
+        sag(f"Werkstoffdatenbank mit {len(w['werkstoffe']) - 1} Einträgen in Ordnung")
+        # ein Lauf, der alle Nachweise mitnimmt: Sandguss, Wechsellast und Knicken
         p["stufe"] = "entwurf"
-        hol("projekt", p)
+        p["aufgabe"].update(fertigung=dict(verfahren="sandguss"), knicken=3, ermuedung=dict(folgen="mittel", inspektion=True, geprueft="ja"))
+        for l in p["aufgabe"]["lasten"]:
+            l.update(R=-1, kraft=[0.6 * k for k in l["kraft"]])
+        fehler = [m["text"] for m in hol("projekt", p)["meldungen"] if m["art"] == "fehler"]
+        assert not fehler, fehler
         hol("rechnen", {})
         ab, bilder, phase = 0, 0, None
         while True:
@@ -81,6 +89,8 @@ def _pruefe(args):
         endungen = {Path(q["name"]).suffix for q in e["dateien"]}
         assert endungen == {".step", ".stl", ".inp", ".html"}, endungen
         assert 0.3 < e["masse"] < 1.5 and e["nachweis"][-1]["max"] < 2 * e["grenze"], (e["masse"], e["nachweis"][-1]["max"])
+        assert e["fertigung"]["verfahren"] == "sandguss" and len(e["fertigung"]["punkte"]) > 4 and e["nachweis"][-1]["ermuedung"] and e["knicken"], sorted(e)
+        sag("Fertigung: " + ", ".join(f"{q['titel']} {q['wert']}" for q in e["fertigung"]["punkte"]))
         assert json.loads(hol("ergebnisnetz", roh=True))["s"]
         w = hol("verlauf")["bilder"]
         assert len(w) == bilder and [b["nr"] for b in w] == list(range(1, bilder + 1)) and w[-1]["plus"] is not None, w[-3:]

@@ -68,12 +68,13 @@ export class Stoffe {
     v.heu ??= [v.name, v.nummer || '', v.art || '', this.titel(v.gruppe), ...(v.verfahren || []).map(k => this.u.S.start.verfahren.find(q => q.key == k)?.titel || '')].map(norm).join(' ');
     return this.such.trim().split(/\s+/).map(norm).every(t => v.heu.includes(t));
   }
+  rang(v) { const q = norm(this.such), n = norm(v.name); return n == q ? 0 : n.startsWith(q) ? 1 : norm(v.nummer || '').startsWith(q) ? 2 : n.includes(q) ? 3 : 4; }      // was genau so heißt, steht oben
   malListe() {
     const wo = document.activeElement?.dataset?.g, reihe = v => el('button.zeile.wahl.stoff' + (v.name == this.wahl && !this.entwurf ? '.an' : ''), { 'data-n': v.name, onclick: () => this.waehle(v.name) },
       el('span', null, v.name, el('small', null, [v.art && v.art != this.titel(v.gruppe) ? v.art : v.nummer || this.titel(v.gruppe), v.herkunft == 'geaendert' && 'geändert'].filter(Boolean).join(', '))), this.projekt && eintrag(this.projekt, this.V) === v ? haken() : null, el('b', null, `${zahl(v.Rp, 0)} MPa`));
     let aus;
     if (this.such.trim()) {
-      const G = this.gruppen().slice(this.V.some(v => v.herkunft != 'mitgeliefert') ? 1 : 0).map(([g, t, L]) => [t, L.filter(v => this.passt(v))]).filter(g => g[1].length);
+      const G = this.gruppen().slice(this.V.some(v => v.herkunft != 'mitgeliefert') ? 1 : 0).map(([g, t, L]) => [t, L.filter(v => this.passt(v)).sort((a, b) => this.rang(a) - this.rang(b))]).filter(g => g[1].length).sort((a, b) => this.rang(a[1][0]) - this.rang(b[1][0]));
       aus = G.length ? G.map(([t, L]) => [el('h3', null, t), el('div.gruppe', null, L.map(reihe))]) : el('div.leerbox', null, el('p', null, `Nichts gefunden zu „${this.such.trim()}“.`), el('button.knopf', { onclick: () => this.neu(this.such.trim()) }, 'Als neuen Werkstoff anlegen'));
     } else aus = this.gruppen().map(([g, t, L]) => { const da = this.offen.has(g);
       return el('div.gruppe', null, el('button.zeile.wahl.fach' + (da ? '.an' : ''), { 'data-g': g, 'aria-expanded': String(da), onclick: () => { if (da) this.offen.delete(g); else this.offen.add(g); this.malListe(); } }, el('span', null, t), el('em', null, String(L.length)), pfeil()), da && L.map(reihe)); });
