@@ -74,10 +74,10 @@ def tetgen_sicher(V, F, opt, frist):
 
 
 def volumennetz(m, h, auf, **kw):
-    """Wie _volumennetz, probiert bei einem TetGen-Abbruch leicht andere Netzweiten."""
-    for faktor in (1, 0.96, 1.05, 0.9, 1.1, 0.85):
+    """Wie _volumennetz, probiert bei einem Abbruch leicht andere Netzweiten und zuletzt ohne feinere Hohlkehlen."""
+    for faktor, hohl in ((1, 0.7), (0.96, 0.7), (1.05, 0.9), (1, None), (0.95, None), (1.05, None), (0.9, None), (1.1, None), (0.85, None)):
         try:
-            return _volumennetz(m, h * faktor, auf, **kw)
+            return _volumennetz(m, h * faktor, auf, hohl=hohl, **kw)
         except RuntimeError as e:
             fehler = e
             if kw.get("melde", print) is print:
@@ -85,7 +85,7 @@ def volumennetz(m, h, auf, **kw):
     raise RuntimeError(f"Kein Volumennetz möglich: {fehler}")
 
 
-def _volumennetz(m, h, auf, melde=print, feld=0.8):
+def _volumennetz(m, h, auf, melde=print, feld=0.8, hohl=0.7):
     """(Knoten, C3D10-Elemente, Bohrungsknoten, Elementvolumen, Randknoten).
 
     Das Rechennetz entsteht aus dem Abstandsfeld des CAD-Körpers, nicht aus dem Optimierungsgitter.
@@ -113,7 +113,7 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8):
         return V
 
     def neu(V, F, L, n):
-        return netz.vernetze(V, F, L, n, (f, o, hf), hohl=(0.7, 0.35))    # Hohlkehlen feiner, dort sitzen die Spitzen
+        return netz.vernetze(V, F, L, n, (f, o, hf), hohl=hohl and (hohl, 0.5 * hohl))    # Hohlkehlen feiner, dort sitzen die Spitzen
 
     def schlecht(V, F):
         a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]

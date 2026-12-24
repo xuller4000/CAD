@@ -152,25 +152,53 @@ def augen(auf, form, o, h, bau, loch):
     return aus
 
 
-def anbinden(auf, z, r=3.5, melde=print):
+def lose_augen(auf, g, o, h, bau, voxel, hals=1.4):
+    """Namen der Lager- und Lastbohrungen, die nicht am größten Körper hängen oder nur über einen Hals dünner als 2 x hals."""
+    from scipy.ndimage import label
+    l = label(g < 0)[0]
+    haupt = np.bincount(l[l > 0]).argmax()
+    lose = {n for n, k in voxel.items() if (l[k] == haupt).mean() <= 0.7}
+    raum = nd.Gitter(o, h, g.shape)
+    bolzen = {a.name: a.prisma(raum, 1.0, L=a.L - 1.0) for a in auf.anschluesse if a.rund and a.name in voxel}
+    voll = g.copy()
+    for z in bolzen.values():                                   # gefüllte Bohrungen, sonst zählt die Wand des Auges selbst als Hals
+        voll = np.minimum(voll, z)
+    t = label(voll < -hals)[0]
+    haupt = np.bincount(t[t > 0]).argmax()
+    for name, z in bolzen.items():
+        k = z < -hals - 0.5 * h
+        if k.any() and (t[k] == haupt).mean() < 0.5:
+            lose.add(name)
+    for name in set(voxel) - set(bolzen):                       # Nuten und Taschen: ihr eigener Rest nach dem Abschälen
+        k = t[voxel[name]]
+        if (k > 0).sum() > 20 and (k[k > 0] == haupt).mean() < 0.5:
+            lose.add(name)
+    return lose, t == haupt
+
+
+def anbinden(auf, z, r=3.0, melde=print):
     """Augen, die nicht mehr am Bauteil hängen, mit einem Steg auf dem kürzesten Weg durch den Bauraum anschließen. Das kommt vor, wenn
-    zwei Bohrungen dieselbe Last tragen und eine davon rechnerisch genügt."""
-    from scipy.ndimage import distance_transform_edt, label
+    mehrere Bohrungen dieselbe Last tragen und eine davon rechnerisch genügt."""
+    from scipy.ndimage import distance_transform_edt
     from skimage.graph import MCP_Geometric
     g, loch0, bau, o, h = z
     o, h = np.asarray(o, float), float(h)
     loch = bohrungen(auf, g.shape, o, h)
-    for name, k in augen(auf, g.shape, o, h, bau, loch).items():
-        l = label((g < 0) & (loch > 0))[0]
-        haupt = np.bincount(l[l > 0]).argmax()
-        if (l[k] == haupt).mean() > 0.7:
-            continue
+    voxel, raum = augen(auf, g.shape, o, h, bau, loch), nd.Gitter(o, h, g.shape)
+    fertig = set()
+    while True:
+        lose, haupt = lose_augen(auf, g, o, h, bau, voxel)
+        lose = sorted(lose - fertig)
+        if not lose:
+            return g, loch0, bau, o, h
+        name = lose[0]
+        fertig.add(name)
         a = next(a for a in auf.anschluesse if a.name == name)
-        auge = weich_max(a.prisma(nd.Gitter(o, h, g.shape), max(a.wand, 1.5 * h), rund=min(a.kante, a.wand)), bau, 1.0)
+        auge = weich_max(a.prisma(raum, max(a.wand, 1.5 * h), rund=min(a.kante, a.wand)), bau, 1.0)
         kosten = np.where((bau > -h) | (loch < h), 1e4, 1 + 8 * np.clip((bau + r + 1) / r, 0, 1) + 8 * np.clip((r + 1 - loch) / r, 0, 1))
-        ziel = np.argwhere((l == haupt) & (g < -min(r, 0.7 * -g.min())))
+        ziel = np.argwhere(haupt & (loch > h) & (a.prisma(raum, max(a.wand, 1.5 * h) + 2) > 0))
         weg = MCP_Geometric(kosten, fully_connected=True)
-        summe = weg.find_costs(np.c_[k])[0]
+        summe = weg.find_costs(np.c_[voxel[name]])[0]
         q = ziel[np.argmin(summe[tuple(ziel.T)])]
         if summe[tuple(q)] > 1e4:
             raise RuntimeError(f"{name} lässt sich im Bauraum nicht mit dem Bauteil verbinden")
@@ -180,8 +208,7 @@ def anbinden(auf, z, r=3.5, melde=print):
         steg = nd.gaussian_filter((distance_transform_edt(frei) * h - r).astype(np.float32), 1.5)
         g = np.minimum(kehl_min(kehl_min(g, auge, 4.0, h), np.maximum(steg, bau), 4.0, h), auge)
         g = kern.abstand(np.maximum(g, bau).astype(np.float32), h)
-        melde(f"{name} hing nicht mehr am Bauteil und bekommt einen Steg, Länge {len(P) * h:.0f} mm")
-    return g, loch0, bau, o, h
+        melde(f"{name} hing nicht fest genug am Bauteil und bekommt einen Steg, Länge {len(P) * h:.0f} mm")
 
 
 def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
@@ -206,8 +233,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
     voxel = augen(auf, g.shape, o, h, bau, loch)
 
     def ganz(g):
-        """Hängen alle Augen noch am größten Körper?"""
-        return all((g[k] < 0).mean() > 0.7 for k in voxel.values())
+        """Hängen alle Augen fest genug am größten Körper?"""
+        return not lose_augen(auf, g, o, h, bau, voxel)[0]
 
     def sauber(g):
         return kern.abstand(_groesstes(np.minimum(np.maximum(g, frei), fest).astype(np.float32)), h)
@@ -216,7 +243,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
     if not ganz(g):
         g = sauber(anbinden(auf, (g, z[1], bau, o, h), melde=melde)[0])
         if not ganz(g):
-            raise RuntimeError("Ein Anschluss hängt nicht am Bauteil")
+            melde("Umlagern: ein Auge hängt nur über einen dünnen Hals am Bauteil")
+            voxel = {}
     for i in range(P["runden"]):
         e = spannungen(auf, g, loch, o, h, P["netz"], P["sitze"], grenze, P["p"])
         smax, ort = float(e.s.max()), e.X[e.s.argmax()]
