@@ -3,6 +3,11 @@ on:
   push:
     paths: ["myzel/**", "tests/**", ".github/workflows/myzel.yml"]
   workflow_dispatch:
+    inputs:
+      intel:
+        description: Rechner für die Intel-Prüfung
+        type: choice
+        options: [macos-15, macos-15-intel]
 permissions:
   contents: read
 concurrency:
@@ -13,7 +18,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
+        # Echte Intel-Macs hat GitHub so wenige, dass Läufe nach 15 Minuten Warten abgebrochen werden. Die Intel-Fassung läuft darum auf einem Apple-Rechner
+        # im Intel-Modus (Rosetta). Auf echter Hardware prüft der Lauf, der von Hand gestartet wird.
+        include:
+          - { os: ubuntu-latest, name: Linux }
+          - { os: windows-latest, name: Windows }
+          - { os: macos-15, name: Mac Apple }
+          - { os: "${{ inputs.intel || 'macos-15' }}", name: Mac Intel, arch: x64 }
+    name: pruefen (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -21,7 +33,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+          architecture: ${{ matrix.arch }}
           cache: pip
           cache-dependency-path: myzel/requirements.txt
       - run: pip install -r myzel/requirements.txt pytest
+      - run: python -c "import platform; print(platform.machine(), platform.processor())"
       - run: python -m pytest -q --durations=5 tests
