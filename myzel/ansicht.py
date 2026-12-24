@@ -78,8 +78,8 @@ bild();
 </script></html>"""
 
 
-def schreibe(pfad, V, F, spannung, zeilen, name="Myzel", hoechstwert=300):
-    """V, F: Dreiecksnetz in mm. spannung: MPa je Punkt. zeilen: Liste (Größe, Wert)."""
+def schreibe(pfad, V, F, spannung, zeilen, name="Myzel", hoechstwert=300, skala=None):
+    """V, F: Dreiecksnetz in mm. spannung: MPa je Punkt. zeilen: Liste (Größe, Wert), skala: Text am roten Ende."""
     V = np.asarray(V, float)
     V = V - (V.min(0) + V.max(0)) / 2
     m = np.abs(V).max() / 32000
@@ -87,7 +87,7 @@ def schreibe(pfad, V, F, spannung, zeilen, name="Myzel", hoechstwert=300):
     d = dict(p=b(np.round(V / m), "<i2"), i=b(F, "<u4"), s=b(np.clip(np.asarray(spannung) / hoechstwert, 0, 1) * 255, "u1"),
              m=m, g=float(np.linalg.norm(np.ptp(V, axis=0))))
     t = "".join(f"<tr><td>{html.escape(a)}</td><td>{html.escape(str(w))}</td></tr>" for a, w in zeilen)
-    aus = VORLAGE.replace("__NAME__", html.escape(name)).replace("__ZEILEN__", t).replace("<span>__MAX__ MPa</span>", f"<span>{hoechstwert:g} MPa</span>".replace(".", ",")).replace("__MAX__", f"{hoechstwert:g}")
+    aus = VORLAGE.replace("__NAME__", html.escape(name)).replace("__ZEILEN__", t).replace("<span>__MAX__ MPa</span>", f"<span>{html.escape(skala) if skala else f'{hoechstwert:g} MPa'.replace(chr(46), chr(44))}</span>").replace("__MAX__", f"{hoechstwert:g}")
     with open(pfad, "w", encoding="utf-8") as f:
         f.write(aus.replace("__DATEN__", json.dumps(d)))
 
@@ -131,5 +131,5 @@ def aus_nachweis(pfad, bericht, bild, name="Myzel"):
         offen = [p["titel"] for p in ft["punkte"] if p["gut"] is False]
         mehr.append((ft["titel"], "alle Vorgaben eingehalten" if not offen else "offen: " + ", ".join(offen)))
     schreibe(pfad, V, F, s, [("Masse", gewicht(bericht["masse"])), ("Verschiebung", de(n["u"], 2) + " mm"), ("Höchste Spannung", de(spitze, st) + " MPa"),
-             ("99 % liegen unter", de(n["p99"], st) + " MPa"), ("Zulässig", de(grenze, st) + " MPa"), *mehr,
-             ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name, float(f"{grenze:.4g}"))
+             *([] if erm else [("99 % liegen unter", de(n["p99"], st) + " MPa")]), ("Zulässig", de(grenze, st) + " MPa"), *mehr,
+             ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name, float(f"{grenze:.4g}"), "100 % ausgelastet" if erm else None)

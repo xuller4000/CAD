@@ -502,7 +502,7 @@ def test_werte_des_verfahrens_und_titelleiste(dienst):
 
 
 def test_voller_bauraum_zeigt_unmoegliche_lasten(tmp_path):
-    """Reicht der ganze Bauraum nicht, sagt Myzel das und nennt die Stelle. Reicht er, bleibt es still."""
+    """Reicht der ganze Bauraum nicht, sagt Myzel das und nennt die Stelle."""
     from myzel import haut, kern
     d = copy.deepcopy(KRAGARM)
     d["bauraum"] = str(ORDNER / d["bauraum"])
@@ -514,5 +514,5 @@ def test_voller_bauraum_zeigt_unmoegliche_lasten(tmp_path):
     bau = kern.abstand(np.asarray(B.f_bau, np.float32), h)
     z = (None, None, bau, o, h)
     a = ablauf.voller_bauraum(B, z, 1.0, ((1.0, 1.0),), 8.0, melde=lambda s: None)
-    assert a["max"] > 1 and abs(a["masse"] / (ablauf.volumen(B.tri) * B.werkstoff["rho"]) - 1) < 0.1
-    assert ablauf.voller_bauraum(B, z, 1.01 * a["max"], ((1.0, 1.0),), 8.0, melde=lambda s: None) is None
+    assert a["max"] > 1 and not a["haelt"] and abs(a["masse"] / (ablauf.volumen(B.tri) * B.werkstoff["rho"]) - 1) < 0.1
+    assert ablauf.voller_bauraum(B, z, 1.01 * a["max"], ((1.0, 1.0),), 8.0, melde=lambda s: None)["haelt"]

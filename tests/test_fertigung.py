@@ -168,11 +168,18 @@ def test_alte_aufgaben_bleiben_frei(tmp_path):
     assert A.verfahren.formen(g, 1, None) is g and A.verfahren.dichte(g, None)[0] is g
 
 
-def test_schneide_faellt_weg():
-    """Ein liegender Keil verliert nur die Spitze, die dünner als t ist. Dickere Bereiche bleiben, wie sie sind."""
-    x, y, z = np.moveaxis(Z, -1, 0)
-    keil = np.maximum.reduce([np.abs(y) - 15, np.abs(z) - (15 - 0.5 * (x + 25)), -(x + 25)]).astype(np.float32)      # Dicke 30 bei x=-25, null bei x=5
-    g = F.stumpf(keil, h, 2, 8.0)
-    dicke = lambda f: (f[:, 25] < 0).sum(-1) * h  # noqa: E731
-    vorher, nachher = dicke(keil), dicke(g)
-    assert (nachher[vorher < 7] == 0).all() and (nachher[vorher > 11] == vorher[vorher > 11]).all() and luecken(g, 2) == 0
+def test_formschraege_wird_am_netz_erkannt():
+    """Kegelstumpf mit 3 Grad hält 2 Grad ein, ein gerader Zylinder nicht. Die Naht in der Mitte zählt nicht mit."""
+    import trimesh
+    from types import SimpleNamespace as N
+    def rad(unten, mitte, oben):  # noqa: E306
+        return trimesh.creation.revolve(np.array([[0, -10], [unten, -10], [mitte, -1], [mitte, 1], [oben, 10], [0, 10]], float), sections=96)
+    naht, o = np.zeros((60, 60)), np.array([-30.0, -30, -30])
+    teil = N(anschluesse=[], m=1.0)
+    d = 9 * np.tan(np.radians(3))
+    for achse in range(3):
+        dreh = np.roll(np.eye(3), achse - 2, 1).T
+        schraeg, gerade = rad(15 - d, 15, 15 - d), rad(15, 15, 15)
+        for k in (schraeg, gerade):
+            k.vertices = k.vertices @ dreh.T
+        assert F._steil(teil, schraeg, achse, 2.0, naht, o, 1.0) < 0.02 and F._steil(teil, gerade, achse, 2.0, naht, o, 1.0) > 0.4

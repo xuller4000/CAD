@@ -107,7 +107,7 @@ class Verfahren:
             s = s.get(self.gruppe, max(s.values()))
         self.schraege = float(self._eigen["schraege"]) if self._eigen.get("schraege") is not None else _stuetz(s, tief)
         self.radius = float(self._eigen.get("radius") or (1.5 * self.wand if isinstance(r, str) else _stuetz(r, tief)))
-        self.tan = float(np.tan(np.radians(self.schraege)))
+        self.tan = float(np.tan(np.radians(self.schraege + 0.5))) if self.schraege else 0.0      # halbes Grad Vorhalt, das Glätten der Fläche kostet davon wieder etwas
         return self
 
     @property
@@ -115,8 +115,8 @@ class Verfahren:
         return self.name == "frei"
 
     def dicke(self, r):
-        """Halbe Mindestwand in Rechengröße, wenigstens r."""
-        return max(r, self.wand / 2 / self.m)
+        """Halbe Mindestwand in Rechengröße, wenigstens r. 6 % Vorhalt, das Glätten nimmt dünnen Wänden etwas ab."""
+        return max(r, 1.06 * self.wand / 2 / self.m)
 
     def kehle(self, r):
         return max(r, self.radius / self.m)
@@ -133,8 +133,6 @@ class Verfahren:
             g = np.minimum(g, fest)
         g = hohlraeume_zu(g, h)
         if self.zwang == "zug" and self.achse is not None:
-            if np.ndim(rund):
-                g = np.where(rund > 1.2, stumpf(g, h, self.achse, 1.5 * self.wand / self.m), g)
             g = entformbar(g, h, self.achse, self.tan, grenze, zp)
             g = kehlen(g, h, self.achse, self.kehle(3.0) * rund, int(6 * np.max(rund)))    # je Durchgang wandert die Ecke höchstens einen halben Millimeter
         elif self.zwang == "rundum":
@@ -205,7 +203,7 @@ class Verfahren:
             sag("Hinterschnitt" if self.zwang == "zug" else "Werkzeugzugang", "keiner" if teil <= 0.003 and self.zwang == "zug" else "überall" if teil <= 0.003 else de(100 * teil) + " % des Volumens",
                 "keiner" if self.zwang == "zug" else "überall", teil <= 0.003, "" if teil <= 0.003 else (wieso or "Hier braucht es einen Kern, einen Schieber oder eine weitere Aufspannung."))
         if self.zwang == "zug" and self.tan > 0 and netz is not None:
-            steil = _steil(auf, netz, self.achse, self.schraege)
+            steil = _steil(auf, netz, self.achse, self.schraege, o[self.achse] + h * teilung(g, h, self.achse)[0], o, h)
             sag("Formschräge", f"{de(100 * steil)} % der Fläche steiler", f"mindestens {de(self.schraege)}°", steil < 0.08,
                 "" if steil < 0.08 else "Meist sind das Wände, die der Bauraum oder ein Auge senkrecht vorgibt.")
         zugvektor = teilung_ = None
@@ -231,7 +229,7 @@ class Verfahren:
         if v.get("guss"):
             gegossen = [a for a in auf.anschluesse if 2 * a.R * m >= KERN_AB and a not in quer]
             roh = np.maximum(g, -_bohrungen(auf, g.shape, o, h, gegossen)) if gegossen else g
-            knoten = waermeknoten(roh, h, max(self.wand / 2 / m, 2.5 * h))
+            knoten = waermeknoten(roh, h, max(0.75 * self.wand / m, 2.5 * h))      # bis zur anderthalbfachen Mindestwand läuft es von selbst voll (Annahme)
             for k in knoten:
                 marken.append(dict(art="speiser", ort=ort(k["i"]), text=f"Knoten ⌀ {de(2 * k['r'] * m, 0)} mm"))
             if v.get("hoechstwand"):
@@ -392,13 +390,6 @@ def entformbar(g, h, achse, tan=0.0, grenze=None, zp=None):
     return np.moveaxis(f, 0, achse)
 
 
-def stumpf(g, h, achse, t):
-    """Säulen, die längs der Achse dünner als t sind, wegnehmen. In einer Gabel laufen Ober- und Unterseite sonst zu einer Schneide an der
-    Teilung zusammen, und genau diese Schneide trägt die Spitze. Ohne sie endet die Gabel an einer stehenden Wand."""
-    n = max(1, int(round(t / h / 2)))
-    return ndimage.minimum_filter1d(ndimage.maximum_filter1d(np.asarray(g, np.float32), 2 * n + 1, achse, mode="nearest"), 2 * n + 1, achse, mode="nearest")
-
-
 def kehlen(g, h, achse, r, mal=6):
     """Innenecken in der Draufsicht ausrunden, bis kein Radius mehr unter r liegt. Beim Auffüllen der Säulen treffen Umrisse aus
     verschiedenen Höhen scharf aufeinander; dort reißt der Guss, und dort sitzt die Spannungsspitze. Gemittelt wird in jeder Schicht
@@ -480,13 +471,17 @@ def eingeschlossen(g, h, r):
     return float(zu.sum()), np.argwhere(zu).mean(0) - 1 if zu.any() else None
 
 
-def _steil(auf, netz, achse, winkel):
-    """Flächenanteil, der steiler steht als die Formschräge. Bohrungswände zählen nicht."""
+def _steil(auf, netz, achse, winkel, naht, o, h):
+    """Flächenanteil, der steiler steht als die Formschräge. Bohrungswände zählen nicht, ebenso je 1,5 mm links und rechts der Teilungsnaht:
+    dort geht jede runde Kante durch die Senkrechte. naht: Höhe der Teilung je Säule."""
     n, F, M = netz.face_normals, netz.area_faces, netz.triangles_center
     ok = np.ones(len(F), bool)
     for a in auf.anschluesse:
         r, z = a.radial(M)
         ok &= ~((np.abs(r - a.R) < 0.2 + 0.02 * a.R) & (np.abs(z) < a.L / 2 + 0.5))
+    quer = [i for i in range(3) if i != achse]
+    ij = np.clip(np.rint((M[:, quer] - np.asarray(o)[quer]) / h).astype(int), 0, np.array(naht.shape) - 1)
+    ok &= np.abs(M[:, achse] - naht[tuple(ij.T)]) > 1.5 / auf.m
     steil = np.abs(n[:, achse]) < np.sin(np.radians(max(winkel - 0.7, 0.1)))
     return float(F[ok & steil].sum() / max(F[ok].sum(), 1e-9))
 

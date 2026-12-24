@@ -153,7 +153,7 @@ pre{scrollbar-width:none;font:11.5px/1.5 ui-monospace,"SF Mono",SFMono-Regular,C
 .laden .knopf.blau{background:var(--blau);grid-column:1/-1;min-height:46px;font-size:15px}.laden .knopf.blau:hover{background:var(--blauh)}.laden .knopf.blau:active{background:var(--blaud)}
 
 #blick{position:fixed;right:18px;bottom:18px;max-width:calc(100% - 438px);overflow-x:auto;scrollbar-width:none;white-space:nowrap;display:flex;gap:1px;padding:4px;border-radius:var(--kapsel);z-index:2}#blick::-webkit-scrollbar{display:none}
-#blick button{height:32px;min-width:32px;padding:0 11px;border-radius:var(--kapsel);font-size:13px;font-weight:550;color:var(--leise)}#blick button:hover{background:var(--feld);color:var(--text)}
+#blick button{flex:none;height:32px;min-width:32px;padding:0 11px;border-radius:var(--kapsel);font-size:13px;font-weight:550;color:var(--leise)}#blick button:hover{background:var(--feld);color:var(--text)}
 #blick button[aria-pressed=true]{background:color-mix(in srgb,var(--blauschrift) 14%,transparent);color:var(--blauschrift)}#blick i{width:.5px;margin:8px 5px;background:var(--feld2);flex:none}
 #aufbau{position:fixed;left:420px;right:18px;bottom:18px;height:88px;display:flex;align-items:center;gap:14px;padding:0 18px 0 var(--ab);border-radius:var(--r1);z-index:2}
 .zeitleiste #blick{bottom:118px}
@@ -168,7 +168,7 @@ pre{scrollbar-width:none;font:11.5px/1.5 ui-monospace,"SF Mono",SFMono-Regular,C
 #skala div{display:flex;flex-direction:column;justify-content:space-between}
 #ohnebild{position:fixed;left:420px;right:18px;top:42%;margin:0 auto;max-width:340px;text-align:center;color:var(--leise)}.leer #ohnebild{display:none}
 #schilder{position:fixed;inset:0;overflow:hidden;pointer-events:none}
-#schilder b{position:absolute;left:0;top:0;font-size:12px;font-weight:600;padding:4px 10px;border-radius:var(--kapsel);background:var(--glas);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 0 0 .5px var(--rand),0 2px 8px rgba(0,0,0,.12);white-space:nowrap;will-change:transform}
+#schilder b{position:absolute;left:0;top:0;font-size:12px;font-weight:600;padding:4px 10px;border-radius:var(--kapsel);background:var(--glas);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 0 0 .5px var(--rand),0 2px 8px rgba(0,0,0,.12);white-space:nowrap;will-change:transform;transition:opacity .18s}#schilder b.weg{opacity:0}
 #schilder b.achse{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--leise);padding:0}#schilder b.lager{color:var(--blauschrift)}#schilder b.last{color:var(--orange)}#schilder b.mangel{color:var(--rot)}#schilder b.speiser{color:var(--orange)}
 
 #willkommen{position:fixed;inset:0;display:none;place-items:center;overflow:auto;padding:70px 20px 30px;z-index:2}
@@ -187,9 +187,9 @@ body.arbeitet{cursor:progress}body.arbeitet #ablage strong:after{content:" …"}
 /* Enge Fenster: die zweite Zeile der Schritte weicht zuerst, dann der Projektname */
 @media(max-width:1240px){nav,.marke,#los{height:42px}nav button{min-width:0;padding:0 12px}nav button small{display:none}nav button small.offen{display:block;position:absolute;right:4px;top:5px;width:7px;height:7px;border-radius:50%;background:var(--orange);font-size:0}}
 @media(max-width:1060px){header{grid-template-columns:auto 1fr auto;gap:8px}nav{justify-self:center}.marke{padding:0;width:42px;justify-content:center}.marke span{display:none}nav button{padding:0 8.5px}nav button b{font-size:12.5px}#los{padding:0 15px;font-size:13px}#blick button{padding:0 6px;font-size:12px;min-width:26px}#blick i{margin:8px 2px}#wann{display:none}}
-@media(max-width:900px){#tafel{width:340px}#blick{max-width:calc(100% - 388px)}#aufbau{left:374px}#ohnebild{left:374px}nav button{padding:0 6.5px;letter-spacing:-.02em}}
+@media(max-width:900px){#tafel{width:340px}#blick{max-width:calc(100% - 388px)}#blick button:nth-child(5){display:none}#aufbau{left:374px}#ohnebild{left:374px}nav button{padding:0 6.5px;letter-spacing:-.02em}}
 @media(max-width:760px){header,.mac header{height:112px;grid-template-columns:1fr auto;align-content:center;gap:8px;padding:6px 12px}nav{grid-column:1/-1;order:3;width:100%;overflow-x:auto;scrollbar-width:none}nav button{flex:none;padding:0 13px}#los{order:2}.marke{width:auto;padding:0 15px 0 7px}.marke span{display:block}
 #tafel{left:0;right:0;width:auto;top:auto;bottom:0;max-height:52%;border-radius:var(--r1) var(--r1) 0 0;padding-bottom:max(var(--ab),env(safe-area-inset-bottom))}
-#aufbau{left:8px;right:8px;bottom:calc(52% + 8px)}#blick,.zeitleiste #blick{bottom:auto;top:118px;right:10px;max-width:calc(100% - 20px)}#skala{display:none}#ohnebild{left:18px;top:200px}}
+#aufbau{left:8px;right:8px;bottom:calc(52% + 8px)}#blick,.zeitleiste #blick{bottom:auto;top:118px;right:10px;max-width:calc(100% - 20px)}#blick button:nth-child(-n+4){display:none}#blick button:nth-child(5){display:block}#skala{display:none}#ohnebild{left:18px;top:200px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important;animation-delay:0s!important}}
 @media(prefers-contrast:more){:root{--glas:Canvas;--linie:currentColor;--leise:var(--text)}}

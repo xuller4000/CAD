@@ -74,7 +74,7 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
             if not V.zwang:
                 n, f, _, _ = pruefen.kalte_glieder(B, n, f, vm, st, sigma, zeit=20, melde=melde)
             f, _ = pruefen.schaelen(B, f, vm, st, sigma, melde=melde)
-        vorher, alt = f, nachgiebigkeit(B, f, st)
+        vorher, alt, beste = f, nachgiebigkeit(B, f, st), []
         for schwelle in (0.45, 0.2, 0.0):                       # schwach belastete Teile: auch Stege mit wenig Spannung können der Lastpfad sein
             f = vereinfachen(B, vorher, vm, sigma, P["steg"], P["kehle"], melde, schwelle)
             f = haut.straken(f, o, B.h, P["straken"], melde=melde)
@@ -82,7 +82,12 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
             c = nachgiebigkeit(B, f, st)
             if 0 < c < 1.5 * alt:
                 break
+            beste += [(c, f)] * (c > 0)
             melde(f"Vereinfachen trennt einen Lastpfad, Nachgiebigkeit {c:.0f} statt {alt:.0f}" + ("" if not schwelle else ", dünne Stege bleiben stehen"))
+        else:                                                   # dann eben ohne Vereinfachen: nur auf Mindestdicke bringen, und davon das Tragfähigste
+            f = _anbinden(B, haut.mindestdicke(_ab(vorher, B.h), B.h, V.dicke(2.6)))
+            c = nachgiebigkeit(B, f, st)
+            f = min(beste + [(c if c > 0 else np.inf, f)], key=lambda x: x[0])[1]
         f, _, st, vm = haut.formen(B, f, sigma, P["schritte"], statik=st, melde=melde, merken=merken and (lambda it, g, vm: merken("form", B, g)))
         c = nachgiebigkeit(B, f, st)
         if gut and not 0 < c < 1.2 * gut[2]:                    # beim Vereinfachen ist ein tragender Strang verloren gegangen

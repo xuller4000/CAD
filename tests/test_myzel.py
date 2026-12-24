@@ -85,6 +85,20 @@ def test_mindestdicke_zerschneidet_nichts():
     assert 2.0 < np.sqrt((g[35] < 0).sum() / np.pi) < 3.0
 
 
+@pytest.mark.parametrize("h", [1.0, 2.25])
+def test_mindestdicke_trifft_und_frisst_nicht(h):
+    """Dünne Stäbe landen auf dem verlangten Radius, dickere behalten ihren, auch nach fünf Aufrufen und auf grobem Gitter."""
+    X = h * gitter((int(70 / h), int(40 / h), int(40 / h)))
+    for versatz in (0.0, 0.25):
+        r = np.hypot(X[..., 1] - (20 // h + versatz) * h, X[..., 2] - (20 // h + versatz) * h)
+        for R, von, bis in ((1.6, 2.3, 3.1), (2.0, 2.3, 3.1), (3.2, 2.9, 3.5), (4.0, 3.8, 4.2)):
+            g = kern.abstand(np.maximum(r - R, np.abs(X[..., 0] - 35) - 32).astype(np.float32), h)
+            for _ in range(5):
+                g = haut.mindestdicke(g, h, 2.4)
+            m = np.abs(X[:, 0, 0, 0] - 35) < 15
+            assert von < np.sqrt(np.clip(0.5 - g[m] / h, 0, 1).sum() * h * h / m.sum() / np.pi) < bis
+
+
 def test_aufgabe_demo():
     A = Aufgabe(DEMO, 3.0)
     assert [a.rund for a in A.anschluesse] == [True] * 3

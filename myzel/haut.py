@@ -7,6 +7,7 @@ import time
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from . import kern
 from .aufgabe import kehl_max, kehl_min, weich_max
@@ -118,13 +119,17 @@ def straken(f, o, h, staerke=3.0, breite=9.0, runden=2, kante=1.7, melde=None):
 
 
 def faeden_raus(f, h, r=2.0):
-    """Alles unter 2r Dicke fällt weg, dazu lose Teile: nicht gießbar und nicht vernetzbar."""
-    g = oeffnen(f, h, r)
+    """Alles unter 2r Dicke fällt weg, dazu lose Teile: nicht gießbar und nicht vernetzbar. Was dicker ist, behält seine Oberfläche.
+    Gesucht wird darum die Mitte der dicken Stellen. Öffnen auf dem Gitter nähme einem 6 mm breiten Steg bei jedem Aufruf 12 bis 25 %."""
+    f = np.asarray(f, np.float32)
+    mitte = f < -max(r - 0.5 * h, 0.1 * h)
+    if not mitte.any():
+        return f
+    g = np.maximum(f, nd.abstand_zu(mitte) * h - (r + h)).astype(np.float32)
     lab, n = ndimage.label(g < 0)
     if n > 1:
         g = np.where((lab > 0) & (lab != 1 + np.argmax(np.bincount(lab.ravel())[1:])), h, g)
-        g = kern.abstand(g.astype(np.float32), h)
-    return g
+    return kern.abstand(g.astype(np.float32), h) if ((f < 0) & (g >= 0)).any() else f
 
 
 def mindestdicke(f, h, r=2.4):
@@ -136,9 +141,22 @@ def mindestdicke(f, h, r=2.4):
     mitte &= offen > np.minimum(0.8, r / 2)
     if mitte.any():
         d = nd.abstand_zu(mitte) * h
-        a = np.clip(0.5 + 0.5 * (f - (d - r)) / 2.0, 0, 1)
-        f = np.where(d < r + 3, np.minimum(f, d - r) - 2.0 * a * (1 - a) * 0.5, f)
-        f = kern.abstand(np.asarray(f, np.float32), h)
+        # Die Mittellinie liegt meist zwischen den Zellen. Aus den Nachbarn folgt, wo genau, sonst würde das Glied um bis zu 1,4 h zu dick
+        k = np.argwhere(mitte)
+        achse = k.astype(np.float32) * h
+        for i in range(3):
+            e = np.eye(3, dtype=int)[i]
+            auf, ab = (f[tuple(np.clip(k + v * e, 0, np.array(f.shape) - 1).T)] for v in (1, -1))
+            achse[:, i] -= np.clip(0.5 * (auf - ab), -0.5 * h, 0.5 * h)
+        # Wer den Radius auf der Achse schon hat, bleibt: Sonst wüchse das Glied bei jedem Aufruf ein Stück weiter
+        achse = achse[np.linalg.norm(achse - k * h, axis=1) - f[mitte] < r - 0.1 * h]
+        band = np.argwhere(d < r + 3 + h)
+        d = np.full(f.shape, np.inf, np.float32)
+        if len(achse):
+            d[tuple(band.T)] = cKDTree(achse).query(band * h, workers=-1)[0]
+            a = np.clip(0.5 + 0.5 * (f - (d - r)) / 2.0, 0, 1)
+            f = np.where(d < r + 3, np.minimum(f, d - r) - 2.0 * a * (1 - a) * 0.5, f)
+            f = kern.abstand(np.asarray(f, np.float32), h)
     return faeden_raus(f, h, 0.55 * r)
 
 
@@ -234,7 +252,15 @@ def wachsen(auf, f, sigma, schritte=40, kern_f=None, tempo=0.9, glatt=2.5, tol=5
         f = np.where(nah, f - tempo * v, f)
         g = _glatt(f, glatt / h)                  # volumentreu: Welligkeit geht weg, Dicke bleibt
         g = g + 0.9 * (g - _glatt(g, glatt / h))
-        f = 0.4 * f + 0.6 * g
+        g = 0.4 * f + 0.6 * g
+        # Mit Formzwang hält kein Stützgerüst die Stege. Glätten darf sie dann nur langsam dünner machen, sonst schleift es sie
+        # weg. Und was trägt und dünner ist als die Mindestwand oder zwei Gittermaschen, wächst.
+        if auf.verfahren.zwang:
+            f = np.minimum(g, f + 0.05 * h).astype(np.float32)
+            duenn = (f < 0) & (oeffnen(f, h, max(auf.verfahren.dicke(2.4), 1.1 * h)) > 0.3 * h)
+            f = f - 0.35 * h * np.clip(1.5 * _glatt(ndimage.binary_dilation(duenn).astype(np.float32), 1.0), 0, 1) * np.clip((lokal - 0.25) / 0.25, 0, 1)
+        else:
+            f = g
         if it % 3 == 2 or it >= schritte - 2:
             f = augen_saeubern(f, auf.f_fest_glatt, h)
         # abgerissene Inseln verschwinden

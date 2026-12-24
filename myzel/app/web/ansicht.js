@@ -20,7 +20,7 @@ function quat(R) {
 }
 function matrix(q) { const l = Math.hypot(...q), [w, x, y, z] = q.map(v => v / l); return [1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y), 2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x), 2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)]; }
 
-export const zerlege = (s, T) => new T(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
+export const zerlege = (s, T) => s instanceof T ? s : new T(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
 
 function normalen(V, I) {
   const Q = new Float32Array(V.length);
@@ -215,7 +215,12 @@ export class Ansicht {
     return best;
   }
   neu() { if (!this.soll) { this.soll = true; requestAnimationFrame(() => this.bild()); } }
-  bild() { this.soll = false; if (this.gl) this.zeichne(); this.namen.forEach(n => { const [x, y] = this.auf(n.p); n.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; }); }
+  bild() { this.soll = false; if (this.gl) this.zeichne(); const da = [];
+    this.namen.forEach(n => {
+      const [x, y] = this.auf(n.p); n.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
+      n.b ??= n.el.offsetWidth / 2 + 3; n.h ??= n.el.offsetHeight / 2 + 2;      // Knoten sind viele, der Größe nach: verdeckte Schilder treten zurück, die Kugel bleibt
+      const zu = n.art == 'speiser' && da.some(q => Math.abs(q.x - x) < q.b + n.b && Math.abs(q.y - y) < q.h + n.h); n.el.classList.toggle('weg', zu); if (!zu) da.push({ x, y, b: n.b, h: n.h });
+    }); }
   zeichne() {
     const { gl, c, U } = this, d = Math.min(devicePixelRatio || 1, 2), W = Math.round(c.clientWidth * d), H = Math.round(c.clientHeight * d);
     if (c.width != W || c.height != H) { c.width = W; c.height = H; }

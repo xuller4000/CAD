@@ -76,7 +76,7 @@ def bohrung_bei(auf, ort):
 
 
 def voller_bauraum(B, z, grenze, sitze, netz, melde=print):
-    """Findet das Umlagern keine haltende Form: Hielte wenigstens der ganze Bauraum? Wenn nicht, steht hier, wo er überlastet ist."""
+    """Findet das Umlagern keine haltende Form: Hielte wenigstens der ganze Bauraum? Rückgabe: seine Spitze, wo sie sitzt, und ob er hält."""
     bau, o, h = z[2], np.asarray(z[3], float), float(z[4])
     stirn = umlage.stirnraum(B, nd.Gitter(o, h, bau.shape))
     g = bau if stirn is None else np.maximum(bau, stirn)
@@ -86,7 +86,7 @@ def voller_bauraum(B, z, grenze, sitze, netz, melde=print):
         return melde(f"Voller Bauraum nicht prüfbar: {x}")
     i = int(e.s.argmax())
     melde(f"Zum Vergleich der volle Bauraum: {e.masse:.3f} kg, Spitze {e.s[i]:.0f} von {grenze:.0f} MPa bei {np.round(e.X[i]).astype(int).tolist()}")
-    return dict(max=float(e.s[i]), ort=e.X[i].tolist(), masse=float(e.masse)) if e.s[i] > grenze else None
+    return dict(max=float(e.s[i]), ort=e.X[i].tolist(), masse=float(e.masse), haelt=bool(e.s[i] <= grenze))
 
 
 def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None):
@@ -148,7 +148,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         """Einmal nachsehen, sobald das Umlagern nicht von selbst ans Ziel kommt."""
         if not pruefung:
             pruefung.append(voller_bauraum(B, z, zul, sitze, um["netz"], melde))
-        return pruefung[0] is None
+        return not pruefung[0] or pruefung[0]["haelt"]
     for versuch in range(4):
         g, v, haelt = umlage.umlagern(B, (g, *z[1:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich, sitze=sitze, **um)
         phase("CAD-Körper und Nachweis", 0.91 + 0.02 * versuch)
@@ -183,8 +183,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             n["ermuedung"]["ort"] = [c * m for c in n["ermuedung"]["ort"]]
     if b["knicken"] and b["knicken"]["ort"] is not None:
         b["knicken"]["ort"] = [c * m for c in b["knicken"]["ort"]]
-    zuviel = None if b["bestanden"] or moeglich() else pruefung[0]
-    if zuviel:
+    zuviel = None if b["bestanden"] else (moeglich(), pruefung[0])[1]
+    if zuviel and zuviel["max"] > 0.8 * zul:                    # auch wenn er gerade noch hält: dann ist dort fast kein Spielraum
         zuviel["ort"] = [c * m for c in zuviel["ort"]]
         b["voll"] = {**zuviel, "stelle": bohrung_bei(C, zuviel["ort"])}
     b["stelle"] = bohrung_bei(C, max(b["nachweis"], key=lambda n: n["max"])["ort"])

@@ -1,10 +1,11 @@
 name: Pakete
-# Baut das fertige Programm für Windows, macOS und Linux und lässt es auf jedem System einmal komplett rechnen.
+# Baut das fertige Programm für Windows, macOS und Linux, lässt es auf jedem System einmal komplett rechnen und alle Tests laufen.
+# Ein Durchgang kostet nach GitHub-Preisliste rund 2 $. Darum startet er nur, wenn die Versionsnummer in myzel/__init__.py steigt oder sich der Paketbau ändert.
 on:
   push:
     branches: ["**"]
     tags: ["v*"]
-    paths: ["myzel/**", "paket/**", ".github/workflows/pakete.yml"]
+    paths: ["myzel/__init__.py", "paket/**", ".github/workflows/pakete.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -61,6 +62,11 @@ jobs:
         if: runner.os != 'Linux'
         timeout-minutes: 8
         run: python paket/fensterprobe.py "$RUNNER_TEMP/Aus gepackt/${{ matrix.start }}" "$RUNNER_TEMP/Aus gepackt" "$RUNNER_TEMP/fenster"
+      - name: Alle Tests auf diesem System
+        timeout-minutes: 20
+        run: |
+          pip install pytest                                    # erst nach dem Bauen, sonst landet es im Paket
+          python -m pytest -q --durations=5 tests
       - uses: actions/upload-artifact@v7
         if: always() && runner.os != 'Linux'
         with:
