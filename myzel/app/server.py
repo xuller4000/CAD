@@ -208,6 +208,13 @@ class Werkstatt:
         z = l.zeilen[ab:ab + 500]
         return dict(zustand=l.ende or "rechnet", zeilen=z, n=ab + len(z), projekt=l.projekt)
 
+    def datei(self, name):
+        """(Pfad, Name zum Sichern) einer Ergebnisdatei des offenen Projekts."""
+        f = self.pfad() / "ergebnis" / Path(name).name
+        if f.suffix not in (".step", ".stl", ".inp", ".html", ".json") or not f.is_file():
+            raise FileNotFoundError("Datei nicht gefunden")
+        return f, f"{self.offen}{f.name.removeprefix('bauteil')}"
+
     def bilder(self):
         """Alle Bilder vom Wachsen des offenen Projekts: Nummer, Zeit, Schritt, Masse, dazu, weg."""
         f = self.pfad() / "ergebnis" / "fortschritt.jsonl"
@@ -235,6 +242,45 @@ def _inhalt(d):
     return [_inhalt(v) for v in d] if isinstance(d, list) else d
 
 
+class Dialog:
+    """Ein Systemdialog kann minutenlang offen stehen, eine Anfrage nicht. Er läuft nebenher, die Seite fragt nach."""
+
+    def __init__(self, tu):
+        self.fertig, self.r = threading.Event(), {}
+
+        def lauf():
+            try:
+                self.r = dict(wert=tu())
+            except Exception as e:
+                self.r = dict(fehler=str(e) or type(e).__name__)
+            self.fertig.set()
+        threading.Thread(target=lauf, daemon=True).start()
+
+    def stand(self, zeit):
+        return dict(self.r, fertig=True) if self.fertig.wait(zeit) else dict(fertig=False)
+
+
+def _waehlen(f, W):
+    p = f.waehle()
+    if p is None:
+        return None
+    if p.stat().st_size > 300e6:
+        raise ValueError("Die Datei ist größer als 300 MB.")
+    with W.schloss:
+        return W.neu(p.name, p.read_bytes())
+
+
+def _sichern(f, W, name):
+    q, vorschlag = W.datei(name)
+    p = f.sichere(vorschlag)
+    if p is None:
+        return None
+    if p.suffix.lower() != q.suffix:
+        p = p.with_name(p.name + q.suffix)
+    shutil.copyfile(q, p)
+    return str(p)
+
+
 def zeige_ordner(p):
     if sys.platform == "win32":
         os.startfile(p)  # noqa: S606
@@ -244,7 +290,7 @@ def zeige_ordner(p):
 
 def mach_server(ordner=None, port=0):
     W, token = Werkstatt(ordner), secrets.token_urlsafe(18)
-    zuletzt = [time.time()]
+    zuletzt, dialoge = [time.time()], {}
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -289,7 +335,9 @@ def mach_server(ordner=None, port=0):
                     from .. import direkt, nachweis
                     l = W.lauf
                     return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=WERKSTOFFE, loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
-                                                 kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None))
+                                                 kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None))
+                if a == "dialog":
+                    return self._sende(200, dialoge[q["nr"]].stand(20))
                 if a == "stand":
                     return self._sende(200, W.stand(max(0, int(q.get("ab", 0)))))
                 if a == "verlauf":
@@ -303,10 +351,8 @@ def mach_server(ordner=None, port=0):
                 if a == "ergebnis":
                     return self._sende(200, dict(ergebnis=W.ergebnis()))
                 if a == "datei":
-                    f = W.pfad() / "ergebnis" / Path(q["name"]).name
-                    if f.suffix not in (".step", ".stl", ".inp", ".html", ".json") or not f.is_file():
-                        return self._sende(404, dict(fehler="Datei nicht gefunden"))
-                    ziel = urllib.parse.quote(f"{W.offen}{f.name.removeprefix('bauteil')}")
+                    f, ziel = W.datei(q["name"])
+                    ziel = urllib.parse.quote(ziel)
                     art = "inline" if q.get("zeigen") else "attachment"
                     return self._sende(200, f.read_bytes(), "text/html; charset=utf-8" if f.suffix == ".html" else "application/octet-stream",
                                        Content_Disposition=f"{art}; filename*=UTF-8''{ziel}")
@@ -329,10 +375,21 @@ def mach_server(ordner=None, port=0):
                 self.close_connection = True
                 return self._sende(413, dict(fehler="Die Datei ist größer als 300 MB."))
             daten = self.rfile.read(n)
+            f = self.server.fenster
             if not self._erlaubt(u):
                 return self._sende(403, dict(fehler="Sitzung abgelaufen. Bitte Myzel neu starten."))
             try:
                 a = u.path[5:]
+                if a == "vorn":                                 # ein zweiter Start holt das offene Fenster nach vorn
+                    if f:
+                        f.nach_vorn()
+                    return self._sende(200, dict(vorn=f is not None))
+                if a == "dialog":
+                    if not f:
+                        raise ValueError("Hier gibt es keine Systemdialoge.")
+                    d, nr = json.loads(daten), secrets.token_hex(4)
+                    dialoge[nr] = Dialog(lambda: _waehlen(f, W) if d["art"] == "bauraum" else _sichern(f, W, d["name"]))
+                    return self._sende(200, dict(nr=nr))
                 with W.schloss:
                     if a == "bauraum":
                         r = W.neu(q["name"], daten)
@@ -367,13 +424,13 @@ def mach_server(ordner=None, port=0):
         daemon_threads = True
         allow_reuse_address = os.name != "nt"
     s = S(("127.0.0.1", port), H)
-    s.werkstatt, s.token, s.zuletzt = W, token, zuletzt
+    s.werkstatt, s.token, s.zuletzt, s.fenster = W, token, zuletzt, None
     s.adresse = f"http://127.0.0.1:{s.server_address[1]}/#{token}"
     return s
 
 
-def fenster(adresse):
-    """Eigenes Fenster über Edge oder Chrome, sonst ein Reiter im Standardbrowser."""
+def im_browser(adresse):
+    """Ersatz, wenn kein eigenes Fenster geht: Edge oder Chrome ohne Leisten, sonst ein Reiter im Standardbrowser."""
     wege = []
     if sys.platform == "win32":
         for v in ("ProgramFiles(x86)", "ProgramFiles", "LocalAppData"):
@@ -392,31 +449,58 @@ def fenster(adresse):
     webbrowser.open(adresse)
 
 
+def _ruf(adresse, weg):
+    basis, t = adresse.split("#")
+    r = urllib.request.Request(basis + "api/" + weg, b"{}", {"X-Myzel": t})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=5) as q:
+        return json.loads(q.read())
+
+
 def laeuft_schon(merk):
     """Adresse eines schon laufenden Myzel mit demselben Projektordner."""
     try:
         a = json.loads(merk.read_text(encoding="utf-8"))["adresse"]
-        basis, t = a.split("#")
-        r = urllib.request.Request(basis + "api/puls", b"{}", {"X-Myzel": t})
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=2) as q:
-            return a if q.status == 200 else None
+        return a if _ruf(a, "puls").get("ok") else None
     except (OSError, ValueError, KeyError):
         return None
 
 
 def starte(port=0, zeigen=True, ordner=None, ruhe=200):
-    """Läuft, bis das Fenster zu ist: ohne Lebenszeichen der Oberfläche und ohne laufende Rechnung nach `ruhe` Sekunden Schluss."""
+    """Läuft, bis das Fenster zu ist. Im Browser merkt Myzel das nur indirekt: ohne Lebenszeichen und ohne laufende Rechnung ist nach `ruhe` Sekunden Schluss."""
+    from . import fenster
     s = mach_server(ordner, port)
     merk = s.werkstatt.ordner / ".myzel.json"
     if zeigen:
         a = laeuft_schon(merk)
         if a:
-            return fenster(a)
+            try:
+                vorn = _ruf(a, "vorn")["vorn"]
+            except (OSError, ValueError, KeyError):
+                vorn = False
+            return None if vorn else im_browser(a)
     merk.write_text(json.dumps(dict(adresse=s.adresse)), encoding="utf-8")
     os.chmod(merk, 0o600)
     print(f"Myzel läuft: {s.adresse}\nProjekte: {s.werkstatt.ordner}\nBeenden mit Strg+C oder durch Schließen dieses Fensters.", flush=True)
+
+    def aufraeumen():
+        if s.werkstatt.lauf:
+            s.werkstatt.lauf.stopp()
+        merk.unlink(missing_ok=True)
+    wv = fenster.bibliothek() if zeigen else None
+    if wv:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        try:
+            fenster.Fenster(wv, s, aufraeumen).laufe()
+            return s.shutdown()
+        except Exception as e:                                  # lieber im Browser als gar nicht
+            print(f"Eigenes Fenster geht nicht auf: {type(e).__name__}: {e}", file=sys.stderr)
+            s.fenster = None
+            s.shutdown()
+        finally:
+            aufraeumen()
+        merk.write_text(json.dumps(dict(adresse=s.adresse)), encoding="utf-8")
     if zeigen:
-        threading.Timer(0.3, fenster, [s.adresse]).start()
+        threading.Timer(0.3, im_browser, [s.adresse]).start()
 
     def wache():
         while True:
@@ -433,6 +517,4 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200):
     except KeyboardInterrupt:
         pass
     finally:
-        if s.werkstatt.lauf:
-            s.werkstatt.lauf.stopp()
-        merk.unlink(missing_ok=True)
+        aufraeumen()

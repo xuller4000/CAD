@@ -5,6 +5,7 @@ python paket/bauen.py
 """
 import importlib.util
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -78,6 +79,17 @@ def zeichen(ordner):
     return pfad
 
 
+def feinschliff(app):
+    """Angaben, die PyInstaller nicht setzt: deutsche Systemdialoge und Zugriff der WebKit-Ansicht auf den eigenen Rechner. Danach neu versiegeln."""
+    p = app / "Contents" / "Info.plist"
+    d = plistlib.loads(p.read_bytes())
+    d.update(CFBundleDevelopmentRegion="de", CFBundleLocalizations=["de"], NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
+             LSApplicationCategoryType="public.app-category.graphics-design")
+    p.write_bytes(plistlib.dumps(d))
+    subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+
+
 def main():
     bau, dist = REPO / "build", REPO / "dist"
     bau.mkdir(exist_ok=True)
@@ -93,6 +105,8 @@ def main():
         cmd += ["--add-binary", f"{q}{trenner}myzel/kern"]
     for q in mkl():
         cmd += ["--add-binary", f"{q}{trenner}."]
+    if MAC:
+        cmd += ["--osx-bundle-identifier", "de.myzel.programm"]
     for m in ("matplotlib", "tkinter", "IPython", "pytest", "vtkmodules", "pyvista", "pandas", "ziglang", "PyQt5", "PyQt6", "PySide6"):
         cmd += ["--exclude-module", m]
     subprocess.run([*cmd, str(REPO / "paket" / "start.py")], check=True, cwd=REPO)
@@ -103,6 +117,7 @@ def main():
     zipdatei = dist / f"{name}.zip"
     zipdatei.unlink(missing_ok=True)
     if MAC:                                                     # ditto erhält Verknüpfungen und Rechte im App-Paket
+        feinschliff(inhalt)
         o = dist / name
         shutil.rmtree(o, ignore_errors=True)
         o.mkdir()

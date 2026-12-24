@@ -52,6 +52,17 @@ jobs:
           code=0; "$RUNNER_TEMP/Aus gepackt/${{ matrix.start }}" selbsttest "$T" || code=$?
           cat "$T/selbsttest.log" || true
           [ $code = 0 ] && grep -q "ALLES IN ORDNUNG" "$T/selbsttest.log"
+      - name: Eigenes Fenster öffnen, bedienen und schließen
+        if: runner.os != 'Linux'
+        timeout-minutes: 8
+        run: python paket/fensterprobe.py "$RUNNER_TEMP/Aus gepackt/${{ matrix.start }}" "$RUNNER_TEMP/Aus gepackt" "$RUNNER_TEMP/fenster"
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os != 'Linux'
+        with:
+          name: Fensterbilder-${{ matrix.os }}
+          path: ${{ runner.temp }}/fenster/*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           path: dist/${{ matrix.name }}.zip
@@ -67,6 +78,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: Myzel-*
           path: pakete
           skip-decompress: true
       - run: gh release create "$GITHUB_REF_NAME" $(find pakete -name '*.zip') --repo "$GITHUB_REPOSITORY" --title "Myzel ${GITHUB_REF_NAME#v}" --notes-file /dev/stdin <<< "ZIP für das eigene System laden, entpacken, starten. Anleitung in LIESMICH.txt."

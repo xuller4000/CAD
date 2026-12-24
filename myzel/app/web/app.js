@@ -167,7 +167,7 @@ const SEITEN = {
     return [el('h2', null, 'Ergebnis'), e.veraltet && el('div.hinweis.fehler', null, el('span', null, 'Die Eingaben wurden seit dieser Rechnung geändert. ', el('button', { onclick: () => geh('rechnen') }, 'Neu berechnen'))), el('div.urteil' + (e.bestanden ? '' : '.nein'), null, svg(H + (e.bestanden ? '<path d="M9.5 15.5l4 4 7.5-8.5"/>' : '<path d="M15 8.5v8M15 21v.1"/>') + '</svg>'),
       el('span', null, e.bestanden ? 'Hält' : 'Grenze überschritten', el('small', null, `Höchste Spannung ${genau(sp)} von ${genau(e.grenze)} MPa` + (e.bestanden ? '' : e.stufe == 'entwurf' ? '. Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : e.stelle ? `. Die Spitze sitzt an der Bohrung ${e.stelle}. Dort hilft eine längere oder dickere Bohrung mehr als zusätzliche Masse.` : '. Mehr Startmasse oder ein größerer Bauraum helfen.')))),
       el('div.werte', null, [['Masse', fest(e.masse, 3), 'kg'], ['Größte Spannung', genau(sp), 'MPa'], ['99 % liegen unter', zahl(n.p99, 0), 'MPa'], ['Verschiebung', fest(n.u, 2), 'mm']].map(([t, w, u]) => el('div', null, el('span', null, t), el('strong', null, w, el('em', null, u))))),
-      el('h3', null, 'Dateien'), el('div.laden', null, e.dateien.map(f => el('a.knopf', { href: `/api/datei?name=${encodeURIComponent(f.name)}&t=${encodeURIComponent(schluessel)}`, download: '' }, { step: 'STEP (CAD)', stl: 'STL (Druck)', html: '3D-Bericht', inp: f.name == 'bauteil.inp' ? 'INP (CalculiX)' : `INP ${f.name.match(/_(\d+)\.inp/)?.[1] || ''}` }[f.name.split('.').pop()]))),
+      el('h3', null, 'Dateien'), el('div.laden', null, e.dateien.map(f => el('a.knopf', { href: `/api/datei?name=${encodeURIComponent(f.name)}&t=${encodeURIComponent(schluessel)}`, download: '', onclick: e => { if (S.start.eigen) { e.preventDefault(); sichern(f.name); } } }, { step: 'STEP (CAD)', stl: 'STL (Druck)', html: '3D-Bericht', inp: f.name == 'bauteil.inp' ? 'INP (CalculiX)' : `INP ${f.name.match(/_(\d+)\.inp/)?.[1] || ''}` }[f.name.split('.').pop()]))),
       el('button.knopf.breit', { style: 'margin-top:10px', onclick: sicher(() => hol('ordner', {})) }, 'Ordner öffnen'),
       el('h3', null, 'Nachweis'), el('div.gruppe', null, e.nachweis.map(x => zeile(`Netz ${zahl(x.netz, 1)} mm`, el('b', null, `${zahl(x.max, 0)} MPa`))), e.gegenprobe && zeile('Gegenprobe mit CalculiX', el('b', null, `${zahl(e.gegenprobe.max, 0)} MPa`)), zeile('Lagersitz', el('b', null, e.sitz == 'starr' ? 'starr' : 'elastisch')), zeile('Rechenzeit', el('b', null, dauer(e.dauer)))),
       n.faelle?.length > 1 && [el('h3', null, 'Lastfälle'), el('div.gruppe', null, n.faelle.map((f, i) => zeile(f.name || `Lastfall ${i + 1}`, el('b', null, `${zahl(f.max, 0)} MPa, ${fest(f.u, 2)} mm`))))]];
@@ -279,6 +279,10 @@ async function heim() {
   S.start = await hol('start');
   $('#projekte').replaceChildren(...(S.start.projekte.length ? [el('h3', null, 'Projekte'), el('div.gruppe', null, S.start.projekte.map(p => el('button.zeile.wahl', { onclick: sicher(async () => aufmachen(await hol('oeffnen', { name: p.name }))) }, el('span', null, p.name, el('small', null, new Date(p.zeit * 1000).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))), p.masse && el('b', null, `${fest(p.masse, 3)} kg`))))] : []));
 }
+// Im eigenen Fenster öffnet Myzel die Dateidialoge des Systems. Die bleiben beliebig lange offen, darum wird nachgefragt statt gewartet
+async function dialog(was) { const { nr } = await hol('dialog', was); for (;;) { const r = await hol(`dialog?nr=${nr}`); if (r.fehler) throw new Error(r.fehler); if (r.fertig) return r.wert; } }
+const waehlen = sicher(async () => { const d = await dialog({ art: 'bauraum' }); if (d) aufmachen(d); });
+const sichern = sicher(async name => { const p = await dialog({ art: 'sichern', name }); if (p) melde(`Gesichert: ${p}`); });
 const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test(f.name)) throw new Error('Bitte eine STEP- oder STL-Datei wählen.'); aufmachen(await hol(`bauraum?name=${encodeURIComponent(f.name)}`, f)); });
 
 (async () => {
@@ -287,6 +291,7 @@ const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test
   addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
   A.klick = i => { if (i < 0 || S.schritt != 'anschluesse') return; S.wahl = i; male(); szene(); $('.zeile.an')?.scrollIntoView({ block: 'nearest' }); };
   $('#heim').onclick = sicher(heim); $('#beispiel').onclick = sicher(async () => aufmachen(await hol('beispiel', {})));
+  $('#datei').onclick = e => { if (S.start?.eigen) { e.preventDefault(); waehlen(); } };
   $('#datei').onchange = e => { laden(e.target.files[0]); e.target.value = ''; };
   $('#ablage').onkeydown = e => { if (e.key == 'Enter' || e.key == ' ') { e.preventDefault(); $('#datei').click(); } };
   addEventListener('dragover', e => { e.preventDefault(); $('#ablage').classList.add('drauf'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('#ablage').classList.remove('drauf'); });

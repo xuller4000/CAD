@@ -83,6 +83,7 @@ def dienst(tmp_path):
                 return a.status, a.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
+    hol.server = s
     yield hol
     s.shutdown()
     s.server_close()
@@ -106,6 +107,49 @@ def test_server(dienst):
     assert len(n) == 2 and "Beispiel Kragarm" in n
     assert json.loads(dienst("api/oeffnen", dict(name="Beispiel Kragarm"))[1])["projekt"]["aufgabe"]["werkstoff"]["sigma_zul"] == 100
     assert dienst("api/datei?name=../projekt.json")[0] == 404
+
+
+class _Scheinfenster:
+    """Steht für das Programmfenster: liefert, was jemand im Dateidialog gewählt hätte."""
+    offen = sicher = None
+    vorn = 0
+
+    def waehle(self):
+        return self.offen
+
+    def sichere(self, name):
+        self.vorschlag = name
+        return self.sicher
+
+    def nach_vorn(self):
+        self.vorn += 1
+
+
+def test_systemdialoge(dienst, tmp_path):
+    def dialog(**was):
+        c, a = dienst("api/dialog", was)
+        if c != 200:
+            return c
+        r = json.loads(dienst("api/dialog?nr=" + json.loads(a)["nr"])[1])
+        assert r["fertig"]
+        return r.get("fehler") or r["wert"]
+    assert json.loads(dienst("api/start")[1])["eigen"] is False and dialog(art="bauraum") == 400
+    assert json.loads(dienst("api/vorn", {})[1]) == dict(vorn=False)
+    f = dienst.server.fenster = _Scheinfenster()
+    assert json.loads(dienst("api/start")[1])["eigen"] and json.loads(dienst("api/vorn", {})[1]) == dict(vorn=True) and f.vorn == 1
+    assert dialog(art="bauraum") is None                        # Abbrechen
+    f.offen = ORDNER / KRAGARM["bauraum"]
+    assert len(dialog(art="bauraum")["projekt"]["bohrungen"]) == 3
+    f.offen = tmp_path / "x.stl"
+    f.offen.write_bytes(b"kein stl")
+    assert isinstance(dialog(art="bauraum"), str)
+    o = dienst.server.werkstatt.pfad() / "ergebnis"
+    o.mkdir()
+    (o / "bauteil.step").write_text("STEP", encoding="utf-8")
+    assert dialog(art="sichern", name="bauteil.step") is None and f.vorschlag == dienst.server.werkstatt.offen + ".step"
+    f.sicher = tmp_path / "Mein Teil"                           # Endung vergessen
+    assert dialog(art="sichern", name="bauteil.step") == str(tmp_path / "Mein Teil.step") and (tmp_path / "Mein Teil.step").read_text() == "STEP"
+    assert "nicht gefunden" in dialog(art="sichern", name="../projekt.json")
 
 
 def test_massstab(tmp_path):

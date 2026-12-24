@@ -46,6 +46,9 @@ def main(argv=None):
     if argv[:1] == ["selbsttest"]:
         from .app import selbsttest
         return selbsttest.main(argv[1:])
+    if argv[:1] == ["fenstertest"]:
+        from .app import fenster
+        return fenster.probe(argv[1:])
     p = argparse.ArgumentParser(prog="myzel", description="Lässt aus Bauraum, Lagern und Lasten ein leichtes Bauteil wachsen. Ohne Aufgabe startet die Oberfläche.")
     p.add_argument("aufgabe", nargs="?", help="JSON-Datei mit Bauraum, Werkstoff, Anschlüssen und Lasten")
     p.add_argument("-o", "--ordner", default="ergebnis")

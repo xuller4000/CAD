@@ -15,7 +15,9 @@ Fertige Programme liegen unter [Releases](../../releases). Solange dort nichts s
 | Mac mit Intel | `Myzel-macOS-Intel.zip` | wie oben |
 | Linux | `Myzel-Linux-x64.zip` | Entpacken, `./Myzel/Myzel` |
 
-Die Warnungen kommen, weil die Programme nicht mit einem gekauften Zertifikat signiert sind.
+Die Warnungen kommen, weil die Programme nicht mit einem gekauften Zertifikat signiert sind. macOS schreibt dabei, es könne nicht prüfen, ob Myzel frei von Schadsoftware ist: „Fertig“ klicken, dann wie beschrieben freigeben.
+
+Unter Windows und macOS ist Myzel ein eigenes Programmfenster, unter Linux öffnet es sich im Browser.
 
 ## Aus dem Quelltext
 

@@ -1,0 +1,41 @@
+"""Startet das ausgepackte Programm mit "fenstertest" und macht unterwegs Bildschirmfotos (nur im Bauplan auf GitHub).
+
+python paket/fensterprobe.py PROGRAMM AUSGEPACKT ZIELORDNER
+"""
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def main(programm, ausgepackt, ziel):
+    ziel = Path(ziel)
+    ziel.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":                                 # wie nach dem Laden im Browser: jede Datei trägt den Herkunftsvermerk
+        for q in Path(ausgepackt).rglob("*"):
+            if q.suffix in (".dll", ".exe"):
+                Path(f"{q}:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
+    p, t0 = subprocess.Popen([programm, "fenstertest", str(ziel)]), time.time()
+    offen = ["dialog", "rechnet"]
+    while p.poll() is None and time.time() - t0 < 300:
+        if offen and (ziel / f"{offen[0]}.bereit").exists():
+            n = offen.pop(0)
+            time.sleep(1)
+            try:
+                from PIL import ImageGrab
+                ImageGrab.grab().save(ziel / f"{n}.png")
+            except Exception as e:                              # nur zum Ansehen, kein Prüfpunkt
+                print("Kein Bildschirmfoto:", e)
+        time.sleep(0.2)
+    haengt = p.poll() is None
+    if haengt:
+        p.kill()
+    log = ziel / "fenstertest.log"
+    text = log.read_text(encoding="utf-8") if log.exists() else "kein Protokoll"
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(text, "\nRückgabe", p.wait(), "(hing)" if haengt else "")
+    return 0 if not haengt and p.returncode == 0 and "ALLES IN ORDNUNG" in text else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))
