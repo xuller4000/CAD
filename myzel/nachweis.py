@@ -17,8 +17,8 @@ import numpy as np
 from . import kern
 
 
-def cad_netz(K, genau=0.03, winkel=0.2):
-    """Wasserdichtes Dreiecksnetz des CAD-Körpers."""
+def cad_netz(K, genau=0.03, winkel=0.2, fuellen=True):
+    """Wasserdichtes Dreiecksnetz des CAD-Körpers. fuellen: hauchdünne Flächen, die OCC auslässt, dürfen geschlossen werden."""
     import tempfile
     import trimesh
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -36,7 +36,7 @@ def cad_netz(K, genau=0.03, winkel=0.2):
         m.merge_vertices(digits_vertex=5)
         m.update_faces(m.nondegenerate_faces())
         m.remove_unreferenced_vertices()
-        if not m.is_watertight:
+        if not m.is_watertight and fuellen:
             trimesh.repair.fill_holes(m)
         if m.is_watertight:
             return m
@@ -239,7 +239,8 @@ def kennungen(auf):
     return {a.name: f"{i + 1}_{ascii_(a.name)}" for i, a in enumerate(auf.anschluesse)}
 
 
-def schreibe_inp(pfad, X, T, satz, auf, last):
+def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
+    """knicken: Anzahl der gesuchten Knickfaktoren, 0 = statische Rechnung."""
     w = auf.werkstoff
     N = len(X)
     z = ["*HEADING", "Myzel-Nachweis, mm N t MPa", "*NODE, NSET=NALL"]
@@ -301,9 +302,16 @@ def schreibe_inp(pfad, X, T, satz, auf, last):
         z.append("*EQUATION")
         z += ["2\n%d,%d,1.,%d,%d,-1." % (refs["LASTB"] + q, d, refs["LAST"] + q, d) for q in (0, 1) for d in (1, 2, 3)]
     z += ["*MATERIAL, NAME=GJS", "*ELASTIC", f"{w['E']},{w['nu']}", "*SOLID SECTION, ELSET=TEIL, MATERIAL=GJS", "*BOUNDARY"] + rand
-    z += ["*STEP", "*STATIC, SOLVER=ITERATIVE CHOLESKY" if N > 420000 else "*STATIC, SOLVER=SPOOLES", "*CLOAD"]
+    if knicken:
+        z += ["*STEP", "*BUCKLE", f"{knicken},1e-4", "*CLOAD"]
+    else:
+        z += ["*STEP", "*STATIC, SOLVER=ITERATIVE CHOLESKY" if N > 420000 else "*STATIC, SOLVER=SPOOLES", "*CLOAD"]
     z += [f"{refs['LAST']},{d + 1},{last['F'][d]:.9g}" for d in range(3)]
     z += [f"{refs['LAST'] + 1},{d + 1},{last['M'][d]:.9g}" for d in range(3) if last["M"][d]]
+    if knicken:
+        z += ["*NODE FILE", "U", "*END STEP"]
+        Path(pfad).write_text("\n".join(z) + "\n", encoding="utf-8")
+        return refs
     z += ["*NODE FILE", "U", "*EL FILE", "S"]
     for a in auf.anschluesse:
         if a.typ == "lager":
@@ -360,6 +368,23 @@ def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
     if fehler > 1e-3:
         raise RuntimeError(f"CalculiX {name}: Lagerkräfte weichen {fehler * 100:.2f} % von der Last ab, Ergebnis verworfen")
     return s, np.array(zahl[len(lager)][1:4]), RF, fehler
+
+
+def calculix_knicken(ordner, name, X, T, satz, auf, last, anzahl=3):
+    """Die kleinsten Knickfaktoren eines Lastfalls mit CalculiX (*BUCKLE), aufsteigend nach Betrag."""
+    ccx, ordner = finde_ccx(), Path(ordner)
+    if not ccx:
+        raise RuntimeError("CalculiX (ccx) nicht gefunden")
+    ordner.mkdir(parents=True, exist_ok=True)
+    schreibe_inp(ordner / f"{name}.inp", X, T, satz, auf, last, anzahl)
+    p = subprocess.run([ccx, "-i", name], cwd=ordner, capture_output=True, text=True, timeout=max(600, len(X) / 200),
+                       env={**os.environ, "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "2")})
+    dat = ordner / f"{name}.dat"
+    zeilen = dat.read_text(encoding="ascii", errors="replace").splitlines() if dat.exists() else []
+    aus = [float(l.split()[1]) for l in zeilen if re.match(r"^\s+\d+\s+[-+]?\d*\.\d+E[-+]\d+\s*$", l)]
+    if not aus:
+        raise RuntimeError("CalculiX-Knickrechnung ohne Ergebnis:\n" + (p.stdout + p.stderr)[-600:])
+    return sorted(aus, key=abs)
 
 
 def auswerten(X, T, vol, auf, vm, abstand=3.0):

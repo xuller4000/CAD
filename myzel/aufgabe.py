@@ -21,21 +21,19 @@ def lade_netz(pfad, genau=0.05):
     import trimesh
     pfad = Path(pfad)
     if pfad.suffix.lower() in (".stp", ".step"):
-        import tempfile
-        from OCP.BRepMesh import BRepMesh_IncrementalMesh
         from OCP.STEPControl import STEPControl_Reader
-        from OCP.StlAPI import StlAPI_Writer
+        from OCP.TopAbs import TopAbs_SOLID
+        from OCP.TopExp import TopExp_Explorer
+        from .nachweis import cad_netz
         r = STEPControl_Reader()
         if int(r.ReadFile(str(pfad))) != 1:
             raise ValueError("kein gültiges STEP")
         r.TransferRoots()
         s = r.OneShape()
-        BRepMesh_IncrementalMesh(s, genau, False, 0.1, True)
-        with tempfile.TemporaryDirectory() as t:
-            w = StlAPI_Writer()
-            w.ASCIIMode = False
-            w.Write(s, f"{t}/x.stl")
-            m = trimesh.load(f"{t}/x.stl")
+        try:
+            m = cad_netz(s, genau, 0.1, TopExp_Explorer(s, TopAbs_SOLID).More())    # nur bei einem echten Volumenkörper Lücken schließen
+        except (RuntimeError, ValueError):
+            raise ValueError(f"Bauraum ist nicht geschlossen: {pfad}") from None
     else:
         m = trimesh.load(pfad, force="mesh")
     if not m.is_watertight:

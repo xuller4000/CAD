@@ -17,8 +17,10 @@ def main(args=()):
     except BaseException:
         import traceback
         with open(Path(args[0]) / "selbsttest.log" if args else Path.home() / "myzel_selbsttest.log", "a", encoding="utf-8") as f:
-            traceback.print_exc(file=f)
-        raise
+            for ziel in (f, sys.stderr):
+                if ziel:
+                    traceback.print_exc(file=ziel)
+        return 1                                                # nicht weiterreichen: das Windows-Programm zeigt sonst ein Meldungsfenster und wartet auf einen Klick
 
 
 def _pruefe(args):

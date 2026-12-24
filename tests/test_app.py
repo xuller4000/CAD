@@ -389,6 +389,33 @@ def test_duenne_platte(tmp_path):
         assert np.isfinite(x).all() and 0 < st.arbeit() < np.inf
 
 
+def test_step_mit_ausgelassener_flaeche(tmp_path, monkeypatch):
+    """OCC lässt beim Vernetzen manchmal eine hauchdünne Fläche aus. Dann wird mit anderer Feinheit gelesen, offene Schalen bleiben ein Fehler."""
+    import trimesh
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from myzel.aufgabe import lade_netz
+    _platte(tmp_path, 60, 40, 8)
+    echt, mal = trimesh.load, []
+
+    def laden(*a, **k):
+        m = echt(*a, **k)
+        mal.append(1)
+        if len(mal) == 1:                                       # eine ganze Lochwand fehlt
+            m.update_faces(np.abs(m.face_normals[:, 2]) > 0.5)
+        return m
+    soll = ablauf.volumen(lade_netz(tmp_path / "platte.step"))
+    monkeypatch.setattr(trimesh, "load", laden)
+    assert abs(ablauf.volumen(lade_netz(tmp_path / "platte.step")) / soll - 1) < 1e-3 and len(mal) > 1
+    w = STEPControl_Writer()
+    w.Transfer(TopExp_Explorer(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape(), TopAbs_FACE).Current(), STEPControl_AsIs)
+    w.Write(str(tmp_path / "offen.step"))
+    with pytest.raises(ValueError, match="geschlossen"):
+        lade_netz(tmp_path / "offen.step")
+
+
 def test_massstab_an_bewaehrten_teilen_unveraendert():
     import trimesh
     k = lambda *e: ablauf.massstab(trimesh.creation.box(e).triangles)  # noqa: E731
