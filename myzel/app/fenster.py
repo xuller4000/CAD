@@ -46,6 +46,26 @@ def bibliothek():
         return None
 
 
+def _platz():
+    """Freie Bildschirmfläche ohne Taskleiste oder Dock, in den Einheiten, in denen Fenstergrößen angegeben werden."""
+    try:
+        if sys.platform == "darwin":
+            from AppKit import NSScreen
+            g = NSScreen.mainScreen().visibleFrame().size
+            return g.width, g.height
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+            u, r = ctypes.windll.user32, wintypes.RECT()
+            u.SetProcessDPIAware()
+            u.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
+            k = u.GetDpiForSystem() / 96
+            return (r.right - r.left) / k, (r.bottom - r.top) / k
+    except Exception as e:
+        print(f"Bildschirmgröße unbekannt: {e}", file=sys.stderr)
+    return 1530, 960
+
+
 class Fenster:
     """Das Fenster lebt im Hauptfaden, der Server in einem eigenen. Fenster zu heißt Programm aus."""
 
@@ -54,7 +74,8 @@ class Fenster:
         self.dialog = threading.Lock()
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["ALLOW_FILE_URLS"] = False
-        self.w = webview.create_window("Myzel", server.adresse, width=1440, height=900, min_size=(820, 600), background_color="#F5F5F7", text_select=True)
+        b, h = (int(min(g, 0.94 * p)) for g, p in zip((1440, 920), _platz()))
+        self.w = webview.create_window("Myzel", server.adresse, width=b, height=h, min_size=(min(820, b), min(600, h)), background_color="#F5F5F7", text_select=True)
         self.w.events.closing += self._schliessen
         server.fenster = self
 
