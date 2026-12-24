@@ -77,12 +77,12 @@ export class Ansicht {
   starte() {
     clearTimeout(this.uhr); this.gl = null;
     try { this.gl = this.programm(this.c.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false })); } catch (e) { console.warn('3D-Ansicht:', e.message); }
-    if (!this.gl) return this.spaeter();
-    this.versuch = 0; for (const t of this.teile.values()) this.lade(t); this.neu();
+    this.schilder.hidden = !this.gl; this.c.style.visibility = this.gl ? '' : 'hidden'; if (!this.gl) return this.spaeter();   // Schilder ohne Bild dahinter schwebten im Leeren
+    this.ohne(false); this.versuch = 0; for (const t of this.teile.values()) this.lade(t); this.neu();
   }
   // kommt der Kontext nicht von selbst zurück, hilft nur eine frische Zeichenfläche
   spaeter() {
-    clearTimeout(this.uhr); if (this.versuch == 4) this.ohne();
+    clearTimeout(this.uhr); if (this.versuch == 4) this.ohne(true);
     this.uhr = setTimeout(() => { const n = this.c.cloneNode(); this.c.replaceWith(n); this.nimm(n); }, Math.min(500 * 2 ** this.versuch++, 30000));
   }
   programm(gl) {

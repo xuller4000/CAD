@@ -98,6 +98,8 @@ pre{font:11.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:19
 #skala{position:fixed;right:24px;top:84px;width:76px;z-index:2;font-size:12px;font-variant-numeric:tabular-nums;color:var(--leise);display:flex;gap:9px;height:230px}
 #skala i{width:12px;border-radius:6px;background:linear-gradient(0deg,#30123b,#4675ed,#1bcfd4,#61fc6c,#d1e834,#fe9b2d,#d93806,#7a0403)}
 #skala div{display:flex;flex-direction:column;justify-content:space-between}
+#ohnebild{position:fixed;left:408px;right:18px;top:42%;margin:0 auto;max-width:340px;text-align:center;color:var(--leise);line-height:1.45}.leer #ohnebild{display:none}
+@media(max-width:760px){#ohnebild{left:18px;top:180px}}
 #schilder{position:fixed;inset:0;overflow:hidden;pointer-events:none}
 #schilder b{position:absolute;left:0;top:0;font-size:12px;font-weight:600;padding:3px 9px;border-radius:980px;background:var(--karte);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 1px 6px rgba(0,0,0,.14);white-space:nowrap;will-change:transform}
 #schilder b.achse{background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;color:var(--leise);padding:0}#schilder b.lager{color:var(--blau)}#schilder b.last{color:var(--orange)}

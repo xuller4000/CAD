@@ -301,7 +301,7 @@ const sichern = sicher(async name => { const p = await dialog({ art: 'sichern', 
 const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test(f.name)) throw new Error('Bitte eine STEP- oder STL-Datei wählen.'); if (S.P) await speichern(); aufmachen(await hol(`bauraum?name=${encodeURIComponent(f.name)}`, f)); });
 
 (async () => {
-  A = new Ansicht($('#bild'), $('#schilder'), () => melde('Die 3D-Ansicht startet auf diesem Rechner nicht. Alles andere funktioniert, das Ergebnis lässt sich als STEP und STL sichern.'));
+  A = new Ansicht($('#bild'), $('#schilder'), fehlt => { $('#ohnebild').hidden = !fehlt; });
   B = new Aufbau($('#aufbau'), A, nr => hol(`bild?nr=${nr}`), () => 0);
   addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
   A.klick = i => { if (i < 0 || S.schritt != 'anschluesse') return; S.wahl = i; male(); szene(); $('.zeile.an')?.scrollIntoView({ block: 'nearest' }); };
