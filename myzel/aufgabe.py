@@ -27,7 +27,7 @@ def lade_netz(pfad, genau=0.05):
         from OCP.StlAPI import StlAPI_Writer
         r = STEPControl_Reader()
         if int(r.ReadFile(str(pfad))) != 1:
-            raise ValueError(f"STEP nicht lesbar: {pfad}")
+            raise ValueError("kein gültiges STEP")
         r.TransferRoots()
         s = r.OneShape()
         BRepMesh_IncrementalMesh(s, genau, False, 0.1, True)

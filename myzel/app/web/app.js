@@ -56,7 +56,7 @@ function vektor(v, namen, wie = {}) {
   return el('div.drei', null, namen.map((n, k) => {
     const i = el('input.text', { type: 'text', inputMode: 'decimal', value: glatt(v[k]), 'aria-label': `${wie.name || ''} ${n}`.trim() });
     i.onfocus = () => i.select();
-    i.onchange = () => { const x = lies(i.value, wie.name == 'Kraft' || wie.name == 'Moment'); i.classList.toggle('falsch', !Number.isFinite(x)); if (Number.isFinite(x)) { v[k] = x; i.value = glatt(x); wie.nach?.(); geaendert(wie.neu); } };
+    i.onchange = () => { const x = lies(i.value, wie.name == 'Kraft' || wie.name == 'Moment'); i.classList.toggle('falsch', !Number.isFinite(x)); if (!Number.isFinite(x)) return melde(`${wie.name || 'Der Wert'} ${n}: Bitte eine Zahl eintragen.`); v[k] = x; i.value = glatt(x); wie.nach?.(); geaendert(wie.neu); };
     return el('label', null, el('span', null, n), i);
   }));
 }
@@ -254,6 +254,7 @@ function male() { const t = $('#tafel'), y = t.scrollTop; t.replaceChildren(...S
 function geh(s) { S.schritt = s; $('#tafel').scrollTop = 0; male(); szene(); const p = $('#text'); if (p) p.scrollTop = 1e9; }
 
 function aufmachen(d) {
+  $('#meldung').hidden = true;
   S.name = d.name; S.P = d.projekt; S.meldungen = d.meldungen; S.ergebnis = d.ergebnis; S.wahl = null; S.zeig = { bauraum: true, lasten: true };
   document.body.classList.remove('leer'); $('.marke span').textContent = d.name; document.title = `${d.name} | Myzel`;
   for (const k of [...A.teile.keys()]) A.setze(k, null);

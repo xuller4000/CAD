@@ -16,3 +16,7 @@ Fenster zu heißt Programm aus (nach etwa drei Minuten). Eine laufende Rechnung 
 
 Rechnen ohne Oberfläche:  Myzel aufgabe.json -o ergebnis --stufe standard
 Alles prüfen:             Myzel selbsttest ordner    (Protokoll in ordner/selbsttest.log)
+
+Enthaltene Fremdsoftware (Auszug)
+  TetGen (AGPL 3), OpenCASCADE (LGPL 2.1 mit Ausnahme), Intel MKL (Intel Simplified Software License, nicht auf Macs mit M-Chip),
+  NumPy, SciPy, scikit-image, trimesh, Pillow, Python. Wer Myzel weitergibt oder verkauft, muss vor allem die Bedingungen von TetGen beachten.
