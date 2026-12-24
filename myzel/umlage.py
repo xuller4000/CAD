@@ -25,6 +25,7 @@ UMLAGE = dict(
     rate=0.007,         # höchstens dieser Massenanteil geht je Runde netto weg
     senken=0.015,       # höchstens so viel Spannungsabnahme (relativ) je Runde ansetzen
     glatt=1.0,          # Glättung je Runde in mm
+    nur_halten=False,   # mit der ersten haltenden Runde aufhören statt weiter abzunehmen
 )
 
 
@@ -263,7 +264,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
             q = [e_["max"] for e_ in verlauf]                   # noch nicht am Ziel, aber es geht voran: weitermachen
             if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.06 * grenze):
                 letzte += 3
-        if i == letzte:
+        if i == letzte or haelt and P["nur_halten"]:
             break
         ruhe = max(0.35, 1 - i / P["runden"]) * P["schritt"]    # gegen Ende kleinere Schritte
         A = _randflaeche(e.X, e.T)
@@ -300,8 +301,10 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
         # Über der Grenze wird nur umgeschichtet, die Masse sinkt erst wieder, wenn die Spitze passt. Weit darüber fehlt schlicht Material.
         grenzrate = P["rate"] * np.clip((1.06 - smax / grenze) / 0.05, 0, 1) * (g < 0).sum() * h**3
         grenzrate -= plus * breit * np.clip((smax / grenze - 1.2) / 0.2, 0, 0.8)
+        if not haelt and not beste[0][0] and i >= 0.6 * P["runden"]:
+            grenzrate = min(grenzrate, -0.5 * P["rate"] * (g < 0).sum() * h**3)     # gegen Ende zählt nur noch, dass es hält: die Form darf nicht mehr leichter werden
         if minus - plus > grenzrate:                            # sonst springen die Lastwege, und die Ableitung stimmt nicht mehr
-            v = np.where(v < 0, v * (grenzrate + plus) / minus, v)
+            v = np.where(v < 0, v * max(0.0, grenzrate + plus) / max(minus, 1e-12), v)
         verlauf[-1].update(zu=plus * auf.werkstoff["rho"], weg=float(-(v * haut_)[v < 0].sum() * h * h * auf.werkstoff["rho"]), schwelle=float(np.exp(a)),
                            kalt=float((haut_ & (Gn < np.exp(a))).sum() / haut_.sum()), gesperrt=float((haut_ & (Gn < np.exp(a)) & ~kann_weg).sum() / haut_.sum()))
         d[nah] = v

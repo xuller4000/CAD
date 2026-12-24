@@ -140,16 +140,28 @@ def _nachstraken(auf, z, staerke, melde):
     return haut.mindestdicke(v, h, 2.4), loch, bau, o, h
 
 
+def freiform_im_bauraum(g, bau, o, h, kante, melde=print):
+    """Freiformflächen über die Form legen. An scharfen Ecken des Bauraums schwingen sie über, dann werden dessen Kanten gerundet."""
+    from . import flaeche
+    for rund in (0, 2.0, 3.0):
+        G = flaeche.bohrfeld(kern.abstand(np.maximum(g, haut.oeffnen(bau, h, rund)).astype(np.float32), h) if rund else g, h)
+        V, F = flaeche.dreiecke(G, o, h)
+        B, Q, bericht = flaeche.freiform(V, F, flaeche.Feld(G, o, h), kante, melde=melde)
+        ueber = float(ndimage.map_coordinates(bau, ((flaeche.auswerten(B, 4)[0] - o) / h).T, order=1, mode="nearest").max())
+        if ueber < 0.12:
+            break
+        melde(f"Fläche steht {ueber:.2f} mm aus dem Bauraum, dessen Kanten werden gerundet")
+    return B, Q, bericht, G
+
+
 def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     """Freiformkörper mit exakten Bohrungen als STEP und STL, dazu der CalculiX-Nachweis am CAD-Körper."""
     from . import flaeche, nachweis
     P = {**FEIN, **kw}
     ordner = Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
-    g, loch, _, o, h = z
-    G = flaeche.bohrfeld(g, h)
-    V, F = flaeche.dreiecke(G, o, h)
-    B, Q, bericht = flaeche.freiform(V, F, flaeche.Feld(G, o, h), P["kante"], melde=melde)
+    g, loch, bau, o, h = z
+    B, Q, bericht, G = freiform_im_bauraum(g, bau, o, h, P["kante"], melde)
     K = flaeche.bohre(flaeche.koerper(B, Q), auf, flaeche.Feld(G, o, h), melde)
     k = flaeche.pruefe_koerper(K)
     if not k["gueltig"] or k["koerper"] != 1:

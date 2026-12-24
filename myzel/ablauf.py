@@ -102,16 +102,16 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     weich = any(a.sitz for a in B.anschluesse)
     sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
     reserve = 0.975                                             # der CAD-Körper weicht in der dritten Stelle vom Gitter ab
-    for versuch in range(3):
+    for versuch in range(4):
         g, v, haelt = umlage.umlagern(B, (g, *z[1:]), reserve * zul, melde=melde, merken=runde, sitze=sitze, **um)
         phase("CAD-Körper und Nachweis", 0.91 + 0.02 * versuch)
         zeige(g)
         b, _, bild = feinform.abliefern(B, (g, *z[1:]), ordner, name, melde, **fein)
         spitze = max(n["max"] for n in b["nachweis"])
-        if spitze <= zul or not haelt or stufe == "entwurf" and (versuch or spitze > 1.15 * zul):
+        if spitze <= zul or versuch == 3 or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" else 1e9) * zul:
             break
         reserve *= max(0.94, 0.99 * zul / spitze)
-        um = {**um, "runden": max(4, um["runden"] // 3)}
+        um = {**um, "runden": 6, "rate": 0.0, "nur_halten": True}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
         melde(f"CAD-Nachweis: Spitze {spitze:.0f} über {zul:.0f} MPa, noch eine Runde mit mehr Reserve")
     b["bestanden"] = bool(spitze <= zul)
     phase("Dateien schreiben", 0.98)

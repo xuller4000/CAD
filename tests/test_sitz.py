@@ -179,3 +179,42 @@ def test_augen_saeubern_trennt_keinen_strang():
     assert label(f < 0)[1] == label(g < 0)[1] == 1
     da = (film < 0) & (fest > 0.3)
     assert (g[da] < 0).mean() < 0.35 < 0.9 < (f[da] < 0).mean()
+
+
+def test_umlagern_wird_nicht_leichter_solange_es_nicht_haelt(monkeypatch):
+    """Dicht über der Grenze wurde früher weiter abgetragen, bis am Ende keine Runde hielt."""
+    from pathlib import Path
+    from types import SimpleNamespace as N
+    from myzel import umlage
+    from myzel.aufgabe import Aufgabe, weich_max, weich_min
+    from myzel.kern import abstand, nd, netzabstand
+    A = Aufgabe(Path(__file__).parents[1] / "myzel/aufgaben/kragarm.json", 6.0)
+    h, o = 1.8, A.tri.reshape(-1, 3).min(0) - 10
+    n = tuple(int(v) for v in np.ceil((A.tri.reshape(-1, 3).max(0) + 10 - o) / h))
+    bau = abstand(netzabstand(A.tri, n, o, h, 6 * h), h)
+    g = weich_min(bau + 6, weich_max(A.formfelder(nd.Gitter(o, h, n))[0], bau, 1.0), 2.0).astype(np.float32)
+    echt, m = umlage.spannungen, []
+
+    def knapp(*a, **k):                                         # die Spitze steht immer 3 % über der Grenze
+        if len(m) == 6:
+            raise StopIteration
+        e = echt(*a, **k)
+        m.append(e.masse)
+        return N(**{**vars(e), "s": e.s * 1.03 * a[7] / e.s.max()})
+    monkeypatch.setattr(umlage, "spannungen", knapp)
+    with pytest.raises(StopIteration):
+        umlage.umlagern(A, (g, umlage.bohrungen(A, n, o, h), bau, o, h), 300.0, runden=5, netz=5.0, sitze=((1.0, 1.0),), rate=0.02)
+    assert m[1] < 0.995 * m[0]                                  # am Anfang darf es noch leichter werden
+    assert min(m[4:]) > 0.997 * m[3]                            # gegen Ende nicht mehr
+
+
+@pytest.mark.parametrize("radius", [0.0, 0.5])
+def test_freiform_bleibt_auch_an_ecken_im_bauraum(radius):
+    from myzel import feinform
+    h, o, halb = 1.2, np.array([-6.0] * 3), np.array([27, 14, 9.5])
+    X = np.stack(np.meshgrid(*[o[i] + h * np.arange(n) for i, n in enumerate((58, 34, 26))], indexing="ij"), -1)
+    q = np.abs(X - halb) - halb + radius
+    bau = (np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0) - radius).astype(np.float32)
+    B, Q, bericht, _ = feinform.freiform_im_bauraum(bau.copy(), bau, o, h, 6.1, lambda *_: None)
+    P = flaeche.auswerten(B, 4)[0]
+    assert np.maximum(-P, P - 2 * halb).max() < 0.15 and bericht["selbstschnitte"] == 0
