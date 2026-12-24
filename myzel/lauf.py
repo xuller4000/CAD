@@ -8,6 +8,7 @@ from .aufgabe import FREI, Aufgabe, kehl_max, kehl_min, weich_max, weich_min
 from .geflecht import anpassen, form, keimen, probe
 from .naehrboden import naehrboden
 from .optimum import optimiere
+from .wachstum import Statik
 from .kern import nd
 
 VOREINSTELLUNG = dict(
@@ -151,9 +152,22 @@ def lauf(pfad, melde=print, merken=None, **kw):
     druck[0] = np.clip(umfuellen(druck[0], (A.g0 + A.h / 2, A.h), (B.g0 + B.h / 2, B.n, B.h)), 0.75, 2.2)
     f = umfuellen(f, (A.g0 + A.h / 2, A.h), (B.g0 + B.h / 2, B.n, B.h))
 
+    pruefer = Statik(B)
+    pruefer.nur_nachweis()
+
     def straken(f):
-        g = haut.straken(kern.abstand(f, B.h), B.g0 + B.h / 2, B.h, P["straken"], melde=melde)
-        return kern.abstand(haut.einspannen(B, haut.augen_saeubern(g, B.f_fest_glatt, B.h)).astype(np.float32), B.h)
+        """Glätten, aber kein Lastpfad darf dabei reißen: sonst schwächer glätten, zuletzt die Form rundum dicker ansetzen."""
+        alt = v2[-1]["c"]
+        for staerke, dicker in ((1, 0), (0.3, 0), (0, 0), (0.3, 0.6), (0, 1.0), (0, 1.8)):
+            g = kern.abstand(np.maximum(f - dicker, B.f_bau) if dicker else f, B.h)
+            if staerke:
+                g = haut.straken(g, B.g0 + B.h / 2, B.h, staerke * P["straken"], melde=melde)
+            g = kern.abstand(haut.einspannen(B, haut.augen_saeubern(g, B.f_fest_glatt, B.h)).astype(np.float32), B.h)
+            c = pruefen.nachgiebigkeit(B, g, pruefer)
+            if 0 < c < 1.6 * alt:
+                break
+            melde(f"Glätten trennt einen Lastpfad, Nachgiebigkeit {c:.0f} statt {alt:.0f}, neuer Versuch")
+        return g
     k = P["haut_fein"] // 4
     f, v, st, vm = w(B, straken(f), k, None, "fein")
     v2 += v

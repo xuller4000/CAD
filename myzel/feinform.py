@@ -34,14 +34,14 @@ def _ab(g, h):
     return kern.abstand(np.asarray(g, np.float32), h)
 
 
-def vereinfachen(auf, f, vm, sigma, steg, kehle, melde=print):
-    """Dünne Stege: tragende verstärken, unbelastete entfernen. Kleinlöcher schließen, lose Teile verwerfen."""
+def vereinfachen(auf, f, vm, sigma, steg, kehle, melde=print, schwelle=0.45):
+    """Dünne Stege: tragende (Spannung über schwelle * sigma) verstärken, unbelastete entfernen. Kleinlöcher schließen, lose Teile verwerfen."""
     h = auf.h
     g = np.minimum(haut.oeffnen(_ab(f, h), h, steg), auf.f_fest_glatt)
     lab, n = ndimage.label((f < 0) & (g > 0.3 * h), np.ones((3, 3, 3)))
     if n:
         mittel = np.r_[0, ndimage.mean(vm, lab, range(1, n + 1))]
-        traegt = (mittel > 0.45 * sigma) & (np.bincount(lab.ravel(), minlength=n + 1) > 4)
+        traegt = (mittel > schwelle * sigma) & (np.bincount(lab.ravel(), minlength=n + 1) > (4 if schwelle else 0))
         traegt[0] = False
         z = nd.gaussian_filter(ndimage.binary_dilation(traegt[lab], iterations=3).astype(np.float32), 1.5)
         g = np.where(z > 0.02, np.minimum(g, f - 1.2 * np.clip(1.5 * z, 0, 1) + 3 * (z < 0.3)), g)
@@ -71,9 +71,15 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
         if runde:
             n, f, _, _ = pruefen.kalte_glieder(B, n, f, vm, st, sigma, zeit=20, melde=melde)
             f, _ = pruefen.schaelen(B, f, vm, st, sigma, melde=melde)
-        f = vereinfachen(B, f, vm, sigma, P["steg"], P["kehle"], melde)
-        f = haut.straken(f, o, B.h, P["straken"], melde=melde)
-        f = _anbinden(B, haut.mindestdicke(_ab(f, B.h), B.h, 2.6))
+        vorher, alt = f, nachgiebigkeit(B, f, st)
+        for schwelle in (0.45, 0.2, 0.0):                       # schwach belastete Teile: auch Stege mit wenig Spannung können der Lastpfad sein
+            f = vereinfachen(B, vorher, vm, sigma, P["steg"], P["kehle"], melde, schwelle)
+            f = haut.straken(f, o, B.h, P["straken"], melde=melde)
+            f = _anbinden(B, haut.mindestdicke(_ab(f, B.h), B.h, 2.6))
+            c = nachgiebigkeit(B, f, st)
+            if 0 < c < 1.5 * alt:
+                break
+            melde(f"Vereinfachen trennt einen Lastpfad, Nachgiebigkeit {c:.0f} statt {alt:.0f}" + ("" if not schwelle else ", dünne Stege bleiben stehen"))
         f, _, st, vm = haut.formen(B, f, sigma, P["schritte"], statik=st, melde=melde, merken=merken and (lambda it, g, vm: merken("form", B, g)))
         c = nachgiebigkeit(B, f, st)
         if gut and not 0 < c < 1.2 * gut[2]:                    # beim Vereinfachen ist ein tragender Strang verloren gegangen
@@ -91,6 +97,20 @@ def nachgiebigkeit(auf, f, st=None):
         st.nur_nachweis()
     st.rechne(np.clip(0.5 - np.maximum(f, -auf.f_loch) / auf.h, 0, 1) * auf.innen, 1.0, tol=4e-3)
     return st.arbeit()
+
+
+def feine_endform(auf, f, h, kehle, straken, melde=print):
+    """endform(), aber kein Lastpfad darf dabei reißen: Sonst wird die Form vorher rundum etwas dicker gemacht."""
+    st = Statik(auf)
+    st.nur_nachweis()
+    alt, ziel = nachgiebigkeit(auf, f, st), (auf.g0 + auf.h / 2, auf.n, auf.h)
+    for dicker in (0.0, 0.4, 0.8, 1.2):
+        z = endform(auf, np.maximum(f - dicker, auf.f_bau) if dicker else f, h, kehle, straken)
+        c = nachgiebigkeit(auf, umfuellen(z[0], (z[3], float(z[4])), ziel), st)
+        if 0 < c < 1.5 * alt:
+            break
+        melde(f"Endauflösung trennt einen Lastpfad, Nachgiebigkeit {c:.0f} statt {alt:.0f}, die Form wird dicker angesetzt")
+    return z
 
 
 def nachstraken(auf, z, staerke=2.0, melde=print):

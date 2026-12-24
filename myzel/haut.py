@@ -148,7 +148,23 @@ def augen_saeubern(f, fest, h, film=2.0, tiefe=3.0):
     # weicher Übergang, sonst bleibt am Rand des gereinigten Bereichs eine Narbe stehen
     t = np.clip((3 * film + tiefe + 6 - fest) / 8, 0, 1)
     t = t * t * (3 - 2 * t)
-    return np.minimum(f + t * (np.maximum(f, rest) - f), np.where(t > 0, fest, f)).astype(np.float32)
+    return _bruecken_lassen(f, np.minimum(f + t * (np.maximum(f, rest) - f), np.where(t > 0, fest, f)).astype(np.float32))
+
+
+def _bruecken_lassen(alt, neu):
+    """Was zwischen alt und neu verschwand und zwei nun getrennte Körper verband, war kein Film, sondern ein dünner Strang: der bleibt."""
+    koerper, n = ndimage.label(neu < 0)
+    if n < 2:
+        return neu
+    weg, k = ndimage.label((alt < 0) & (neu >= 0), np.ones((3, 3, 3)))
+    halten = np.zeros(k + 1, bool)
+    for i, sl in enumerate(ndimage.find_objects(weg), 1):
+        sl = tuple(slice(max(q.start - 1, 0), q.stop + 1) for q in sl)
+        nachbarn = koerper[sl][ndimage.binary_dilation(weg[sl] == i, np.ones((3, 3, 3)))]
+        halten[i] = len(np.unique(nachbarn[nachbarn > 0])) > 1
+    if not halten.any():
+        return neu
+    return np.where(ndimage.binary_dilation(halten[weg], np.ones((3, 3, 3))), np.minimum(alt, neu), neu)
 
 
 def vorbereiten(auf):

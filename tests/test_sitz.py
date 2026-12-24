@@ -149,3 +149,33 @@ def test_umlagern_nimmt_ab_solange_luft_ist():
     m = [q["masse"] for q in v]
     assert haelt and m[-1] < 0.96 * m[0]
     assert all(b < a + 1e-6 for a, b in zip(m, m[1:]))
+
+
+@pytest.mark.skipif(not shutil.which("ccx"), reason="CalculiX nicht installiert")
+def test_lastfaelle_an_verschiedenen_bohrungen(tmp_path):
+    """Jeder Lastfall darf an einer anderen Bohrung ziehen; die Reihenfolge der Ergebnisse bleibt, und CalculiX sagt dasselbe."""
+    _, (X, T, satz, vol, rk), auf, last = lasche()
+    for a in auf.anschluesse:
+        a.sitz = 3e4
+    auf.anschluesse[1].typ = "last"
+    auf.anschluesse[0].dreht = False
+    faelle = [last, dict(name="Ende", p=np.array([60., 0, 0]), F=np.array([0., 900, 0]), M=np.zeros(3), an=["R"]), {**last, "F": np.array([0., -2500, 0])}]
+    for i, (s, u, rest) in enumerate(direkt.loese(X, T, satz, auf, faelle)):
+        S, U, *_ = nachweis.calculix(tmp_path, f"fall{i}", X, T, satz, auf, faelle[i])
+        assert rest < 1e-6 and abs(mises(s).max() / mises(S).max() - 1) < 0.01 and np.allclose(u, U, atol=3e-3 * np.linalg.norm(U))
+
+
+def test_augen_saeubern_trennt_keinen_strang():
+    """Ein dünner Strang vom Auge zum Rest ist kein Film: Er bleibt, ein aufliegender Film geht weiterhin weg."""
+    from scipy.ndimage import label
+    from myzel import haut, kern
+    x, y, z = np.meshgrid(*[np.arange(n) - 20.0 for n in (90, 41, 41)], indexing="ij")
+    fest = np.maximum(np.hypot(x, y) - 9, np.abs(z) - 9)
+    rest = np.maximum(np.maximum(np.abs(x - 50) - 9, np.abs(y) - 12), np.abs(z) - 12)
+    strang = np.maximum(np.hypot(y, z) - 1.6, np.abs(x - 25) - 22)
+    film = np.maximum(np.maximum(np.hypot(x, y) - 10.4, np.abs(z) - 5), x)          # auf der abgewandten Seite
+    f = kern.abstand(np.min([fest, rest, strang, film], 0).astype(np.float32), 1.0)
+    g = haut.augen_saeubern(f, fest.astype(np.float32), 1.0)
+    assert label(f < 0)[1] == label(g < 0)[1] == 1
+    da = (film < 0) & (fest > 0.3)
+    assert (g[da] < 0).mean() < 0.35 < 0.9 < (f[da] < 0).mean()

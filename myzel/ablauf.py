@@ -9,7 +9,7 @@ import numpy as np
 from . import ansicht, feinform, nachweis, umlage
 from .aufgabe import Aufgabe, lade_netz
 from .kerben import kerbwachstum
-from .lauf import VOREINSTELLUNG, endform, lauf
+from .lauf import VOREINSTELLUNG, lauf
 
 # raster: Faktor auf alle Gitterweiten, danach Rundenzahlen
 STUFEN = dict(
@@ -81,7 +81,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     r = lauf(norm, melde=melde, merken=merken, **grob)
     B, f, _ = feinform.feinform(norm, r, melde=melde, merken=merken, **{k: fein[k] for k in ("h", "ziele", "schritte")})
     phase("Oberfläche straken", 0.57)
-    z = feinform.nachstraken(B, endform(B, f, voll["h_form"], 5.0, 0), melde=melde)
+    z = feinform.nachstraken(B, feinform.feine_endform(B, f, voll["h_form"], 5.0, 0, melde), melde=melde)
     zeige = lambda g: vorschau(np.maximum(np.asarray(g, np.float32), -umlage.bohrungen(B, g.shape, z[3], float(z[4]))), z[3], float(z[4]), B)  # noqa: E731
     z = umlage.anbinden(B, z, melde=melde)
     zeige(z[0])
