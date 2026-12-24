@@ -208,6 +208,13 @@ def probe(args):
         except BaseException:
             traceback.print_exc(file=log)
             traceback.print_exc()
+            try:
+                sag("Stand der Seite: " + str(js("""JSON.stringify({ort: location.origin + location.pathname, schluessel: location.hash.length, bereit: document.readyState,
+                    meldung: document.querySelector('#meldung')?.textContent, webgl2: !!document.createElement('canvas').getContext('webgl2'),
+                    webgl: !!document.createElement('canvas').getContext('webgl'), myzel: typeof window.myzel, text: document.body?.innerText.slice(0, 300), browser: navigator.userAgent})""")))
+            except Exception:
+                traceback.print_exc(file=log)
+            bild("fehler", 3)
             f._frage = lambda: True
             schliesse()
     f.laufe(ablauf)

@@ -16,10 +16,10 @@ def main(programm, ausgepackt, ziel):
             if q.suffix in (".dll", ".exe"):
                 Path(f"{q}:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
     p, t0 = subprocess.Popen([programm, "fenstertest", str(ziel)]), time.time()
-    offen = ["dialog", "rechnet"]
+    offen = ["dialog", "rechnet", "fehler"]
     while p.poll() is None and time.time() - t0 < 300:
-        if offen and (ziel / f"{offen[0]}.bereit").exists():
-            n = offen.pop(0)
+        for n in [n for n in offen if (ziel / f"{n}.bereit").exists()]:
+            offen.remove(n)
             time.sleep(1)
             try:
                 from PIL import ImageGrab
