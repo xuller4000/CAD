@@ -1,4 +1,5 @@
 import { Ansicht, kantig, zerlege } from './ansicht.js';
+import { Aufbau, ERKLAERT } from './aufbau.js';
 
 const $ = s => document.querySelector(s), schluessel = location.hash.slice(1) || sessionStorage.getItem('myzel') || '';
 sessionStorage.setItem('myzel', schluessel);
@@ -35,7 +36,7 @@ const sicher = f => async (...a) => { document.body.classList.add('arbeitet'); t
 const S = { start: null, name: null, P: null, schritt: 'bauraum', wahl: null, meldungen: [], ergebnis: null, lauf: null, zeig: { bauraum: true, lasten: true } };
 const SCHRITTE = [['bauraum', 'Bauraum'], ['anschluesse', 'Anschlüsse'], ['lasten', 'Lasten'], ['werkstoff', 'Werkstoff'], ['rechnen', 'Rechnen'], ['ergebnis', 'Ergebnis']];
 const BLAU = [.0, .44, .89], ORANGE = [.96, .39, .0], GRAU = [.60, .62, .66], METALL = [.70, .73, .78];
-let A;
+let A, B;
 
 /* ---------- Eingabebausteine ---------- */
 function feld(o, k, einheit, wie = {}) {
@@ -186,39 +187,42 @@ const dauer = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 
 function laufseite() {
   const L = S.lauf, u = 2 * Math.PI * 74;
   return [el('h2', null, 'Myzel wächst'), svg(`<svg class="ring" viewBox="0 0 168 168"><circle class="g" cx="84" cy="84" r="74"/><circle class="v" id="ring" cx="84" cy="84" r="74" stroke-dasharray="${u}" stroke-dashoffset="${u * (1 - L.anteil)}"/><text x="84" y="93" id="prozent">${Math.round(100 * L.anteil)} %</text><text x="84" y="114" id="zeit">${dauer(L.t)}</text></svg>`),
-    el('p.mitte', { id: 'phase' }, L.phase || 'Rechenkern startet'), el('h3', null, 'Protokoll'), el('pre', { id: 'text' }, L.text.slice(-300).join('\n')), el('button.knopf.rot.breit', { style: 'margin-top:14px', onclick: sicher(() => hol('stopp', {})) }, 'Abbrechen')];
+    el('p.mitte', { id: 'phase' }, L.phase || 'Rechenkern startet'), el('p.klein.mitte', { id: 'warum' }, ERKLAERT[L.phase] || ''),
+    el('div.gruppe', { id: 'stand', hidden: !B.liste.length }, zeile('Masse jetzt', el('b', { id: 'masse' }, masse()))), el('h3', null, 'Protokoll'), el('pre', { id: 'text' }, L.text.slice(-300).join('\n')), el('button.knopf.rot.breit', { style: 'margin-top:14px', onclick: sicher(() => hol('stopp', {})) }, 'Abbrechen')];
 }
+const masse = () => { const b = B.liste.at(-1); return b ? `${fest(b.masse / 1000, 3)} kg` : ''; };
 const starten = sicher(async () => { await speichern(); if (fehler().length) return geh('rechnen'); await hol('rechnen', {}); S.ergebnis = null; verfolge(); geh('rechnen'); });
-function verfolge() { if (S.lauf?.zustand == 'rechnet') return; S.lauf = { projekt: S.name, zustand: 'rechnet', n: 0, anteil: 0, t: 0, text: [], bild: 0 }; horch(S.lauf); }
+function verfolge() { if (S.lauf?.zustand == 'rechnet') return; S.lauf = { projekt: S.name, zustand: 'rechnet', n: 0, anteil: 0, t: 0, text: [] }; B.leere(); B.live = true; horch(S.lauf); }
 async function horch(L) {
   let aus = 0;
   while (S.lauf === L) {
     try {
-      const r = await hol(`stand?ab=${L.n}`); aus = 0; L.n = r.n; L.projekt = r.projekt; let bild = 0;
-      for (const z of r.zeilen) { if (z.t != null) L.t = z.t; if (z.phase) { L.phase = z.phase; L.anteil = Math.max(L.anteil, z.anteil); } if (z.text) L.text.push(z.text); if (z.vorschau) bild = z.vorschau; if (z.fehler) L.fehler = z.fehler; }
+      const r = await hol(`stand?ab=${L.n}`); aus = 0; L.n = r.n; L.projekt = r.projekt; const bilder = [];
+      for (const z of r.zeilen) { if (z.t != null) L.t = z.t; if (z.phase) { L.phase = z.phase; L.anteil = Math.max(L.anteil, z.anteil); } if (z.text) L.text.push(z.text); if (z.vorschau?.nr) bilder.push({ ...z.vorschau, t: z.t }); if (z.fehler) L.fehler = z.fehler; }
       if (r.zeilen.length < 500) L.zustand = r.zustand;
       if (S.name == L.projekt && L.zustand == 'rechnet') {
-        if ($('#ring')) { $('#ring').style.strokeDashoffset = 2 * Math.PI * 74 * (1 - L.anteil); $('#prozent').textContent = `${Math.round(100 * L.anteil)} %`; $('#zeit').textContent = dauer(L.t); $('#phase').textContent = L.phase || 'Rechenkern startet'; const p = $('#text'), unten = p.scrollTop + p.clientHeight > p.scrollHeight - 20; if (r.zeilen.length) { p.textContent = L.text.slice(-300).join('\n'); if (unten) p.scrollTop = 1e9; } }
-        if (bild > L.bild) { L.bild = bild; try { A.netz('form', await hol('vorschau'), { farbe: METALL }); szene(); } catch { /* beim nächsten Mal */ } }
+        if ($('#ring')) { $('#ring').style.strokeDashoffset = 2 * Math.PI * 74 * (1 - L.anteil); $('#prozent').textContent = `${Math.round(100 * L.anteil)} %`; $('#zeit').textContent = dauer(L.t); $('#phase').textContent = L.phase || 'Rechenkern startet'; $('#warum').textContent = ERKLAERT[L.phase] || ''; const p = $('#text'), unten = p.scrollTop + p.clientHeight > p.scrollHeight - 20; if (r.zeilen.length) { p.textContent = L.text.slice(-300).join('\n'); if (unten) p.scrollTop = 1e9; } }
       }
+      if (S.name == L.projekt && bilder.length) { if (B.dazu(bilder)) szene(); if ($('#masse')) { $('#masse').textContent = masse(); $('#stand').hidden = false; } }
       if (L.zustand != 'rechnet') { fertig(L); return; }
     } catch (e) { if (++aus == 5) melde(e.message); }
-    await new Promise(f => setTimeout(f, 700));
+    await new Promise(f => setTimeout(f, 350));
   }
 }
 async function fertig(L) {
   if (S.name != L.projekt) return melde(L.zustand == 'fertig' ? `${L.projekt}: Rechnung fertig.` : `${L.projekt}: ${L.fehler || 'abgebrochen'}`);
   if (L.zustand == 'fertig') { S.ergebnis = (await hol('ergebnis')).ergebnis; await ergebnisLaden(); geh('ergebnis'); }
-  else { A.setze('form', null); geh('rechnen'); if (L.zustand == 'fehler') melde(L.fehler); }
+  else { B.leere(); A.setze('form', null); geh('rechnen'); if (L.zustand == 'fehler') melde(L.fehler); }
 }
 async function ergebnisLaden() { A.setze('form', null); if (!S.ergebnis) return; A.smax = S.ergebnis.grenze; const d = await hol('ergebnisnetz'); A.netz('spannung', d, { farbe: METALL }); const { s, ...o } = d; A.netz('form', o, { farbe: METALL }); S.zeig.spannung ??= true; }
 
 /* ---------- 3D ---------- */
 function szene() {
   if (!S.P) return;
-  const in3 = S.schritt, rechnet = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name, fertigTeil = !!S.ergebnis && in3 == 'ergebnis', form = fertigTeil || (rechnet && in3 == 'rechnen' && A.teile.has('form'));
-  A.zeige('raum', !form); A.zeige('hauch', form && S.zeig.bauraum && !fertigTeil); A.zeige('kanten', S.zeig.bauraum && !fertigTeil);
-  A.zeige('form', form && !(fertigTeil && S.zeig.spannung)); A.zeige('spannung', fertigTeil && S.zeig.spannung);
+  const in3 = S.schritt, rechnet = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name, fertigTeil = !!S.ergebnis && in3 == 'ergebnis', waechst = rechnet && in3 == 'rechnen', leiste = B.liste.length > 0 && (waechst || (fertigTeil && !!S.zeig.aufbau)), form = fertigTeil || leiste;
+  B.sichtbar(leiste, waechst); rand(); if (leiste && (B.live || !A.teile.has('bau'))) B.zeige(B.live ? B.liste.length - 1 : Math.max(0, B.i)); A.zeige('bau', leiste); A.zeige('weg', leiste && B.farbig);
+  A.zeige('raum', !form); A.zeige('hauch', form && S.zeig.bauraum && (!fertigTeil || leiste)); A.zeige('kanten', S.zeig.bauraum && (!fertigTeil || leiste));
+  A.zeige('form', fertigTeil && !leiste && !S.zeig.spannung); A.zeige('spannung', fertigTeil && !leiste && S.zeig.spannung);
   const an = auf().anschluesse, zyl = a => Ansicht.zylinder(a.mitte, einheit(a.achse), a.radius * .985, a.laenge * 1.02, a.halblaenge ? { l: a.halblaenge, d: a.richtung } : null), z = S.zeig.lasten && !fertigTeil;
   A.koerper('lager', z ? an.filter(a => a.typ == 'lager').map(zyl) : [], BLAU, .92); A.koerper('last', z ? an.filter(a => a.typ == 'last').map(zyl) : [], ORANGE, .92);
   const offen = in3 == 'anschluesse' ? S.P.bohrungen.filter(b => !anschlussZu(b) || anschlussZu(b).typ == 'frei') : [];
@@ -235,15 +239,16 @@ function szene() {
   if (!fertigTeil) { const [lo, hi] = A.box, o = lo.map((x, k) => x - .06 * g), farb = [[.90, .25, .22], [.20, .65, .30], [.10, .45, .90]]; [0, 1, 2].forEach(k => { const e = [0, 0, 0]; e[k] = 1; A.koerper('achse' + k, [Ansicht.pfeil(o, o.map((x, i) => x + .11 * g * e[i]), .0028 * g)], farb[k]); schild.push({ p: o.map((x, i) => x + .135 * g * e[i]), text: 'XYZ'[k], art: 'achse' }); }); } else [0, 1, 2].forEach(k => A.setze('achse' + k, null));
   A.beschrifte(schild);
   A.waehlbar = in3 == 'anschluesse' ? S.P.bohrungen : [];
-  $('#skala').hidden = !(fertigTeil && S.zeig.spannung); if (fertigTeil) $('#skala').replaceChildren(el('i'), el('div', null, ...[1, .75, .5, .25, 0].map(q => el('span', null, `${zahl(q * S.ergebnis.grenze, 0)}${q == 1 ? ' MPa' : ''}`))));
-  blickMalen();
+  $('#skala').hidden = !(fertigTeil && !leiste && S.zeig.spannung); if (fertigTeil) $('#skala').replaceChildren(el('i'), el('div', null, ...[1, .75, .5, .25, 0].map(q => el('span', null, `${zahl(q * S.ergebnis.grenze, 0)}${q == 1 ? ' MPa' : ''}`))));
+  blickMalen(leiste);
 }
 const einheit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
-function blickMalen() {
+function blickMalen(leiste) {
   const fertigTeil = S.schritt == 'ergebnis' && S.ergebnis, k = (t, an, f) => el('button', { 'aria-pressed': an == null ? null : String(an), onclick: f }, t);
-  $('#blick').replaceChildren(...['X', 'Y', 'Z'].map(r => k(r, null, () => A.richtung(r))), k('Schräg', null, () => A.richtung('iso')), k('Einpassen', null, () => A.mitte()), fertigTeil ? k('Spannung', !!S.zeig.spannung, () => { S.zeig.spannung = !S.zeig.spannung; szene(); }) : k('Bauraum', S.zeig.bauraum, () => { S.zeig.bauraum = !S.zeig.bauraum; szene(); }));
+  $('#blick').replaceChildren(...[...['X', 'Y', 'Z'].map(r => k(r, null, () => A.richtung(r))), k('Schräg', null, () => A.richtung('iso')), k('Einpassen', null, () => A.mitte()), leiste && k('Änderungen', B.farbig, () => { B.faerbe(!B.farbig); szene(); }), fertigTeil && B.liste.length > 0 && k('Aufbau', !!S.zeig.aufbau, () => { S.zeig.aufbau = !S.zeig.aufbau; if (S.zeig.aufbau) B.i = -1; szene(); if (S.zeig.aufbau) B.spiele(); }),
+    fertigTeil && !leiste ? k('Spannung', !!S.zeig.spannung, () => { S.zeig.spannung = !S.zeig.spannung; szene(); }) : k('Bauraum', S.zeig.bauraum, () => { S.zeig.bauraum = !S.zeig.bauraum; szene(); })].filter(Boolean));
 }
-function rand() { const schmal = innerWidth <= 760; A.rand = schmal ? { l: 0, r: 0, o: 110, u: innerHeight * .52 } : { l: S.P ? 400 : 0, r: 20, o: 70, u: 70 }; A.neu(); }
+function rand() { const schmal = innerWidth <= 760; A.rand = schmal ? { l: 0, r: 0, o: 158, u: innerHeight * .52 + (S.P && !B.kasten.hidden ? 100 : 8) } : { l: S.P ? 400 : 0, r: 20, o: 70, u: S.P && !B.kasten.hidden ? 150 : 70 }; A.neu(); }
 
 /* ---------- Rahmen ---------- */
 function schritteMalen() {
@@ -263,13 +268,13 @@ function aufmachen(d) {
   let v = 0; for (let i = 0; i < I.length; i += 3) { const [a, b, c] = [I[i] * 3, I[i + 1] * 3, I[i + 2] * 3]; v += V[a] * (V[b + 1] * V[c + 2] - V[b + 2] * V[c + 1]) - V[a + 1] * (V[b] * V[c + 2] - V[b + 2] * V[c]) + V[a + 2] * (V[b] * V[c + 1] - V[b + 1] * V[c]); }
   S.volumen = Math.abs(v) / 6;
   A.setze('raum', { P: h.P, Q: h.Q, farbe: [.80, .84, .90], deckt: .30 }); A.setze('hauch', { P: h.P, Q: h.Q, farbe: [.72, .75, .80], deckt: .10 }); A.setze('kanten', { P: h.L, Q: h.L, farbe: [.45, .48, .54], deckt: .55, linien: true });
-  A.einpassen(V); A.richtung('iso'); rand();
-  if (d.rechnet) verfolge();
+  A.einpassen(V); A.richtung('iso'); B.leere(); rand();
+  if (d.rechnet) verfolge(); else if (S.ergebnis) hol('verlauf').then(r => { if (S.name == d.name && !B.liste.length) { B.dazu(r.bilder); szene(); } }).catch(() => 0);
   if (S.ergebnis) sicher(async () => { await ergebnisLaden(); szene(); })();
   geh(d.rechnet ? 'rechnen' : S.ergebnis ? 'ergebnis' : 'bauraum');
 }
 async function heim() {
-  if (S.P) await speichern(); S.P = S.name = null; document.body.classList.add('leer'); $('.marke span').textContent = 'Myzel'; document.title = 'Myzel'; $('#skala').hidden = true;
+  if (S.P) await speichern(); S.P = S.name = null; B.leere(); B.sichtbar(false); document.body.classList.add('leer'); $('.marke span').textContent = 'Myzel'; document.title = 'Myzel'; $('#skala').hidden = true;
   for (const k of [...A.teile.keys()]) A.setze(k, null); A.beschrifte([]); A.waehlbar = [];
   S.start = await hol('start');
   $('#projekte').replaceChildren(...(S.start.projekte.length ? [el('h3', null, 'Projekte'), el('div.gruppe', null, S.start.projekte.map(p => el('button.zeile.wahl', { onclick: sicher(async () => aufmachen(await hol('oeffnen', { name: p.name }))) }, el('span', null, p.name, el('small', null, new Date(p.zeit * 1000).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))), p.masse && el('b', null, `${fest(p.masse, 3)} kg`))))] : []));
@@ -278,6 +283,8 @@ const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test
 
 (async () => {
   try { A = new Ansicht($('#bild'), $('#schilder')); } catch (e) { return melde(e.message); }
+  B = new Aufbau($('#aufbau'), A, nr => hol(`bild?nr=${nr}`), () => 0);
+  addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
   A.klick = i => { if (i < 0 || S.schritt != 'anschluesse') return; S.wahl = i; male(); szene(); $('.zeile.an')?.scrollIntoView({ block: 'nearest' }); };
   $('#heim').onclick = sicher(heim); $('#beispiel').onclick = sicher(async () => aufmachen(await hol('beispiel', {})));
   $('#datei').onchange = e => { laden(e.target.files[0]); e.target.value = ''; };
@@ -288,5 +295,5 @@ const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test
   setInterval(() => hol('puls', {}).catch(() => 0), 60000);
   await sicher(heim)();
   if (S.start?.rechnet) aufmachen(await hol('oeffnen', { name: S.start.rechnet }));
-  window.myzel = { S, A };
+  window.myzel = { S, A, B };
 })();

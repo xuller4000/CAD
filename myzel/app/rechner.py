@@ -1,17 +1,15 @@
-"""Der Rechenlauf als eigener Prozess: schreibt Fortschritt als JSON-Zeilen nach fortschritt.jsonl und die Form von unterwegs in vorschau.json."""
-import base64
+"""Der Rechenlauf als eigener Prozess: schreibt Fortschritt als JSON-Zeilen nach fortschritt.jsonl und die Bilder vom Wachsen nach verlauf/."""
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
 
 import numpy as np
 
-
-def b64(a, typ):
-    return base64.b64encode(np.ascontiguousarray(a, typ).tobytes()).decode()
+from .zeichner import Zeichner, b64
 
 
 def netz_json(V, F, s=None):
@@ -38,8 +36,8 @@ def haut_mit_spannung(bild):
 
 
 def main(pfad, ordner, name, stufe, anteil):
-    from .. import ablauf, flaeche
-    ordner, t0, letzte = Path(ordner), time.time(), [0.0]
+    from .. import ablauf
+    ordner, t0, schritt = Path(ordner), time.time(), [""]
     ordner.mkdir(parents=True, exist_ok=True)
     # Eigene Dateien statt der Standardausgabe: die gibt es im Windows-Programm ohne Konsole nicht
     roh = open(ordner / "fortschritt.jsonl", "w", encoding="utf-8", buffering=1)
@@ -49,10 +47,11 @@ def main(pfad, ordner, name, stufe, anteil):
             os.dup2(log.fileno(), fd)                           # auch, was Bibliotheken ausgeben
         except OSError:
             pass
-    nr = [0]
+    schloss = threading.Lock()                                  # Rechnung und Zeichner schreiben beide
 
     def sag(**k):
-        roh.write(json.dumps({"t": round(time.time() - t0, 1), **k}, ensure_ascii=False) + "\n")
+        with schloss:
+            roh.write(json.dumps({"t": round(time.time() - t0, 1), **k}, ensure_ascii=False) + "\n")
 
     def ablegen(datei, inhalt):
         tmp = ordner / (datei + ".neu")
@@ -64,27 +63,21 @@ def main(pfad, ordner, name, stufe, anteil):
             except PermissionError:
                 time.sleep(0.05)
 
-    def vorschau(f, o, h, A):
-        if time.time() - letzte[0] < 1.5:
-            return
-        letzte[0] = time.time()
-        s = max(1, int(round((np.prod(f.shape) / 1.2e6)**(1 / 3))))
-        f = np.asarray(f, np.float32)[::s, ::s, ::s]
-        if not (f < 0).any() or not (f > 0).any():
-            return
-        V, F = flaeche.dreiecke(np.clip(f, -4 * h * s, 4 * h * s), o, h * s, groesste=False)
-        nr[0] += 1
-        ablegen("vorschau.json", dict(nr=nr[0], **netz_json(A.global_(V), F)))
-        sag(vorschau=nr[0])
-
     def melde(s):
         sag(text=str(s))
+
+    def phase(name, anteil):
+        schritt[0] = name
+        sag(phase=name, anteil=round(float(anteil), 3))
+    zeichner = Zeichner(ordner / "verlauf", sag)
     try:
-        b, bild = ablauf.rechne(pfad, ordner, name, stufe, anteil, melde=melde, phase=lambda n, a: sag(phase=n, anteil=round(float(a), 3)), vorschau=vorschau)
+        b, bild = ablauf.rechne(pfad, ordner, name, stufe, anteil, melde=melde, phase=phase,
+                                vorschau=lambda f, o, h, A: zeichner.zeige(f, o, h, A, schritt[0]))
         from ..aufgabe import Aufgabe
         A = Aufgabe(pfad, 50.0)
         V, F, s = haut_mit_spannung(bild)
         ablegen("ergebnisnetz.json", netz_json(A.global_(V), F, s))
+        zeichner.fertig()
         sag(fertig=True, bestanden=b["bestanden"])
         return 0
     except Exception as e:

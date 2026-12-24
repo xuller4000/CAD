@@ -100,6 +100,7 @@ def lauf(pfad, melde=print, merken=None, **kw):
                                merken=lambda it, net, sp, f: M("anpassung", A, f))
     haut.vorbereiten(A)
     f, _ = form(A, n, mit_loch=False)
+    M("keimung", A, f)
     if P["masse"]:
         netzfeld = np.clip(0.5 - f / A.h, 0, 1)
         r = optimiere(A, 0.15 + 0.45 * x + 0.55 * netzfeld, P["masse"], P["p99"], P["r_filter"], (P["optimum"], 0), melde=melde,

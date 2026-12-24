@@ -74,7 +74,7 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
         f = vereinfachen(B, f, vm, sigma, P["steg"], P["kehle"], melde)
         f = haut.straken(f, o, B.h, P["straken"], melde=melde)
         f = _anbinden(B, haut.mindestdicke(_ab(f, B.h), B.h, 2.6))
-        f, _, st, vm = haut.formen(B, f, sigma, P["schritte"], statik=st, melde=melde, merken=merken)
+        f, _, st, vm = haut.formen(B, f, sigma, P["schritte"], statik=st, melde=melde, merken=merken and (lambda it, g, vm: merken("form", B, g)))
         c = nachgiebigkeit(B, f, st)
         if gut and not 0 < c < 1.2 * gut[2]:                    # beim Vereinfachen ist ein tragender Strang verloren gegangen
             melde(f"Formrunde {runde + 1} verworfen, Nachgiebigkeit {c:.0f} statt {gut[2]:.0f}")

@@ -36,7 +36,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 
 ## Oberfläche
 
-`app/server.py` ist ein kleiner Webserver, der nur auf 127.0.0.1 hört und jede Anfrage mit einem Sitzungsschlüssel prüft. Die Seite liegt in `app/web`, ohne Fremdbibliotheken. Jeder Rechenlauf ist ein eigener Prozess (`app/rechner.py`), Abbrechen beendet ihn sofort. Projekte liegen unter `~/Myzel`. `app/erkennen.py` findet Bohrungen, Langlöcher und offene Nuten im Bauraum, `app/pruefung.py` prüft die Eingaben, darunter ob die Lager das Teil überhaupt halten.
+`app/server.py` ist ein kleiner Webserver, der nur auf 127.0.0.1 hört und jede Anfrage mit einem Sitzungsschlüssel prüft. Die Seite liegt in `app/web`, ohne Fremdbibliotheken. Jeder Rechenlauf ist ein eigener Prozess (`app/rechner.py`), Abbrechen beendet ihn sofort. Nebenher zeichnet `app/zeichner.py` in einem eigenen Faden jede neue Form nach `ergebnis/verlauf`: je Punkt, wie weit die Fläche seit dem vorigen Bild gewandert ist, dazu die Haut weggefallener Stränge und die Gramm dazu und weg. `app/web/aufbau.js` zeigt das live und spielt es später ab. Projekte liegen unter `~/Myzel`. `app/erkennen.py` findet Bohrungen, Langlöcher und offene Nuten im Bauraum, `app/pruefung.py` prüft die Eingaben, darunter ob die Lager das Teil überhaupt halten.
 
 ## Fertiges Programm bauen
 

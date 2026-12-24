@@ -32,7 +32,7 @@ python -m myzel
 2. **Anschlüsse**: Bohrung anklicken, Lager (drehbar oder fest eingespannt), Last oder frei wählen.
 3. **Lasten**: Kraft und Moment eintragen, bei Bedarf mehrere Lastfälle.
 4. **Werkstoff** wählen oder eigene Werte eingeben, dazu die zulässige Spannung.
-5. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit.
+5. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
 6. **Ergebnis**: Masse, Spannungen, Verschiebung und die Dateien (STEP, STL, INP für CalculiX, 3D-Bericht).
 
 Gerechnet wird statisch und linear-elastisch. Ermüdung, Knicken und Gießbarkeit prüft Myzel nicht, der Nachweis für ein echtes Bauteil gehört in fachkundige Hände.

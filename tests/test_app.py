@@ -1,5 +1,7 @@
 """Oberfläche: Bohrungserkennung, Eingabeprüfung, Server, Maßstab."""
+import base64
 import copy
+import gzip
 import json
 import threading
 import urllib.error
@@ -10,7 +12,7 @@ import numpy as np
 import pytest
 
 from myzel import ablauf
-from myzel.app import erkennen, pruefung, server
+from myzel.app import erkennen, pruefung, server, zeichner
 from myzel.aufgabe import Aufgabe
 
 ORDNER = Path(__file__).parents[1] / "myzel" / "aufgaben"
@@ -121,3 +123,81 @@ def test_massstab(tmp_path):
     assert np.isclose(ablauf.volumen(B.tri) * B.werkstoff["rho"], ablauf.volumen(A.tri) * A.werkstoff["rho"])
     X = np.random.default_rng(0).normal(size=(5, 3)) * 50
     assert np.allclose(B.global_([B.lokal(x) for x in X]), X)
+
+
+def test_veraltet_nur_bei_echter_aenderung():
+    d = copy.deepcopy(KRAGARM)
+    d["lasten"][0]["moment"] = [0, 0, 0]
+    d["werkstoff"]["sicherheit"] = None
+    e = copy.deepcopy(KRAGARM)
+    e["lasten"][0].pop("moment", None)
+    e["werkstoff"].pop("sicherheit", None)
+    assert server._inhalt(d) == server._inhalt(e)
+    d["lasten"][0]["moment"][1] = 5
+    assert server._inhalt(d) != server._inhalt(e)
+
+
+class _Lage:
+    """Verschoben und auf das Doppelte vergrößert, wie eine Aufgabe mit Maßstab 2."""
+    m, werkstoff = 2.0, dict(rho=7.85e-6)
+
+    def global_(self, X):
+        return np.asarray(X) * self.m + 100
+
+
+def _kugeln(h, *kugeln, o=(-20, -20, -20), L=60):
+    X = np.stack(np.meshgrid(*[o[k] + h * np.arange(int(L / h)) for k in range(3)], indexing="ij"), -1)
+    return np.min([np.linalg.norm(X - m, axis=-1) - r for m, r in kugeln], 0).astype(np.float32), np.array(o, float), h
+
+
+def _bild(ordner, nr):
+    return json.loads(gzip.decompress((ordner / f"{nr}.json.gz").read_bytes()))
+
+
+def _punkte(t):
+    return np.frombuffer(base64.b64decode(t["p"]), "<u2").reshape(-1, 3) * t["s"] + t["o"]
+
+
+def test_zeichner(tmp_path):
+    """Kugel wächst von 10 auf 11 mm, eine zweite verschwindet ganz, und das auch noch auf anderem Raster."""
+    zeilen, A = [], _Lage()
+    z = zeichner.Zeichner(tmp_path, lambda **k: zeilen.append(k["vorschau"]), pause=0)
+
+    def zeige(f, was):
+        n = len(zeilen)
+        z.zeige(*f, A, was)
+        for _ in range(500):
+            if len(zeilen) > n:
+                break
+            z.faden.join(0.02)
+    V = lambda r: 4 / 3 * np.pi * r**3 * 7.85e-3  # noqa: E731
+    zeige(_kugeln(1.0, ((0, 0, 0), 10), ((25, 0, 0), 6)), "eins")
+    zeige(_kugeln(0.8, ((0, 0, 0), 11), o=(-20.3, -20.1, -19.7)), "zwei")
+    zeige(_kugeln(0.8, ((0, 0, 0), 11), o=(-20.3, -20.1, -19.7)), "nichts geschehen")
+    zeige(_kugeln(0.8, ((0, 0, 0), 10.5), o=(-20.3, -20.1, -19.7)), "drei")
+    z.fertig()
+    assert not z.faden.is_alive() and [q["nr"] for q in zeilen] == [1, 2, 3] and [q["was"] for q in zeilen] == ["eins", "zwei", "drei"]
+    a, b, c = zeilen
+    assert a["plus"] is None and abs(a["masse"] / (V(10) + V(6)) - 1) < 0.02
+    assert abs(b["plus"] / (V(11) - V(10)) - 1) < 0.08 and abs(b["minus"] / V(6) - 1) < 0.08
+    assert abs(b["masse"] - (a["masse"] + b["plus"] - b["minus"])) < 0.02 * a["masse"]
+    assert c["plus"] < 0.02 * c["minus"] and abs(c["minus"] / (V(11) - V(10.5)) - 1) < 0.08
+    # Punkte sitzen in Bauteillage, die Wanderung ist in echten Millimetern vermerkt: 1 mm mal Maßstab 2
+    b = _bild(tmp_path, 2)
+    d = np.frombuffer(base64.b64decode(b["neu"]["d"]), "i1") / 127 * b["dm"]
+    assert np.allclose(np.linalg.norm(_punkte(b["neu"]) - 100, axis=1), 22, atol=0.1) and np.allclose(d, 2, atol=0.25)
+    assert np.allclose(np.linalg.norm(_punkte(b["weg"]) - 100 - [50, 0, 0], axis=1), 12, atol=0.15)
+    c = _bild(tmp_path, 3)
+    d = np.frombuffer(base64.b64decode(c["neu"]["d"]), "i1") / 127 * c["dm"]
+    assert np.allclose(d, -1, atol=0.2) and "weg" not in c
+
+
+def test_zeichner_haelt_nie_auf(tmp_path):
+    """Schnelle Folge: zeige kehrt sofort zurück, der letzte Stand kommt immer, ein kaputtes Bild schadet nicht."""
+    zeilen, A = [], _Lage()
+    z = zeichner.Zeichner(tmp_path, lambda **k: zeilen.append(k["vorschau"]), pause=0.05)
+    z.zeige(np.zeros((4, 4, 4)), (0, 0), 1.0, A, "kaputt")
+    for r in np.linspace(8, 12, 30):
+        z.zeige(*_kugeln(2.0, ((0, 0, 0), r)), A, f"{r:.2f}")
+    z.fertig()
+    assert zeilen[-1]["was"] == "12.00" and [q["nr"] for q in zeilen] == list(range(1, len(zeilen) + 1))

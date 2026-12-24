@@ -70,18 +70,22 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         ende = dict(naehrboden=0.05, keimung=0.08, anpassung=0.10, optimum=0.21, haut=0.37, fein=0.45).get(stufe_, 0.56)
         phase(titel, a + (ende - a) * (1 - 0.93**zaehler[stufe_]))
         if stufe_ == "naehrboden":
-            f = 0.5 * float(np.max(f)) - np.asarray(f, np.float32)
-        if stufe_ != "keimung" and np.shape(f) == tuple(A.n):
+            f = (0.5 - np.asarray(f, np.float32) / float(np.max(f))) * 8 * A.h    # Dichte steil in Abstand übersetzt: Masse gleich der gezeigten Form
+        if np.shape(f) == tuple(A.n):
             vorschau(np.maximum(np.asarray(f, np.float32), -A.f_loch), A.g0 + A.h / 2, A.h, A)
     r = lauf(norm, melde=melde, merken=merken, **grob)
-    B, f, _ = feinform.feinform(norm, r, melde=melde, merken=lambda *a: merken("form", r["auf"], None), **{k: fein[k] for k in ("h", "ziele", "schritte")})
+    B, f, _ = feinform.feinform(norm, r, melde=melde, merken=merken, **{k: fein[k] for k in ("h", "ziele", "schritte")})
     phase("Oberfläche straken", 0.57)
     z = feinform.nachstraken(B, endform(B, f, voll["h_form"], 5.0, 0), melde=melde)
     zeige = lambda g: vorschau(np.maximum(np.asarray(g, np.float32), -umlage.bohrungen(B, g.shape, z[3], float(z[4]))), z[3], float(z[4]), B)  # noqa: E731
     z = umlage.anbinden(B, z, melde=melde)
     zeige(z[0])
     phase("Kerben ausheilen", 0.60)
-    g, kerben, _ = kerbwachstum(B, *z, fein["kerbziel"], fein["kerbrunden"], ordner=str(ordner / "ccx"), melde=melde)
+    
+    def kerbe(i, g):
+        phase("Kerben ausheilen", 0.60 + 0.10 * i / max(1, fein["kerbrunden"]))
+        zeige(g)
+    g, kerben, _ = kerbwachstum(B, *z, fein["kerbziel"], fein["kerbrunden"], ordner=str(ordner / "ccx"), melde=melde, merken=kerbe)
     zeige(g)
     np.savez_compressed(ordner / f"{name}_feld.npz", g=np.clip(g, -20, 20).astype(np.float16), loch=z[1].astype(np.float16), bau=z[2].astype(np.float16), o=z[3], h=z[4])
     verlauf = []

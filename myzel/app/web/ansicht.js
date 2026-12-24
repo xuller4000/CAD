@@ -4,14 +4,14 @@ const vec2 r2=vec2(-152.94239396,59.28637943),g2=vec2(4.27729857,2.82956604),b2=
 t=clamp(t,0.,1.);vec4 v=vec4(1,t,t*t,t*t*t);vec2 w=v.zw*v.z;return vec3(dot(v,r)+dot(w,r2),dot(v,g)+dot(w,g2),dot(v,b)+dot(w,b2));}`;
 const ECKE = `#version 300 es
 layout(location=0) in vec3 a;layout(location=1) in vec3 q;layout(location=2) in float s;
-uniform mat3 R;uniform vec3 M;uniform vec4 z;uniform float tiefe;out vec3 m;out float t;
-void main(){vec3 v=R*(a-M);m=R*q;t=s;gl_Position=vec4((v.xy+z.zw)*z.xy,-v.z*tiefe,1.);}`;
+uniform mat3 R;uniform vec3 M;uniform vec4 z;uniform float tiefe,zurueck;out vec3 m;out float t;
+void main(){vec3 v=R*(a-(dot(q,q)>0.?normalize(q):q)*s*zurueck-M);m=R*q;t=s;gl_Position=vec4((v.xy+z.zw)*z.xy,-v.z*tiefe,1.);}`;
 const PIXEL = `#version 300 es
-precision highp float;in vec3 m;in float t;uniform vec4 c;uniform float smax,licht;out vec4 o;${FARBE}
+precision highp float;in vec3 m;in float t;uniform vec4 c;uniform float smax,licht,wander,glut;out vec4 o;${FARBE}
 void main(){if(licht<.5){o=c;return;}
 vec3 n=normalize(m);if(!gl_FrontFacing)n=-n;
 float d=max(dot(n,normalize(vec3(.35,.55,.85))),0.),e=max(dot(n,normalize(vec3(-.8,-.1,.45))),0.),h=.5+.5*n.y,f=pow(1.-max(n.z,0.),3.);
-vec3 g=smax>0.?k(t/smax):c.rgb;o=vec4(g*(.30+.16*h+.52*d+.16*e)+vec3(.10)*f+vec3(.16)*pow(max(dot(n,normalize(vec3(.2,.35,1.))),0.),48.),c.a);}`;
+vec3 g=smax>0.?k(t/smax):c.rgb;if(wander>0.)g=mix(g,t>0.?vec3(.13,.74,.36):vec3(.98,.20,.30),glut*smoothstep(.03,.25,abs(t)/wander));o=vec4(g*(.30+.16*h+.52*d+.16*e)+vec3(.10)*f+vec3(.16)*pow(max(dot(n,normalize(vec3(.2,.35,1.))),0.),48.),c.a);}`;
 
 export const zerlege = (s, T) => new T(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer);
 
@@ -63,12 +63,12 @@ function drehkoerper(p, a, profil, n = 48, s0 = 0, zug = null) {
 export class Ansicht {
   constructor(c, schilder) {
     this.c = c; this.schilder = schilder; this.teile = new Map(); this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; this.M = [0, 0, 0]; this.g = 100; this.zoom = 1; this.s = [0, 0]; this.namen = []; this.waehlbar = [];
-    this.smax = 0; this.rand = { l: 0, r: 0, o: 0, u: 0 };
+    this.smax = 0; this.zurueck = 0; this.glut = 1; this.rand = { l: 0, r: 0, o: 0, u: 0 };
     const gl = this.gl = c.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false });
     if (!gl) throw new Error('Dieser Browser zeigt kein WebGL2. Bitte Chrome, Edge, Firefox oder Safari ab Version 15 nehmen.');
     const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
     const p = this.p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, ECKE)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, PIXEL)); gl.linkProgram(p);
-    this.U = Object.fromEntries(['R', 'M', 'z', 'tiefe', 'c', 'smax', 'licht'].map(k => [k, gl.getUniformLocation(p, k)]));
+    this.U = Object.fromEntries(['R', 'M', 'z', 'tiefe', 'c', 'smax', 'licht', 'zurueck', 'wander', 'glut'].map(k => [k, gl.getUniformLocation(p, k)]));
     this.dreh(-.6, 0); this.dreh(0, -1.0);
     this.maus(); new ResizeObserver(() => this.neu()).observe(c);
   }
@@ -82,12 +82,27 @@ export class Ansicht {
       lege(t.P, 0, 3); lege(t.Q, 1, 3); lege(t.S, 2, 1);
       if (t.I) { const b = gl.createBuffer(); puffer.push(b); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, t.I, gl.STATIC_DRAW); }
       gl.bindVertexArray(null);
-      this.teile.set(name, { vao, puffer, n: t.I ? t.I.length : t.P.length / 3, indiziert: !!t.I, spannung: !!t.S, farbe: t.farbe, deckt: t.deckt ?? 1, linien: t.linien, sichtbar: t.sichtbar ?? true });
+      this.teile.set(name, { vao, puffer, n: t.I ? t.I.length : t.P.length / 3, indiziert: !!t.I, spannung: !!t.S && !t.wander, wander: t.wander || 0, farbe: t.farbe, deckt: t.deckt ?? 1, linien: t.linien, sichtbar: t.sichtbar ?? true });
     }
     this.neu();
   }
   zeige(name, an) { const t = this.teile.get(name); if (t) { t.sichtbar = an; this.neu(); } }
   netz(name, d, wie) { const P = zerlege(d.p, Float32Array), I = zerlege(d.i, Uint32Array); this.setze(name, { P, I, Q: normalen(P, I), S: d.s ? zerlege(d.s, Float32Array) : null, ...wie }); return { P, I }; }
+  // Bild vom Wachsen: 'bau' ist die Form, eingefärbt nach Wanderung seit dem vorigen Bild, 'weg' die Haut dessen, was ganz wegfiel
+  wuchs(d) {
+    this.setze('bau', { ...d.neu, S: d.neu.S || null, wander: d.neu.S ? d.dm : 0, farbe: [.74, .77, .81] });
+    this.setze('weg', d.weg ? { ...d.weg, farbe: [.98, .20, .30], deckt: .5 } : null);
+  }
+  static entpacke(d) {
+    const haut = (h) => {
+      if (!h) return null;
+      const u = zerlege(h.p, Uint16Array), I = zerlege(h.i, Uint32Array), P = new Float32Array(u.length); for (let i = 0; i < u.length; i++) P[i] = h.o[i % 3] + h.s * u[i];
+      let S = null; if (h.d) { const w = zerlege(h.d, Int8Array); S = new Float32Array(w.length); for (let i = 0; i < w.length; i++) S[i] = w[i] / 127 * d.dm; }
+      return { P, I, S, Q: normalen(P, I) };
+    };
+    return { dm: d.dm, neu: haut(d.neu), weg: haut(d.weg) };
+  }
+  deckung(name, x) { const t = this.teile.get(name); if (t) t.deckt = x; }
   koerper(name, liste, farbe, deckt = 1) {
     if (!liste.length) return this.setze(name, null);
     const V = [], I = []; for (const k of liste) { const o = V.length / 3; for (const x of k.V) V.push(x); for (const i of k.I) I.push(i + o); }
@@ -149,7 +164,7 @@ export class Ansicht {
     if (c.width != W || c.height != H) { c.width = W; c.height = H; }
     const m = this.masse(); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(this.p); gl.enable(gl.DEPTH_TEST);
     gl.uniformMatrix3fv(U.R, false, this.R); gl.uniform3fv(U.M, this.M); gl.uniform4f(U.z, m.x, m.y, m.ox, m.oy); gl.uniform1f(U.tiefe, 1 / (2.2 * this.g));
-    const male = t => { gl.uniform4f(U.c, ...t.farbe, t.deckt); gl.uniform1f(U.smax, t.spannung ? this.smax : 0); gl.uniform1f(U.licht, t.linien ? 0 : 1); gl.bindVertexArray(t.vao); const a = t.linien ? gl.LINES : gl.TRIANGLES; t.indiziert ? gl.drawElements(a, t.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(a, 0, t.n); };
+    const male = t => { gl.uniform1f(U.zurueck, t.wander ? this.zurueck : 0); gl.uniform1f(U.wander, t.wander); gl.uniform1f(U.glut, this.glut); gl.uniform4f(U.c, ...t.farbe, t.deckt); gl.uniform1f(U.smax, t.spannung ? this.smax : 0); gl.uniform1f(U.licht, t.linien ? 0 : 1); gl.bindVertexArray(t.vao); const a = t.linien ? gl.LINES : gl.TRIANGLES; t.indiziert ? gl.drawElements(a, t.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(a, 0, t.n); };
     const T = [...this.teile.values()].filter(t => t.sichtbar);
     gl.disable(gl.BLEND); gl.depthMask(true); T.filter(t => t.deckt >= 1).forEach(male);
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);

@@ -1,4 +1,5 @@
 """python -m myzel selbsttest [ordner]: prüft auf diesem Rechner Kern, Löser, Server und einen ganzen Rechenlauf wie aus der Oberfläche."""
+import gzip
 import json
 import sys
 import tempfile
@@ -48,7 +49,7 @@ def _pruefe(args):
             raise SystemExit("FEHLER: Server lässt fremde Anfragen durch")
         except urllib.error.HTTPError as e:
             assert e.code == 403
-        for f in ("", "app.js", "ansicht.js", "app.css", "zeichen.svg"):
+        for f in ("", "app.js", "ansicht.js", "aufbau.js", "app.css", "zeichen.svg"):
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(basis + f, timeout=20) as a:
                 assert len(a.read()) > 300, f
         d = hol("beispiel", {})
@@ -79,6 +80,11 @@ def _pruefe(args):
         assert endungen == {".step", ".stl", ".inp", ".html"}, endungen
         assert 0.3 < e["masse"] < 1.5 and e["nachweis"][-1]["max"] < 2 * e["grenze"], (e["masse"], e["nachweis"][-1]["max"])
         assert json.loads(hol("ergebnisnetz", roh=True))["s"]
+        w = hol("verlauf")["bilder"]
+        assert len(w) == bilder and [b["nr"] for b in w] == list(range(1, bilder + 1)) and w[-1]["plus"] is not None, w[-3:]
+        fertig = e["masse"] * 1e3
+        assert abs(w[-1]["masse"] / fertig - 1) < 0.03 and all(0.2 < b["masse"] / fertig < 2 for b in w), [b["masse"] for b in w]
+        assert json.loads(gzip.decompress(hol(f"bild?nr={bilder}", roh=True)))["neu"]["d"]
         for q in e["dateien"]:
             assert len(hol("datei?name=" + urllib.parse.quote(q["name"]), roh=True)) == q["groesse"] > 1000
         # die geschriebene STEP muss sich wieder öffnen lassen und dieselbe Masse haben

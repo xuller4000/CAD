@@ -208,6 +208,14 @@ class Werkstatt:
         z = l.zeilen[ab:ab + 500]
         return dict(zustand=l.ende or "rechnet", zeilen=z, n=ab + len(z), projekt=l.projekt)
 
+    def bilder(self):
+        """Alle Bilder vom Wachsen des offenen Projekts: Nummer, Zeit, Schritt, Masse, dazu, weg."""
+        f = self.pfad() / "ergebnis" / "fortschritt.jsonl"
+        if not f.is_file():
+            return []
+        zeilen = (json.loads(z) for z in f.read_text(encoding="utf-8").splitlines() if '"vorschau": {' in z and z.endswith("}"))
+        return [dict(z["vorschau"], t=z["t"]) for z in zeilen]
+
     def ergebnis(self):
         o = self.pfad() / "ergebnis"
         if not (o / "bauteil.json").is_file() or not (o / "ergebnisnetz.json").is_file():
@@ -216,8 +224,15 @@ class Werkstatt:
         b["dateien"] = [dict(name=q.name, groesse=q.stat().st_size) for q in sorted(o.iterdir()) if q.suffix in (".step", ".stl", ".inp", ".html") and q.is_file()]
         b["ordner"] = str(o)
         gerechnet, jetzt = (json.loads((o.parent / n).read_text(encoding="utf-8")) for n in ("aufgabe.json", "projekt.json"))
-        b["veraltet"] = gerechnet != jetzt["aufgabe"]
+        b["veraltet"] = _inhalt(gerechnet) != _inhalt(jetzt["aufgabe"])
         return b
+
+
+def _inhalt(d):
+    """Aufgabe ohne Angaben, die nichts bewirken: leere Werte und Null-Momente ergänzt die Oberfläche schon beim Ansehen."""
+    if isinstance(d, dict):
+        return {k: _inhalt(v) for k, v in d.items() if v is not None and not (k == "moment" and not any(v))}
+    return [_inhalt(v) for v in d] if isinstance(d, list) else d
 
 
 def zeige_ordner(p):
@@ -277,7 +292,12 @@ def mach_server(ordner=None, port=0):
                                                  kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None))
                 if a == "stand":
                     return self._sende(200, W.stand(max(0, int(q.get("ab", 0)))))
-                if a in ("vorschau", "ergebnisnetz"):
+                if a == "verlauf":
+                    return self._sende(200, dict(bilder=W.bilder()))
+                if a == "bild":
+                    f = W.pfad() / "ergebnis" / "verlauf" / f"{int(q['nr'])}.json.gz"
+                    return self._sende(200, f.read_bytes(), Content_Encoding="gzip") if f.is_file() else self._sende(404, dict(fehler="Das Bild gibt es nicht."))
+                if a == "ergebnisnetz":
                     f = W.pfad() / "ergebnis" / f"{a}.json"
                     return self._sende(200, f.read_bytes()) if f.is_file() else self._sende(404, dict(fehler="noch nichts da"))
                 if a == "ergebnis":
