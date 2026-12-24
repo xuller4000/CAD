@@ -255,9 +255,6 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         return not lose_augen(auf, g, o, h, bau, voxel)[0]
 
     V, zp = auf.verfahren, None
-    rund = getattr(V, "rund", 1.0)                              # gewachsene Kehlen behält auch der nächste Durchgang
-    if np.ndim(rund) and any(a not in (1, b) for a, b in zip(rund.shape, g.shape)):
-        rund = 1.0
     if P["dicke"]:
         P["dicke"] = V.dicke(P["dicke"])
 
@@ -266,7 +263,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if dick:                                                # nur einmal am Anfang: in jeder Runde kerbt es die Stellen wieder ein, die gerade ausheilen
             g = haut.mindestdicke(kern.abstand(g, h), h, V.dicke(1.6))
         if not V.frei:
-            g = V.formen(g, h, frei, fest, zp, rund)
+            g = V.formen(g, h, frei, fest, zp)
         return kern.abstand(_groesstes(g), h)
     zp = V.teilung(g, h)                                        # die Teilung der Form bleibt ab hier, wo sie ist
     i, letzte, lam, luft = 0, P["runden"] - 1, 0.0, 0.0
@@ -318,10 +315,6 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         fehlt = float(np.log(smax / ((P["ziel"] - luft) * grenze)))
         # Wo es örtlich schon heiß ist, bleibt das Material, auch wenn es der Spitze anderswo nichts nützt
         heiss = nd.maximum_filter(_aufs_gitter(g.shape, o, h, e.X, e.s, True), 2 * int(np.ceil(P["netz"] / h)) + 1)[nah] / grenze
-        if V.zwang == "zug" and smax > grenze:                  # Das Auffüllen der Säulen macht Gabeln in der Draufsicht enger. Wo es dort zu heiß wird, wächst der Kehlradius
-            zu_heiss = nd.maximum_filter((_aufs_gitter(g.shape, o, h, e.X, e.s, True) > grenze).astype(np.float32), 2 * int(np.ceil(7.0 / h)) + 1).max(V.achse, keepdims=True)
-            rund = np.minimum(rund * (1 + 0.5 * nd.gaussian_filter(np.repeat(zu_heiss, 3, V.achse), 2.0 / h).max(V.achse, keepdims=True)), 6.0)
-            V.rund = rund
         schonen = np.clip((0.95 - heiss) / 0.15, 0, 1)
         brauch = np.clip(fehlt, -0.02, max(P["senken"], 0.3 * fehlt))   # weit weg vom Ziel größere Schritte
         ruhe *= np.clip(1 + 2 * (fehlt - 0.1), 1, 2)

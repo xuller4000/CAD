@@ -123,9 +123,8 @@ class Verfahren:
 
     # --- Formzwang -------------------------------------------------------------------------------------------------------------------
 
-    def formen(self, g, h, grenze, fest=None, zp=None, rund=1.0):
-        """Form so weit auffüllen, dass sie sich fertigen lässt. grenze: Bauraum (innen negativ), fest: Pflichtmaterial, zp: vorgegebene Teilungsfläche,
-        rund: Vielfaches des Kehlradius, auch als Feld (längs der Achse gleich)."""
+    def formen(self, g, h, grenze, fest=None, zp=None):
+        """Form so weit auffüllen, dass sie sich fertigen lässt. grenze: Bauraum (innen negativ), fest: Pflichtmaterial, zp: vorgegebene Teilungsfläche."""
         if self.frei:
             return g
         g = np.asarray(g, np.float32)
@@ -134,7 +133,7 @@ class Verfahren:
         g = hohlraeume_zu(g, h)
         if self.zwang == "zug" and self.achse is not None:
             g = entformbar(g, h, self.achse, self.tan, grenze, zp)
-            g = kehlen(g, h, self.achse, self.kehle(3.0) * rund, int(6 * np.max(rund)))    # je Durchgang wandert die Ecke höchstens einen halben Millimeter
+            g = kehlen(g, h, self.achse, self.kehle(3.0))
         elif self.zwang == "rundum":
             g = zugaenglich(g)
         else:
