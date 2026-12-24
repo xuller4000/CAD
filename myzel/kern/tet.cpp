@@ -185,6 +185,84 @@ EXPORT double mz_tet_spitze(int64_t ne, const int64_t *T, const double *X, int64
     return S;
 }
 
+// Geometrische Steifigkeit je Element unter der Spannung aus u: Integral grad N_a . sigma . grad N_b, je Raumrichtung gleich.
+// Ge: ne x 55, oberes Dreieck der 10 x 10 Matrix zeilenweise.
+EXPORT void mz_tet_geo(int64_t ne, const int64_t *T, const double *X, const double *u, double lam, double mu, double *Ge) {
+    teile(ne, [&](int64_t a0, int64_t b0) {
+        for (int64_t e = a0; e < b0; e++) {
+            const int64_t *t = T + 10 * e;
+            double *K = Ge + 55 * e;
+            std::fill(K, K + 55, 0.0);
+            for (int g = 0; g < 4; g++) {
+                double D[10][3], G[3][3] = {}, s[3][3], w = ableitung(X, t, g, D) / 24;
+                for (int a = 0; a < 10; a++) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) G[i][j] += u[3 * t[a] + i] * D[a][j];
+                double p = lam * (G[0][0] + G[1][1] + G[2][2]);
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) s[i][j] = mu * (G[i][j] + G[j][i]) + (i == j ? p : 0);
+                for (int a = 0, z = 0; a < 10; a++) {
+                    double v[3];
+                    for (int j = 0; j < 3; j++) v[j] = w * (D[a][0] * s[0][j] + D[a][1] * s[1][j] + D[a][2] * s[2][j]);
+                    for (int b = a; b < 10; b++) K[z++] += v[0] * D[b][0] + v[1] * D[b][1] + v[2] * D[b][2];
+                }
+            }
+        }
+    });
+}
+
+// y = Kg x mit den Elementmatrizen aus mz_tet_geo, x und y: nk x 3
+EXPORT void mz_tet_geomal(int64_t ne, const int64_t *T, int64_t nk, const double *Ge, const double *x, double *y) {
+    std::fill(y, y + 3 * nk, 0.0);
+    std::vector<double> F(30 * ne);
+    teile(ne, [&](int64_t a0, int64_t b0) {
+        for (int64_t e = a0; e < b0; e++) {
+            const int64_t *t = T + 10 * e;
+            const double *K = Ge + 55 * e;
+            double *f = &F[30 * e];
+            std::fill(f, f + 30, 0.0);
+            for (int a = 0, z = 0; a < 10; a++) for (int b = a; b < 10; b++, z++) for (int i = 0; i < 3; i++) {
+                f[3 * a + i] += K[z] * x[3 * t[b] + i];
+                if (b > a) f[3 * b + i] += K[z] * x[3 * t[a] + i];
+            }
+        }
+    });
+    for (int64_t e = 0; e < ne; e++) for (int a = 0; a < 10; a++) for (int i = 0; i < 3; i++) y[3 * T[10 * e + a] + i] += F[30 * e + 3 * a + i];
+}
+
+// Zum Knickgefälle, eta_ij = Summe phi_k,i phi_k,j: f (nk x 3) = Ableitung von Integral sigma(u) : eta nach u, dichte (nk) = sigma : eta je Knoten
+EXPORT void mz_tet_knick(int64_t ne, const int64_t *T, const double *X, int64_t nk, const double *u, const double *phi, double lam, double mu, double *f, double *dichte) {
+    std::fill(f, f + 3 * nk, 0.0); std::fill(dichte, dichte + nk, 0.0);
+    std::vector<double> F(30 * ne, 0.0), E(10 * ne);
+    teile(ne, [&](int64_t a0, int64_t b0) {
+        const double c = 1 / (A - B), d = -B / (A - B);
+        for (int64_t e = a0; e < b0; e++) {
+            const int64_t *t = T + 10 * e;
+            double q[4], *z = &E[10 * e];
+            for (int g = 0; g < 4; g++) {
+                double D[10][3], G[3][3] = {}, P[3][3] = {}, h[3][3] = {}, w = ableitung(X, t, g, D) / 24;
+                for (int a = 0; a < 10; a++) for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) { G[i][j] += u[3 * t[a] + i] * D[a][j]; P[i][j] += phi[3 * t[a] + i] * D[a][j]; }
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) h[i][j] += P[k][i] * P[k][j];
+                double p = lam * (G[0][0] + G[1][1] + G[2][2]), sp = lam * (h[0][0] + h[1][1] + h[2][2]);
+                q[g] = 0;
+                for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) q[g] += (mu * (G[i][j] + G[j][i]) + (i == j ? p : 0)) * h[i][j];
+                for (int a = 0; a < 10; a++) for (int i = 0; i < 3; i++) {
+                    double v = sp * D[a][i];
+                    for (int j = 0; j < 3; j++) v += 2 * mu * h[i][j] * D[a][j];
+                    F[30 * e + 3 * a + i] += w * v;
+                }
+            }
+            double m = q[0] + q[1] + q[2] + q[3];
+            for (int a = 0; a < 4; a++) z[a] = c * q[a] + d * m;
+            for (int a = 0; a < 6; a++) z[4 + a] = 0.5 * (z[KN[a][0]] + z[KN[a][1]]);
+        }
+    });
+    std::vector<int32_t> n(nk, 0);
+    for (int64_t e = 0; e < ne; e++) for (int a = 0; a < 10; a++) {
+        int64_t k = T[10 * e + a];
+        n[k]++; dichte[k] += E[10 * e + a];
+        for (int i = 0; i < 3; i++) f[3 * k + i] += F[30 * e + 3 * a + i];
+    }
+    for (int64_t k = 0; k < nk; k++) if (n[k]) dichte[k] /= n[k];
+}
+
 // Je Element kleinste Jacobi-Determinante an Ecken und Integrationspunkten (bezogen aufs gerade Element) und Volumen
 EXPORT void mz_tet_guete(int64_t ne, const int64_t *T, const double *X, double *klein, double *vol) {
     teile(ne, [&](int64_t a0, int64_t b0) {

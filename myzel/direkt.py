@@ -24,6 +24,9 @@ lib.mz_tet_matrix.argtypes = [_i, _p, _p, _i, _p, _i, _p, _i, ct.c_double, ct.c_
 lib.mz_tet_spitze.restype = ct.c_double
 lib.mz_tet_spitze.argtypes = [_i, _p, _p, _i, _p, _p] + [ct.c_double] * 4 + [_p]
 lib.mz_tet_spannung.argtypes = [_i, _p, _p, _i, _p, ct.c_double, ct.c_double, _p]
+lib.mz_tet_geo.argtypes = [_i, _p, _p, _p, ct.c_double, ct.c_double, _p]
+lib.mz_tet_geomal.argtypes = [_i, _p, _i, _p, _p, _p]
+lib.mz_tet_knick.argtypes = [_i, _p, _p, _i, _p, _p, ct.c_double, ct.c_double, _p, _p]
 if hasattr(lib, "ap_zerlege"):
     lib.ap_zerlege.restype = _p
     lib.ap_zerlege.argtypes = [ct.c_int, _p, _p, _p]
@@ -126,12 +129,16 @@ class System:
         dreht = [a for a in lager if getattr(a, "dreht", True)]
         self.m = m = 6 + len(dreht)                             # Unbekannte: Bewegung des Lastpunkts, je Drehlager ein Winkel
         starr, weich = [], []
+        self.haengt = []                                        # (Knoten, Bezugspunkt, Drehachse oder None, erste Unbekannte, Federn oder None), für das Knicken
 
-        def dazu(k, r, sitz):
+        def dazu(k, r, sitz, p_, achse=None, erste=None):
+            f = knotenflaeche(X, T, k) * sitz if sitz else None
             if sitz:
-                weich.append((k, r, knotenflaeche(X, T, k) * sitz))
+                weich.append((k, r, f))
             else:
                 starr.append((k, r))
+            if erste is not None:
+                self.haengt.append((k, r, np.asarray(p_, float), achse, erste, f))
         for a in lager:
             k = np.unique(satz[a.name])
             if not len(k):
@@ -139,7 +146,7 @@ class System:
             r = np.zeros((len(k), 3, m))
             if a in dreht:
                 r[:, :, 6 + dreht.index(a)] = _hebel(X[k] - a.p) @ a.a
-            dazu(k, r, getattr(a, "sitz", None))
+            dazu(k, r, getattr(a, "sitz", None), a.p, a.a, 6 + dreht.index(a) if a in dreht else None)
         nach = {a.name: getattr(a, "sitz", None) or 0 for a in auf.anschluesse if hasattr(a, "name")}
         for q in sorted({nach.get(n, 0) for n in an}):
             k = np.unique(np.concatenate([satz[n] for n in an if nach.get(n, 0) == q]))
@@ -147,7 +154,7 @@ class System:
                 raise RuntimeError(f"Lastfläche {an}: keine Netzknoten gefunden")
             r = np.zeros((len(k), 3, m))
             r[:, :, :3], r[:, :, 3:6] = np.eye(3), _hebel(X[k] - p)
-            dazu(k, r, q)
+            dazu(k, r, q, p, None, 3)
         nr, R, vergeben, z = np.zeros(len(X), np.int64), [np.zeros((0, 3, m))], np.zeros(len(X), bool), 0
         for k, r in starr:
             neu = ~vergeben[k]
@@ -182,7 +189,7 @@ class System:
                 K.data[dg[3 * i + c]] += f
                 KR[3 * i + c] -= f[:, None] * r[:, c]
             S += np.einsum("n,ncm,ncq->mq", f, r, r)
-        self.K = K
+        self.K, self.KR = K, KR
         self.lo = Zerlegung(K, oben=True, gross=True)
         self.Y = self.lo.solve(-KR)
         self.rest = K @ self.Y + K.T @ self.Y - K.diagonal()[:, None] * self.Y + KR
