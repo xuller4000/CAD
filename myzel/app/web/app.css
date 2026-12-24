@@ -112,6 +112,6 @@ pre{font:11.5px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:19
 #projekte{margin-top:26px;text-align:left}
 #meldung{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);max-width:min(560px,90vw);padding:12px 20px;border-radius:16px;background:var(--text);color:var(--grund);font-weight:500;box-shadow:var(--schatten);z-index:9}
 body.arbeitet{cursor:progress}body.arbeitet #ablage strong:after{content:" …"}
-@media(max-width:1080px){nav button{padding:7px 10px}nav i{margin-left:5px}.marke span{display:none}#blick button{padding:7px 6px;font-size:12.5px;letter-spacing:-.012em}#wann{display:none}}
+@media(max-width:1080px){nav button{padding:7px 10px}nav i{margin-left:5px}.marke span{display:none}#blick button{padding:7px 4.5px;font-size:12px;letter-spacing:-.015em}#wann{display:none}}
 @media(max-width:760px){#aufbau{left:8px;right:8px;bottom:calc(52% + 8px)}#wann{display:none}.zeitleiste #blick{bottom:auto}header{height:104px;flex-wrap:wrap;align-content:center;gap:6px;padding:6px 12px}nav{order:3;width:100%;overflow-x:auto}#tafel{left:0;right:0;width:auto;top:auto;bottom:0;max-height:52%;border-radius:22px 22px 0 0}#blick{bottom:auto;top:112px;right:10px;max-width:calc(100% - 20px)}#skala{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
