@@ -264,10 +264,10 @@ class Verfahren:
             if v.get("kammer"):
                 mass = sorted(np.ptp(netz.vertices, axis=0) * m)
                 klein, gross = sorted(v["kammer"]), sorted(v["kammer_gross"])
-                passt = all(a <= b for a, b in zip(mass, klein))
+                hinein = all(a <= b for a, b in zip(mass, klein))
                 geht = all(a <= b for a, b in zip(mass, gross))
-                sag("Baukammer", " x ".join(de(q, 0) for q in mass[::-1]) + " mm", "bis " + " x ".join(de(q, 0) for q in (klein if passt else gross)[::-1]) + " mm", geht,
-                    "" if passt else "Braucht eine große Anlage." if geht else "Passt in keine übliche Anlage, das Teil müsste geteilt werden.")
+                sag("Baukammer", " x ".join(de(q, 0) for q in mass[::-1]) + " mm", "bis " + " x ".join(de(q, 0) for q in (klein if hinein else gross)[::-1]) + " mm", geht,
+                    "" if hinein else "Braucht eine große Anlage." if geht else "Passt in keine übliche Anlage, das Teil müsste geteilt werden.")
         if self.name.startswith("fraesen") and netz is not None:
             kasten = float(np.prod(np.ptp(netz.vertices, axis=0)))
             sag("Zerspanung", f"{de(100 * (1 - abs(netz.volume) / kasten), 0)} % vom Block", "", None, f"Rohblock {de(kasten * auf.werkstoff['rho'], 2)} kg.")

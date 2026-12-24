@@ -183,3 +183,31 @@ def test_formschraege_wird_am_netz_erkannt():
         for k in (schraeg, gerade):
             k.vertices = k.vertices @ dreh.T
         assert F._steil(teil, schraeg, achse, 2.0, naht, o, 1.0) < 0.02 and F._steil(teil, gerade, achse, 2.0, naht, o, 1.0) > 0.4
+
+
+@pytest.mark.parametrize("name", list(F.VERFAHREN))
+def test_pruefbericht_je_verfahren(name, tmp_path):
+    """Der Bericht über das fertige Teil muss für jedes Verfahren durchlaufen, mit üblichem und mit unüblichem Werkstoff."""
+    from myzel.aufgabe import Aufgabe
+    netz = trimesh.creation.box((60, 40, 20))
+    netz.export(tmp_path / "b.stl")
+    lager = dict(name="A", typ="lager", mitte=[-20, 0, 0], achse=[0, 0, 1], radius=5, laenge=20, wand=3)
+    berichte = []
+    for ueblich in (name, "anderes"):
+        d = dict(name="t", bauraum="b.stl", werkstoff=dict(name="Probe", gruppe="al", verfahren=[ueblich], E=70000, nu=0.33, rho=2.7e-6, Rp=200, Rm=300, sigma_zul=100), fertigung=dict(verfahren=name, zug="z"),
+                 lasten=[dict(name="F", punkt=[25, 0, 0], kraft=[0, 0, 100], an=["B"])], anschluesse=[lager, {**lager, "name": "B", "typ": "last", "mitte": [20, 0, 0]}, {**lager, "name": "Q", "typ": "frei", "mitte": [0, 0, 0], "achse": [0, 1, 0], "radius": 3, "laenge": 40}])
+        (tmp_path / "a.json").write_text(json.dumps(d))
+        A = Aufgabe(tmp_path / "a.json", 1.5)
+        o = A.g0
+        q = np.abs(A.punkte()) - np.array([28, 18, 8])
+        feld = (np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0)).astype(np.float32)
+        berichte.append(A.verfahren.pruefe(A, feld, o, 1.5, feld, netz))
+    if name == "frei":
+        assert berichte == [None, None]
+        return
+    erster, zweiter = berichte
+    for b in berichte:
+        assert b["verfahren"] == name and len(b["punkte"]) >= 2 and all(p["titel"] and isinstance(p["wert"], str) for p in b["punkte"])
+        json.dumps(b)
+    assert not any(p["titel"] == "Werkstoff" for p in erster["punkte"])
+    assert [p["gut"] for p in zweiter["punkte"] if p["titel"] == "Werkstoff"] == [False] and not zweiter["bestanden"]
