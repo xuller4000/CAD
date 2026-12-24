@@ -228,6 +228,8 @@ class Fenster:
     def belegt(self, stellen):
         if self.mac:
             self.mac.frei = [(float(a), float(b)) for a, b in stellen]
+            print(f"Kopfzeile belegt: {self.mac.frei}", file=sys.stderr)
+            _haupt(self.mac._ampel)
 
     def tippe(self):
         if self.mac:
@@ -238,6 +240,8 @@ class Fenster:
         lief = None
         while True:
             time.sleep(1)
+            if self.mac.kopf:                                   # macOS ordnet die Titelleiste bei manchen Anlässen neu, etwa beim Umschalten auf dunkel
+                _haupt(self.mac._ampel)
             l = self.server.werkstatt.lauf
             if l and not l.ende:
                 lief = l
@@ -345,6 +349,8 @@ def mac_probe(f, js, sag, im_hauptfaden):
     dunkel("NSAppearanceNameDarkAqua")
     time.sleep(0.8)
     pruefe(js("matchMedia('(prefers-color-scheme: dark)').matches"), "Der Dunkelmodus kommt in der Seite nicht an")
+    ampel = warte_auf(lambda: [tuple(n.standardWindowButton_(k).convertRect_toView_(n.standardWindowButton_(k).bounds(), None).origin) for k in (0, 1, 2)])
+    pruefe(all(25 < hoch - y < 60 for _, y in ampel), f"Im Dunkelmodus sitzen die Fensterknöpfe falsch: {ampel}")
     yield "macdunkel"
     dunkel(None)
     vorher = tuple(n.frame().size)

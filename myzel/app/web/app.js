@@ -351,7 +351,7 @@ function daumen() {
   if (S.start?.mac) kopfzeile();
 }
 // Am Mac sind Kopfzeile und Titelleiste eins: wo kein Knopf ist, lässt sich das Fenster ziehen
-let kopf = '';
+let kopf = '', kopfuhr = null;
 window.vollbild = v => { document.body.classList.toggle('voll', v); if (S.P) daumen(); kopfzeile(); };      // ruft das Mac-Fenster: im Vollbild fehlen die drei Knöpfe
 function kopfzeile() { const r = [...document.querySelectorAll('header>*')].map(e => e.getBoundingClientRect()).filter(r => r.width).map(r => [Math.floor(r.left), Math.ceil(r.right)]), t = JSON.stringify(r); if (t != kopf) { kopf = t; hol('kopf', { belegt: r }).catch(() => 0); } }
 let gemalt;
@@ -386,7 +386,7 @@ function aufmachen(d) {
 async function heim() {
   if (S.P) await speichern(); S.P = S.name = null; B.leere(); B.sichtbar(false); document.body.classList.add('leer'); $('.marke span').textContent = 'Myzel'; document.title = 'Myzel'; $('#skala').hidden = true;
   for (const k of [...A.teile.keys()]) A.setze(k, null); A.beschrifte([]); A.waehlbar = [];
-  S.start = await hol('start'); document.body.classList.toggle('mac', !!S.start.mac); if (S.start.mac) setTimeout(kopfzeile);
+  S.start = await hol('start'); document.body.classList.toggle('mac', !!S.start.mac); if (S.start.mac) { kopfzeile(); kopfuhr ??= setInterval(kopfzeile, 700); }
   $('#projekte').replaceChildren(...(S.start.projekte.length ? [el('h3', null, 'Projekte'), el('div.gruppe', null, S.start.projekte.map(p => el('button.zeile.wahl', { onclick: sicher(async () => aufmachen(await hol('oeffnen', { name: p.name }))) }, el('span', { style: 'flex:1;min-width:0' }, p.name, el('small', null, new Date(p.zeit * 1000).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))), p.name == S.start.rechnet ? el('b', null, 'rechnet …') : p.masse && el('b', null, gewicht(p.masse)), pfeil())))] : []));
 }
 // Im eigenen Fenster öffnet Myzel die Dateidialoge des Systems. Die bleiben beliebig lange offen, darum wird nachgefragt statt gewartet
@@ -406,7 +406,7 @@ const laden = sicher(async f => { if (!f) return; if (!/\.(stp|step|stl)$/i.test
   $('#ablage').onkeydown = e => { if (e.key == 'Enter' || e.key == ' ') { e.preventDefault(); $('#datei').click(); } };
   addEventListener('dragover', e => { e.preventDefault(); $('#ablage').classList.add('drauf'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('#ablage').classList.remove('drauf'); });
   addEventListener('drop', e => { e.preventDefault(); $('#ablage').classList.remove('drauf'); laden(e.dataTransfer.files[0]); });
-  $('#tafel').onscroll = rollt; dunkel.addEventListener('change', () => szene());
+  $('#tafel').onscroll = rollt; dunkel.addEventListener('change', () => { szene(); if (S.start?.mac) { kopf = ''; kopfzeile(); } });      // beim Wechsel setzt macOS auch die Fensterknöpfe zurück
   addEventListener('pointerdown', e => {      // ein kurzer Klick soll man sehen: gedrückt bleibt es mindestens 120 ms
     const b = e.button == 0 && e.target.closest?.('button,.knopf,#ablage,.schalter'); if (!b || b.disabled) return; b.classList.add('druck'); const t0 = performance.now(), los = () => { removeEventListener('pointerup', los, true); removeEventListener('pointercancel', los, true); setTimeout(() => b.classList.remove('druck'), Math.max(0, 120 - performance.now() + t0)); };
     addEventListener('pointerup', los, true); addEventListener('pointercancel', los, true);

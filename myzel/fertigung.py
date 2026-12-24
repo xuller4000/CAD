@@ -133,8 +133,10 @@ class Verfahren:
             g = np.minimum(g, fest)
         g = hohlraeume_zu(g, h)
         if self.zwang == "zug" and self.achse is not None:
+            if np.ndim(rund):
+                g = np.where(rund > 1.2, stumpf(g, h, self.achse, 1.5 * self.wand / self.m), g)
             g = entformbar(g, h, self.achse, self.tan, grenze, zp)
-            g = kehlen(g, h, self.achse, self.kehle(3.0) * rund)
+            g = kehlen(g, h, self.achse, self.kehle(3.0) * rund, int(6 * np.max(rund)))    # je Durchgang wandert die Ecke höchstens einen halben Millimeter
         elif self.zwang == "rundum":
             g = zugaenglich(g)
         else:
@@ -388,6 +390,13 @@ def entformbar(g, h, achse, tan=0.0, grenze=None, zp=None):
         c = np.where(z >= zp, c, e)
         f = np.where((f > -haut_) & (b > -haut_ - 1.5 * h), np.minimum(c, np.maximum(f, 0.5 * h)), f)
     return np.moveaxis(f, 0, achse)
+
+
+def stumpf(g, h, achse, t):
+    """Säulen, die längs der Achse dünner als t sind, wegnehmen. In einer Gabel laufen Ober- und Unterseite sonst zu einer Schneide an der
+    Teilung zusammen, und genau diese Schneide trägt die Spitze. Ohne sie endet die Gabel an einer stehenden Wand."""
+    n = max(1, int(round(t / h / 2)))
+    return ndimage.minimum_filter1d(ndimage.maximum_filter1d(np.asarray(g, np.float32), 2 * n + 1, achse, mode="nearest"), 2 * n + 1, achse, mode="nearest")
 
 
 def kehlen(g, h, achse, r, mal=6):

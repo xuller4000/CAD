@@ -135,7 +135,8 @@ details{margin-top:6px}details>summary{color:var(--blauschrift);font-size:13px;f
 .ring .v{stroke:var(--blau);stroke-linecap:round;transition:stroke-dashoffset .9s var(--ruhig);transform:rotate(-90deg);transform-origin:50% 50%}
 .ring text{fill:var(--text);font-size:38px;font-weight:650;letter-spacing:-.035em;text-anchor:middle;font-variant-numeric:tabular-nums}.ring text+text{font-size:12.5px;font-weight:400;fill:var(--leise);letter-spacing:0}
 .mitte{text-align:center}p#phase{color:var(--text);font-weight:600;font-size:15px}
-pre{font:11.5px/1.5 ui-monospace,"SF Mono",SFMono-Regular,Consolas,monospace;max-height:190px;overflow:auto;white-space:pre-wrap;color:var(--leise);background:var(--voll);box-shadow:0 0 0 .5px var(--linie);border-radius:var(--r2);padding:12px 14px;user-select:text;-webkit-user-select:text}
+pre::-webkit-scrollbar{display:none}
+pre{scrollbar-width:none;font:11.5px/1.5 ui-monospace,"SF Mono",SFMono-Regular,Consolas,monospace;max-height:190px;overflow:auto;white-space:pre-wrap;color:var(--leise);background:var(--voll);box-shadow:0 0 0 .5px var(--linie);border-radius:var(--r2);padding:12px 14px;user-select:text;-webkit-user-select:text}
 
 /* Ergebnis */
 .masse{padding:8px 14px 0}.masse strong{display:block;font-size:52px;line-height:1.05;letter-spacing:-.045em;font-weight:700;font-variant-numeric:tabular-nums}.masse strong em{font-style:normal;font-size:22px;letter-spacing:-.02em;font-weight:600;color:var(--leise);margin-left:6px}
