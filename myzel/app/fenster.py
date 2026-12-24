@@ -145,10 +145,15 @@ def probe(args):
     if not wv:
         sag("FEHLER: kein eigenes Fenster möglich")
         return 1
+    sag("Fensterbibliothek geladen")
     s = server.mach_server(ordner / "Projekte")
+    sag("Server bereit")
     threading.Thread(target=s.serve_forever, daemon=True).start()
     raus = []
     f = Fenster(wv, s, lambda: (raus.append(1), s.werkstatt.lauf and s.werkstatt.lauf.stopp()))
+
+    f.w.events.shown += lambda: sag("Fenster sichtbar")
+    f.w.events.loaded += lambda: sag("Seite geladen")
 
     def js(t):
         r = f.w.run_js(t)
@@ -186,9 +191,15 @@ def probe(args):
 
     def ablauf():
         try:
-            warte("!!(window.myzel && myzel.S.start)", "Seite lebt im eigenen Fenster")
+            f.w.events.shown.wait(60)
+            bild("start", 2)
+            warte("!!(window.myzel && myzel.S.start)", "Seite lebt im eigenen Fenster", 120)
             assert js("JSON.stringify(myzel.S.start.eigen)") is True
-            sag("Zeichnet mit " + str(js("(() => { const g = document.querySelector('#bild').getContext('webgl2'), i = g.getExtension('WEBGL_debug_renderer_info'); return JSON.stringify(g.getParameter(i ? i.UNMASKED_RENDERER_WEBGL : g.RENDERER)); })()")))
+            try:
+                warte("!!myzel.A.gl", "3D-Ansicht läuft", 40)
+            except AssertionError:                              # Rechner ohne Grafikkarte: die Oberfläche muss trotzdem ganz bedienbar bleiben
+                sag("OHNE 3D-ANSICHT: dieser Rechner gibt keinen Grafikkontext her")
+            sag("Zeichnet mit " + str(js("(() => { const g = document.querySelector('#bild').getContext('webgl2'), i = g && g.getExtension('WEBGL_debug_renderer_info'); return !g || g.isContextLost() ? JSON.stringify('nichts') : JSON.stringify(g.getParameter(i ? i.UNMASKED_RENDERER_WEBGL : g.RENDERER)); })()")))
             if sys.platform in ("darwin", "win32"):             # der echte Dateidialog: aufgehen lassen und abbrechen
                 js("document.querySelector('#datei').click(); 1")
                 warte(f.dialog.locked, "Dateidialog ist offen", 20)

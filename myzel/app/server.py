@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -423,6 +424,11 @@ def mach_server(ordner=None, port=0):
     class S(ThreadingHTTPServer):
         daemon_threads = True
         allow_reuse_address = os.name != "nt"
+
+        def server_bind(self):
+            """Ohne die Namensauflösung der Vorlage: die fragt das Netzwerk, dauert unter macOS mitunter eine halbe Minute und nützt hier nichts."""
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
     s = S(("127.0.0.1", port), H)
     s.werkstatt, s.token, s.zuletzt, s.fenster = W, token, zuletzt, None
     s.adresse = f"http://127.0.0.1:{s.server_address[1]}/#{token}"

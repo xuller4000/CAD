@@ -16,7 +16,7 @@ def main(programm, ausgepackt, ziel):
             if q.suffix in (".dll", ".exe"):
                 Path(f"{q}:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
     p, t0 = subprocess.Popen([programm, "fenstertest", str(ziel)]), time.time()
-    offen = ["dialog", "rechnet", "fehler"]
+    offen = ["start", "dialog", "rechnet", "fehler"]
     while p.poll() is None and time.time() - t0 < 300:
         for n in [n for n in offen if (ziel / f"{n}.bereit").exists()]:
             offen.remove(n)
@@ -30,6 +30,10 @@ def main(programm, ausgepackt, ziel):
     haengt = p.poll() is None
     if haengt:
         p.kill()
+    if sys.platform == "darwin":                                # fragt macOS nach dem lokalen Netzwerk, steht hier, warum
+        r = subprocess.run(["log", "show", "--last", "4m", "--style", "compact", "--predicate",
+                            '(eventMessage CONTAINS[c] "local network" OR eventMessage CONTAINS[c] "localnetwork") AND (eventMessage CONTAINS[c] "myzel" OR process == "Myzel" OR process == "com.apple.WebKit.Networking")'], capture_output=True, text=True)
+        print("\n".join(z[:400] for z in r.stdout.splitlines()[:40]))
     log = ziel / "fenstertest.log"
     text = log.read_text(encoding="utf-8") if log.exists() else "kein Protokoll"
     sys.stdout.reconfigure(encoding="utf-8")

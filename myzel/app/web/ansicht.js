@@ -61,30 +61,55 @@ function drehkoerper(p, a, profil, n = 48, s0 = 0, zug = null) {
 }
 
 export class Ansicht {
-  constructor(c, schilder) {
-    this.c = c; this.schilder = schilder; this.teile = new Map(); this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; this.M = [0, 0, 0]; this.g = 100; this.zoom = 1; this.s = [0, 0]; this.namen = []; this.waehlbar = [];
+  constructor(c, schilder, ohne = () => 0) {
+    this.ohne = ohne; this.versuch = 0; this.schilder = schilder; this.teile = new Map(); this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; this.M = [0, 0, 0]; this.g = 100; this.zoom = 1; this.s = [0, 0]; this.namen = []; this.waehlbar = [];
     this.smax = 0; this.zurueck = 0; this.glut = 1; this.rand = { l: 0, r: 0, o: 0, u: 0 };
-    const gl = this.gl = c.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false });
-    if (!gl) throw new Error('Dieser Browser zeigt kein WebGL2. Bitte Chrome, Edge, Firefox oder Safari ab Version 15 nehmen.');
+    this.waechter = new ResizeObserver(() => this.neu()); this.nimm(c);
+    this.dreh(-.6, 0); this.dreh(0, -1.0);
+  }
+  // Der Grafikprozess darf jederzeit wegbrechen (Treiber, Ruhezustand, Speicher). Die Netze bleiben darum hier liegen und gehen danach neu auf die Karte
+  nimm(c) {
+    this.c = c; this.maus(); this.waechter.disconnect(); this.waechter.observe(c);
+    c.addEventListener('webglcontextlost', e => { e.preventDefault(); if (c == this.c) { this.gl = null; this.spaeter(); } });
+    c.addEventListener('webglcontextrestored', () => { if (c == this.c && !this.gl) this.starte(); });
+    this.starte();
+  }
+  starte() {
+    clearTimeout(this.uhr); this.gl = null;
+    try { this.gl = this.programm(this.c.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false })); } catch (e) { console.warn('3D-Ansicht:', e.message); }
+    if (!this.gl) return this.spaeter();
+    this.versuch = 0; for (const t of this.teile.values()) this.lade(t); this.neu();
+  }
+  // kommt der Kontext nicht von selbst zurück, hilft nur eine frische Zeichenfläche
+  spaeter() {
+    clearTimeout(this.uhr); if (this.versuch == 4) this.ohne();
+    this.uhr = setTimeout(() => { const n = this.c.cloneNode(); this.c.replaceWith(n); this.nimm(n); }, Math.min(500 * 2 ** this.versuch++, 30000));
+  }
+  programm(gl) {
+    if (!gl) throw new Error('kein WebGL2'); if (gl.isContextLost()) throw new Error('Grafikkontext verloren');
     const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
     const p = this.p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, ECKE)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, PIXEL)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'Programm nicht gebunden');
     this.U = Object.fromEntries(['R', 'M', 'z', 'tiefe', 'c', 'smax', 'licht', 'zurueck', 'wander', 'glut'].map(k => [k, gl.getUniformLocation(p, k)]));
-    this.dreh(-.6, 0); this.dreh(0, -1.0);
-    this.maus(); new ResizeObserver(() => this.neu()).observe(c);
+    return gl;
   }
   // teil: {P, Q, I?, S?, farbe, deckt, linien}
   setze(name, t) {
     const gl = this.gl, alt = this.teile.get(name);
-    if (alt) { gl.deleteVertexArray(alt.vao); alt.puffer.forEach(b => gl.deleteBuffer(b)); this.teile.delete(name); }
+    if (alt) { if (gl && alt.gl == gl) { gl.deleteVertexArray(alt.vao); alt.puffer.forEach(b => gl.deleteBuffer(b)); } this.teile.delete(name); }
     if (t) {
-      const vao = gl.createVertexArray(), puffer = []; gl.bindVertexArray(vao);
-      const lege = (d, i, k) => { if (!d) return; const b = gl.createBuffer(); puffer.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, k, gl.FLOAT, false, 0, 0); };
-      lege(t.P, 0, 3); lege(t.Q, 1, 3); lege(t.S, 2, 1);
-      if (t.I) { const b = gl.createBuffer(); puffer.push(b); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, t.I, gl.STATIC_DRAW); }
-      gl.bindVertexArray(null);
-      this.teile.set(name, { vao, puffer, n: t.I ? t.I.length : t.P.length / 3, indiziert: !!t.I, spannung: !!t.S && !t.wander, wander: t.wander || 0, farbe: t.farbe, deckt: t.deckt ?? 1, linien: t.linien, sichtbar: t.sichtbar ?? true });
+      const neu = { P: t.P, Q: t.Q, S: t.S, I: t.I, n: t.I ? t.I.length : t.P.length / 3, indiziert: !!t.I, spannung: !!t.S && !t.wander, wander: t.wander || 0, farbe: t.farbe, deckt: t.deckt ?? 1, linien: t.linien, sichtbar: t.sichtbar ?? true };
+      this.teile.set(name, neu); this.lade(neu);
     }
     this.neu();
+  }
+  lade(t) {
+    const gl = this.gl; if (!gl) return;
+    const vao = gl.createVertexArray(), puffer = []; gl.bindVertexArray(vao);
+    const lege = (d, i, k) => { if (!d) return; const b = gl.createBuffer(); puffer.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, k, gl.FLOAT, false, 0, 0); };
+    lege(t.P, 0, 3); lege(t.Q, 1, 3); lege(t.S, 2, 1);
+    if (t.I) { const b = gl.createBuffer(); puffer.push(b); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, t.I, gl.STATIC_DRAW); }
+    gl.bindVertexArray(null); Object.assign(t, { vao, puffer, gl });
   }
   zeige(name, an) { const t = this.teile.get(name); if (t) { t.sichtbar = an; this.neu(); } }
   netz(name, d, wie) { const P = zerlege(d.p, Float32Array), I = zerlege(d.i, Uint32Array); this.setze(name, { P, I, Q: normalen(P, I), S: d.s ? zerlege(d.s, Float32Array) : null, ...wie }); return { P, I }; }
@@ -159,8 +184,9 @@ export class Ansicht {
     return best;
   }
   neu() { if (!this.soll) { this.soll = true; requestAnimationFrame(() => this.bild()); } }
-  bild() {
-    this.soll = false; const { gl, c, U } = this, d = Math.min(devicePixelRatio || 1, 2), W = Math.round(c.clientWidth * d), H = Math.round(c.clientHeight * d);
+  bild() { this.soll = false; if (this.gl) this.zeichne(); this.namen.forEach(n => { const [x, y] = this.auf(n.p); n.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; }); }
+  zeichne() {
+    const { gl, c, U } = this, d = Math.min(devicePixelRatio || 1, 2), W = Math.round(c.clientWidth * d), H = Math.round(c.clientHeight * d);
     if (c.width != W || c.height != H) { c.width = W; c.height = H; }
     const m = this.masse(); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(this.p); gl.enable(gl.DEPTH_TEST);
     gl.uniformMatrix3fv(U.R, false, this.R); gl.uniform3fv(U.M, this.M); gl.uniform4f(U.z, m.x, m.y, m.ox, m.oy); gl.uniform1f(U.tiefe, 1 / (2.2 * this.g));
@@ -170,7 +196,6 @@ export class Ansicht {
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     T.filter(t => t.deckt < 1 && !t.linien).forEach(t => { gl.enable(gl.CULL_FACE); for (const s of [gl.FRONT, gl.BACK]) { gl.cullFace(s); male(t); } gl.disable(gl.CULL_FACE); });
     T.filter(t => t.deckt < 1 && t.linien).forEach(male); gl.depthMask(true); gl.bindVertexArray(null);
-    this.namen.forEach(n => { const [x, y] = this.auf(n.p); n.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`; });
   }
   beschrifte(liste) { this.schilder.replaceChildren(); this.namen = liste.map(n => { const el = document.createElement('b'); el.textContent = n.text; el.className = n.art; this.schilder.append(el); return { ...n, el }; }); this.neu(); }
   maus() {
