@@ -26,9 +26,11 @@ def _rechnen(a):
     else:
         from . import ablauf
         b, _ = ablauf.rechne(a.aufgabe, ordner, name, a.stufe, a.anteil, melde=melde)
-    n = b["nachweis"][-1]
+    n, spitze = b["nachweis"][-1], max(x["max"] for x in b["nachweis"])
+    st = int(b["grenze"] < 100 or not b["bestanden"])           # knapp daneben muss man auch sehen
     melde(f"{'BESTANDEN' if b['bestanden'] else 'NICHT BESTANDEN'}: {b['masse']:.3f} kg, P99 {n['p99']:.0f} von {b['grenze']:.0f} MPa, "
-          f"Spitze {n['max']:.0f}{' von %.0f' % b['spitze'] if b['spitze'] else ''} MPa. Ergebnisse in {ordner}")
+          f"Spitze {spitze:.{st}f}{f' von %.{st}f' % b['spitze'] if b['spitze'] else ''} MPa"
+          f"{' an Bohrung ' + b['stelle'] if b.get('stelle') and not b['bestanden'] else ''}. Ergebnisse in {ordner}")
     return 0 if b["bestanden"] else 1
 
 

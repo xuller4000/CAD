@@ -66,6 +66,7 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
     n, st = r["netz"], Statik(B)
     st.nur_nachweis()
     o = B.g0 + B.h / 2
+    gut = None
     for runde, sigma in enumerate(P["ziele"]):
         if runde:
             n, f, _, _ = pruefen.kalte_glieder(B, n, f, vm, st, sigma, zeit=20, melde=melde)
@@ -74,11 +75,41 @@ def feinform(pfad, r, melde=print, merken=None, **kw):
         f = haut.straken(f, o, B.h, P["straken"], melde=melde)
         f = _anbinden(B, haut.mindestdicke(_ab(f, B.h), B.h, 2.6))
         f, _, st, vm = haut.formen(B, f, sigma, P["schritte"], statik=st, melde=melde, merken=merken)
+        c = nachgiebigkeit(B, f, st)
+        if gut and not 0 < c < 1.2 * gut[2]:                    # beim Vereinfachen ist ein tragender Strang verloren gegangen
+            melde(f"Formrunde {runde + 1} verworfen, Nachgiebigkeit {c:.0f} statt {gut[2]:.0f}")
+            f, vm = gut[:2]
+            break
+        gut = f, vm, c
     return B, f, vm
 
 
+def nachgiebigkeit(auf, f, st=None):
+    """Formänderungsarbeit der Form f auf dem Gitter von auf. Steigt sie sprunghaft, ist ein Lastpfad gerissen."""
+    if st is None:
+        st = Statik(auf)
+        st.nur_nachweis()
+    st.rechne(np.clip(0.5 - np.maximum(f, -auf.f_loch) / auf.h, 0, 1) * auf.innen, 1.0, tol=4e-3)
+    return st.arbeit()
+
+
 def nachstraken(auf, z, staerke=2.0, melde=print):
-    """Letzte Glättung in Endauflösung vor der Kerbschleife. z: (g, loch, bau, o, h) aus endform()."""
+    """Letzte Glättung in Endauflösung vor der Kerbschleife, so stark, wie es die Lastpfade vertragen. z: (g, loch, bau, o, h) aus endform()."""
+    def c(g):
+        return nachgiebigkeit(auf, umfuellen(g, (z[3], float(z[4])), (auf.g0 + auf.h / 2, auf.n, auf.h)), st)
+    st = Statik(auf)
+    st.nur_nachweis()
+    vorher = c(z[0])
+    for k in (1.0, 0.5, 0.25):
+        neu = _nachstraken(auf, z, k * staerke, melde)
+        nachher = c(neu[0])
+        if 0 < nachher < 1.1 * vorher:
+            return neu
+        melde(f"Glättung {k * staerke:g} kostet zu viel Steifigkeit, Nachgiebigkeit {nachher:.0f} statt {vorher:.0f}")
+    return (haut.mindestdicke(z[0], z[4], 2.4), *z[1:])
+
+
+def _nachstraken(auf, z, staerke, melde):
     g, loch, bau, o, h = z
     X = nd.Gitter(o, h, g.shape)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0).astype(np.float32)

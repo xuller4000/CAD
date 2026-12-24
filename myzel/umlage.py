@@ -91,8 +91,9 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
             for a, q in zip(auf.anschluesse, alt):
                 k = faktor.get(a.name, 1.0) if isinstance(faktor, dict) else faktor
                 a.sitz = q * k if q and k else None
-                r, zz = a.radial(X)                             # die Lochkante selbst löst erst der CAD-Nachweis auf
-                zaehlt &= np.hypot(np.abs(r - a.R), np.maximum(np.abs(zz) - a.L / 2, 0)) >= (h if a.sitz else 3)
+                r, zz = a.radial(X)                             # die Lochkante selbst löst erst der CAD-Nachweis auf, die Wand zählt beim weichen Sitz mit
+                rand = np.abs(np.abs(zz) - a.L / 2) if a.sitz else np.maximum(np.abs(zz) - a.L / 2, 0)
+                zaehlt &= np.hypot(np.abs(r - a.R), rand) >= (h if a.sitz else 3)
             gew, w0 = zaehlt[T].all(1).astype(float), gewicht
             if callable(gewicht):                               # örtliches Gewicht: Funktion der Knotenlage
                 w0, gewicht = 1.0, np.asarray(gewicht(X), float)
@@ -245,19 +246,24 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
         if not ganz(g):
             melde("Umlagern: ein Auge hängt nur über einen dünnen Hals am Bauteil")
             voxel = {}
-    for i in range(P["runden"]):
+    i, letzte = 0, P["runden"] - 1
+    while True:
         e = spannungen(auf, g, loch, o, h, P["netz"], P["sitze"], grenze, P["p"])
         smax, ort = float(e.s.max()), e.X[e.s.argmax()]
         haelt = smax <= grenze
         verlauf.append(dict(runde=i, masse=e.masse, max=smax, u=e.sitze[0][1], ueber=int((e.s > grenze).sum()), sitze=e.sitze))
-        melde(f"Umlagern {i + 1}/{P['runden']}: {e.masse:.3f} kg, Spitze {smax:.0f} von {grenze:.0f} MPa bei {np.round(ort).astype(int).tolist()}, "
+        melde(f"Umlagern {i + 1}/{letzte + 1}: {e.masse:.3f} kg, Spitze {smax:.0f} von {grenze:.0f} MPa bei {np.round(ort).astype(int).tolist()}, "
               f"{verlauf[-1]['ueber']} Knoten darüber ({time.time() - t0:.0f} s)")
         if merken:
             merken(i, g, e)
         wert = (haelt, -e.masse if haelt else -smax)
         if beste is None or wert > beste[0]:
             beste = wert, g.copy(), i
-        if i == P["runden"] - 1:
+        if i == letzte and not beste[0][0] and letzte < 3 * P["runden"] - 1:
+            q = [e_["max"] for e_ in verlauf]                   # noch nicht am Ziel, aber es geht voran: weitermachen
+            if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.06 * grenze):
+                letzte += 3
+        if i == letzte:
             break
         ruhe = max(0.35, 1 - i / P["runden"]) * P["schritt"]    # gegen Ende kleinere Schritte
         A = _randflaeche(e.X, e.T)
@@ -291,8 +297,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
         breit = float(np.clip((A * (e.s > grenze)).sum() / A.sum() / 0.01, 0, 1))
         v = np.where(heiss > 1, np.maximum(v, breit * 1.2 * np.clip(np.log(np.maximum(heiss, 1)), 0, 0.7) * kann_zu), v)
         plus, minus = (v * haut_)[v > 0].sum() * h * h, -(v * haut_)[v < 0].sum() * h * h
-        # Über der Grenze wird nur umgeschichtet, die Masse sinkt erst wieder, wenn die Spitze passt
+        # Über der Grenze wird nur umgeschichtet, die Masse sinkt erst wieder, wenn die Spitze passt. Weit darüber fehlt schlicht Material.
         grenzrate = P["rate"] * np.clip((1.06 - smax / grenze) / 0.05, 0, 1) * (g < 0).sum() * h**3
+        grenzrate -= plus * breit * np.clip((smax / grenze - 1.2) / 0.2, 0, 0.8)
         if minus - plus > grenzrate:                            # sonst springen die Lastwege, und die Ableitung stimmt nicht mehr
             v = np.where(v < 0, v * (grenzrate + plus) / minus, v)
         verlauf[-1].update(zu=plus * auf.werkstoff["rho"], weg=float(-(v * haut_)[v < 0].sum() * h * h * auf.werkstoff["rho"]), schwelle=float(np.exp(a)),
@@ -307,8 +314,10 @@ def umlagern(auf, z, grenze, melde=print, merken=None, **kw):
             neu = sauber(neu)
             if ganz(neu):
                 break
+        if teil < 1:
+            melde(f"  Schritt auf {100 * teil:.0f} % verkleinert, sonst verliert ein Auge seinen Halt")
         verlauf[-1].update(halten=float((grund[nah] < 50)[haut_].mean()))
-        g = neu
+        g, i = neu, i + 1
     melde(f"Umlagern: Runde {beste[2] + 1} gewählt, {'hält überall' if beste[0][0] else 'Grenze nicht überall erreicht'}")
     return beste[1], verlauf, beste[0][0]
 

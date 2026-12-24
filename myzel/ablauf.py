@@ -38,6 +38,15 @@ def einstellungen(d, V, stufe="standard", anteil=0.2):
     return grob, fein, dict(runden=S["umlage"], netz=4.0 * q**0.5)
 
 
+def bohrung_bei(auf, ort):
+    """Name der Bohrung, auf deren Wand oder Kante der Punkt ort liegt, sonst None."""
+    for a in auf.anschluesse:
+        r, z = a.radial(np.asarray(ort, float)[None])
+        if a.R - 0.5 < r[0] < a.R + max(1.0, 0.04 * a.R) and abs(z[0]) < a.L / 2 + 1:
+            return a.name
+    return None
+
+
 def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None):
     """Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
     t0, ordner = time.time(), Path(ordner)
@@ -79,7 +88,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
 
     def runde(i, g, e):
         verlauf.append(dict(masse=e.masse, max=float(e.s.max())))
-        phase("Umlagern bis jeder Knoten hält", 0.70 + 0.20 * (i + 1) / um["runden"])
+        phase("Umlagern bis jeder Knoten hält", 0.70 + 0.20 * min(1, (i + 1) / um["runden"]))
         zeige(g)
     weich = any(a.sitz for a in B.anschluesse)
     sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
@@ -90,7 +99,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         zeige(g)
         b, _, bild = feinform.abliefern(B, (g, *z[1:]), ordner, name, melde, **fein)
         spitze = max(n["max"] for n in b["nachweis"])
-        if spitze <= zul or not haelt or stufe == "entwurf":
+        if spitze <= zul or not haelt or stufe == "entwurf" and (versuch or spitze > 1.15 * zul):
             break
         reserve *= max(0.94, 0.99 * zul / spitze)
         um = {**um, "runden": max(4, um["runden"] // 3)}
@@ -109,6 +118,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             q["kraft"], q["u_vektor"] = l["F"].tolist(), [c * m for c in q["u_vektor"]]
             if q["reaktionen"]:
                 q["reaktionen"] = {k: [c * m * m for c in v] for k, v in q["reaktionen"].items()}
+    b["stelle"] = bohrung_bei(C, max(b["nachweis"], key=lambda n: n["max"])["ort"])
     for i, l in enumerate(C.nachweise):
         nachweis.schreibe_inp(ordner / (f"{name}.inp" if len(C.nachweise) == 1 else f"{name}_{i + 1}.inp"), X, E, satz, C, l)
     b.update(name=name, stufe=stufe, dauer=time.time() - t0, sitz="elastisch" if weich else "starr", werkstoff=d["werkstoff"], verlauf=verlauf)
