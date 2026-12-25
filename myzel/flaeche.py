@@ -314,6 +314,24 @@ def verschweissen(P, F, stellen=5):
     return P[i], F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
 
 
+def kruemmung(B, feld, n=4):
+    """Hauptkrümmungen (Kehle positiv, Rundung negativ) in 1/mm, Orte und Flächenanteile auf den Patches, je n x n innere Punkte."""
+    t = (np.arange(n) + 0.5) / n
+    b, d = bern(t), dbern(t)
+    dd = np.stack([6 * (1 - t), 18 * t - 12, 6 - 18 * t, 6 * t], -1)
+    P, Su, Sv, Suu, Suv, Svv = (np.einsum("ui,vj,mijx->muvx", x, y, B).reshape(-1, 3) for x, y in ((b, b), (d, b), (b, d), (dd, b), (d, d), (b, dd)))
+    N = np.cross(Su, Sv)
+    A = np.linalg.norm(N, axis=1)
+    N /= np.maximum(A, 1e-30)[:, None]
+    N *= np.sign((N * feld.grad(P)).sum(1))[:, None]            # nach außen
+    p = lambda x, y: (x * y).sum(1)  # noqa: E731
+    E, F, G, e, f, g = p(Su, Su), p(Su, Sv), p(Sv, Sv), p(Suu, N), p(Suv, N), p(Svv, N)
+    D = np.maximum(E * G - F * F, 1e-30)
+    H, K = (e * G - 2 * f * F + g * E) / (2 * D), (e * g - f * f) / D
+    w = np.sqrt(np.maximum(H * H - K, 0))
+    return np.stack([H + w, H - w], 1), P, A / A.sum()
+
+
 def freiform(V, F, feld, kante, melde=print):
     """Dreiecksnetz -> Bézier-Patches. Prüft Durchdringungen und Knicke, entspannt Problemstellen, wechselt sonst die Netzweite."""
     best = None
@@ -339,10 +357,14 @@ def freiform(V, F, feld, kante, melde=print):
             break
     (schnitt, knick), B, Q, w, P = best
     ab = np.abs(feld(P))
-    bericht = dict(patches=len(Q), selbstschnitte=schnitt, knick_max=knick, knick_p99=float(np.quantile(w, .99)), knick_mittel=float(w.mean()),
+    k, _, a = kruemmung(B, feld)
+    o = np.argsort(-k[:, 0])
+    # kleinster Kehlradius, den mindestens ein Zehntausendstel der Oberfläche erreicht: einzelne Punkte an den Patchecken sagen nichts
+    kehle = float(1 / max(k[o, 0][np.searchsorted(np.cumsum(a[o]), 1e-4)], 1e-3))
+    bericht = dict(kehle=kehle, patches=len(Q), selbstschnitte=schnitt, knick_max=knick, knick_p99=float(np.quantile(w, .99)), knick_mittel=float(w.mean()),
                    abweichung_p99=float(np.quantile(ab, .99)), abweichung_max=float(ab.max()))
     melde("Freiform: {patches} Patches, Knick max {knick_max:.1f} / P99 {knick_p99:.2f} / Mittel {knick_mittel:.3f} Grad, "
-          "Abweichung P99 {abweichung_p99:.3f} mm, Durchdringungen {selbstschnitte}".format(**bericht))
+          "Abweichung P99 {abweichung_p99:.3f} mm, kleinster Kehlradius {kehle:.1f} mm, Durchdringungen {selbstschnitte}".format(**bericht))
     return B, Q, bericht
 
 

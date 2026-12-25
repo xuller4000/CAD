@@ -32,7 +32,7 @@ python -m myzel
 
 1. **Bauraum** als STEP oder STL laden. Bohrungen für Lager und Schrauben gehören schon hinein, nötig sind sie nicht.
 2. **Anschlüsse**: Im Bild eine Bohrung oder eine beliebige Fläche antippen und sagen, ob dort ein Lager sitzt (hier wird das Teil festgehalten) oder die Last angreift. Bei Flächen zählt die ganze Fläche oder ein Kreis um den angeklickten Punkt. Bohrungen können auch nur frei bleiben. Ein Klick auf die Zeile zeigt Einzelheiten wie Wandstärke und feste Einspannung.
-3. **Lasten**: Größe der Kraft eintragen und die Richtung antippen. An Flächen verteilt sich die Kraft nach Fläche (verteilte Kopplung) oder die Stelle folgt dem Angriffspunkt als starrer Körper (kinematische Kopplung); der Angriffspunkt darf auch neben dem Teil liegen. Schräge Kräfte, Momente und schwingende Lasten liegen zugeklappt darunter. Mehrere Lastfälle wirken nacheinander, das Teil muss jeden aushalten.
+3. **Lasten**: Größe der Kraft eintragen, die Richtung als Achse, über Winkel oder mit Anteilen. Mit „An einer Fläche ausrichten“ und einem Klick im Bild entsteht ein eigenes Koordinatensystem: Z zeigt aus der Fläche heraus (bei Bohrungen längs der Achse), X läuft an der längsten Kante entlang. Das System lässt sich drehen, an einer Linie zwischen zwei Anschlüssen ausrichten und für mehrere Lastfälle benutzen. An Flächen verteilt sich die Kraft nach Fläche (verteilte Kopplung) oder die Stelle folgt dem Angriffspunkt als starrer Körper (kinematische Kopplung); der Angriffspunkt darf auch neben dem Teil liegen. Schräge Kräfte, Momente und schwingende Lasten liegen zugeklappt darunter. Mehrere Lastfälle wirken nacheinander, das Teil muss jeden aushalten.
 4. **Werkstoff** aus der Datenbank nehmen oder eigene Werte eingeben, dazu die zulässige Spannung und die geforderte Knicksicherheit.
 5. **Fertigung**: Verfahren wählen. Mindestwand, Radien und Formschräge sind vorbelegt und lassen sich überschreiben.
 6. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
@@ -51,7 +51,8 @@ Die Daten stehen in [myzel/werkstoffdaten.py](myzel/werkstoffdaten.py). Sie sind
 | Thema | Wie | Grenze der Aussage |
 |---|---|---|
 | Festigkeit | Vergleichsspannung nach von Mises an jedem Knoten, linear-elastisch, Gegenprobe mit CalculiX | kein Plastifizieren, kein Kontakt |
-| Ermüdung | örtlicher Nachweis angelehnt an die FKM-Richtlinie, mit Mittelspannung und Rauheit. Die Stützwirkung im Kerbgrund bleibt weg, das liegt auf der sicheren Seite | ersetzt keinen geprüften FKM-Nachweis, Druckwerkstoffe nur mit Literaturwerten |
+| Festigkeit nach FKM | statischer Nachweis mit örtlichen Spannungen: gemischte Vergleichsspannung für Guss, Mehrachsigkeit, plastische Stützzahl, Größe, Walzrichtung und Teilsicherheiten. Das Teil wird von Anfang an darauf ausgelegt | nichtgeschweißt, Raumtemperatur; gilt für Stahl, Eisenguss und Aluminium. Die Beiwerte stammen aus Zweitquellen, für eine Abnahme gegen die Richtlinie prüfen |
+| Ermüdung | örtlicher Nachweis nach dem Ablauf der FKM-Richtlinie, mit Mittelspannung, Rauheit und Stützwirkung aus dem gerechneten Spannungsgefälle | ersetzt keinen geprüften FKM-Nachweis, Druckwerkstoffe nur mit Literaturwerten |
 | Knicken | lineare Beulrechnung, der kleinste Faktor zählt | ohne Vorverformung, darum ist 3 als Sicherheit voreingestellt |
 | Fertigung | Sandguss, Kokillenguss, Druckguss, Feinguss, Gesenkschmieden, Fräsen mit 3 oder 5 Achsen, Metalldruck, SLS, FDM | geometrische Regeln, keine Füll- oder Erstarrungssimulation |
 

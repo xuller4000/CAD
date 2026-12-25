@@ -533,3 +533,37 @@ def test_voller_bauraum_zeigt_unmoegliche_lasten(tmp_path):
     a = ablauf.voller_bauraum(B, z, 1.0, ((1.0, 1.0),), 8.0, melde=lambda s: None)
     assert a["max"] > 1 and not a["haelt"] and abs(a["masse"] / (ablauf.volumen(B.tri) * B.werkstoff["rho"]) - 1) < 0.1
     assert ablauf.voller_bauraum(B, z, 1.01 * a["max"], ((1.0, 1.0),), 8.0, melde=lambda s: None)["haelt"]
+
+
+KOS = """
+const K = await import(process.argv[1]), k = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0), nah = (a, b, e = 1e-5) => a.every((x, i) => Math.abs(x - b[i]) < e), falsch = [], ok = (n, x) => x || falsch.push(n);
+let q = 7; const r = () => (q = q * 16807 % 2147483647) / 1073741823.5 - 1;
+for (let i = 0; i < 500; i++) {
+  const z = [r(), r(), r()], B = K.gedreht(i % 2 ? K.ausZ(z, i % 4 == 1 ? [r(), r(), r()] : null) : K.ausX(z), [180 * r(), 180 * r(), 180 * r()]), v = [1e3 * r(), 1e3 * r(), 1e3 * r()], w = K.zuWinkel(v), [a, b, c] = B;
+  ok('rechtwinklig', B.every((a, j) => B.every((b, m) => Math.abs(k(a, b) - (j == m)) < 1e-9)));
+  ok('rechtshändig', nah([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], c));
+  ok('hin und her', nah(K.heraus(B, K.hinein(B, v)), v)); ok('Winkel', nah(K.ausWinkel(Math.hypot(...v), w.ebene, w.heraus), v));
+}
+const gleich = B => JSON.stringify(K.gedreht(B, [0, 0, 0])) == JSON.stringify(K.BAURAUM);
+ok('Fläche nach oben', gleich(K.ausZ([0, 0, 1]))); ok('Linie längs X', gleich(K.ausX([1, 0, 0]))); ok('Kante quer', gleich(K.ausZ([0, 0, 2], [0, -3, 0])));
+ok('30 Grad um Y', nah(K.heraus(K.gedreht(K.BAURAUM, [0, 30, 0]), [0, 0, -1]), [-.5, 0, -Math.sqrt(.75)]));
+ok('mitgedrehte Achsen', nah(K.heraus(K.gedreht(K.BAURAUM, [90, 90, 0]), [0, 0, 1]), [1, 0, 0]));
+ok('schiefe Kante', nah(K.ausZ([0, 0, 1], [-3, -4, 0])[0], [.8, -.6, 0]));
+console.log(falsch.length ? 'falsch: ' + [...new Set(falsch)] : 'gut');
+"""
+
+
+def test_koordinatensysteme_rechnen_richtig():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    assert node, "Node.js fehlt, damit prüft dieser Test die Rechnung der Oberfläche"
+    r = subprocess.run([node, "--input-type=module", "-e", KOS, (server.WEB / "kos.js").resolve().as_uri()], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.stdout.strip() == "gut", r.stdout + r.stderr
+
+
+def test_system_macht_das_ergebnis_nicht_alt():
+    """Ein Koordinatensystem hilft nur beim Eintragen. Gerechnet wird mit der Kraft im Bauraum, das Ergebnis bleibt gültig."""
+    a = dict(werkstoff={}, lasten=[dict(name="F", kraft=[0, 0, -5.0], an=["A"])])
+    b = dict(werkstoff={}, lasten=[dict(name="F", kraft=[0, 0, -5.0], an=["A"], system="System 1")], systeme=[dict(name="System 1", achsen=[[1, 0, 0], [0, 1, 0], [0, 0, 1]])])
+    assert server._inhalt(a) == server._inhalt(b)

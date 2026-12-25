@@ -458,24 +458,32 @@ def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, 
         roh = [calculix(ordner, name + (f"_{i + 1}" if len(lasten) > 1 else ""), X, T, satz, auf, l, kerne) for i, l in enumerate(lasten)]
         if knick:
             direkt.loese(X, T, satz, auf, lasten, dabei)
-    sammel, faelle, e = Huelle(auf), [], getattr(auf, "ermuedung", None)
+    sammel, faelle, e, fk = Huelle(auf, (X, T)), [], getattr(auf, "ermuedung", None), getattr(auf, "fkm", None)
     for i, (l, (s, u, RF, fehler)) in enumerate(zip(lasten, roh)):
         vm = mises(s)
         voll = sammel.dazu(l, s, vm)
         f = dict(name=l["name"], kraft=np.asarray(l["F"]).tolist(), u=float(np.linalg.norm(u)), u_vektor=np.asarray(u).tolist(), **auswerten(X, T, vol, auf, voll),
                  reaktionen=None if RF is None else {k: v.tolist() for k, v in RF.items()}, fehler=fehler)
+        if e or fk:
+            f.update(mises=auswerten(X, T, vol, auf, vm)["max"])
         if e:
-            a = e.nutzung(l, s)
-            f.update(mises=auswerten(X, T, vol, auf, vm)["max"], R=l["R"], spiele=l["spiele"], nutzung=None if a is None else auswerten(X, T, vol, auf, a)["max"])
+            f.update(R=l["R"], spiele=l["spiele"], nutzung=None if sammel.a is None else auswerten(X, T, vol, auf, sammel.a)["max"])
+        if fk:
+            f.update(fkm=auswerten(X, T, vol, auf, fk.nutzung(s, vm))["max"])
         if i in stab:
             f.update(knickfaktor=float(stab[i].faktor))
         faelle.append(f)
     huelle = sammel.wert()
     aus = dict(loeser=(direkt.art() or "SuperLU") if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
                u=max(f["u"] for f in faelle), **auswerten(X, T, vol, auf, huelle), faelle=faelle)
-    if e:
-        a, w = sammel.nutzung(), auswerten(X, T, vol, auf, sammel.vm)
+    if e or fk:
+        w = auswerten(X, T, vol, auf, sammel.vm)
         aus.update(mises=w["max"], mises_ort=w["ort"])
+    if fk:
+        w = auswerten(X, T, vol, auf, sammel.statisch())
+        aus.update(fkm=dict(nutzung=w["max"], ort=w["ort"]))
+    if e:
+        a = sammel.nutzung()
         if a is not None:
             w = auswerten(X, T, vol, auf, a)
             aus.update(ermuedung=dict(nutzung=w["max"], ort=w["ort"], werte={l["name"]: e.beschreibung(l) for l in lasten if l["R"] < 1}))
@@ -485,15 +493,16 @@ def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, 
     melde(f"{aus['loeser']} {name}: {aus['masse']:.3f} kg  u {aus['u']:.2f} mm  P99 {aus['p99']:.0f}  P99,9 {aus['p999']:.0f}  "
           f"max {aus['max']:.0f} MPa bei {np.round(aus['ort']).astype(int).tolist()}"
           + ("  (" + ", ".join(f"{f['name']} {f['max']:.0f}" for f in faelle) + ")" if len(faelle) > 1 else "")
-          + (f"  Knickfaktor {aus['knicken']['faktor']:.2f}" if stab else "") + (f"  Ermüdung {100 * aus['ermuedung']['nutzung']:.0f} %" if "ermuedung" in aus else ""))
+          + (f"  Knickfaktor {aus['knicken']['faktor']:.2f}" if stab else "") + (f"  Ermüdung {100 * aus['ermuedung']['nutzung']:.0f} %" if "ermuedung" in aus else "")
+          + (f"  FKM statisch {100 * aus['fkm']['nutzung']:.0f} %" if fk else ""))
     return aus, huelle
 
 
-def rechne_sicher(ordner, name, m, h, auf, lasten, melde=print, loeser="auto", knick=False):
+def rechne_sicher(ordner, name, m, h, auf, lasten, melde=print, loeser="auto", knick=False, **kw):
     """Vernetzen und rechnen, bei einem Fehler neu vernetzen. SPOOLES (in CalculiX) liefert mit mehreren Threads sporadisch
     örtlich falsche Lösungen; die fallen über das Gleichgewicht auf und werden mit einem Thread wiederholt."""
     for faktor in (1, 1.05, 0.96):
-        X, E, satz, vol, rk = volumennetz(m, h * faktor, auf, melde=melde)
+        X, E, satz, vol, rk = volumennetz(m, h * faktor, auf, melde=melde, **kw)
         for kerne in (None, 1):
             try:
                 e, vm = rechne(ordner, name, X, E, satz, vol, auf, lasten, melde=melde, kerne=kerne, loeser=loeser, knick=knick)

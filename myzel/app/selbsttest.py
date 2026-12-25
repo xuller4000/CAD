@@ -61,9 +61,9 @@ def _pruefe(args):
         w = hol("werkstoff", dict(werkstoff={**{k: v for k, v in hol("start")["werkstoffe"][0].items() if k != "herkunft"}, "name": "Prüfwerkstoff ß"}))
         assert w["name"] == "Prüfwerkstoff ß" and len(w["werkstoffe"]) > 200 and len(hol("werkstoff_weg", dict(name=w["name"]))["werkstoffe"]) == len(w["werkstoffe"]) - 1
         sag(f"Werkstoffdatenbank mit {len(w['werkstoffe']) - 1} Einträgen in Ordnung")
-        # ein Lauf, der alle Nachweise mitnimmt: Sandguss, Wechsellast und Knicken
+        # ein Lauf, der alle Nachweise mitnimmt: Sandguss, FKM, Wechsellast und Knicken
         p["stufe"] = "entwurf"
-        p["aufgabe"].update(fertigung=dict(verfahren="sandguss"), knicken=3, ermuedung=dict(folgen="mittel", inspektion=True, geprueft="ja"))
+        p["aufgabe"].update(fertigung=dict(verfahren="sandguss"), knicken=3, fkm=dict(an=True), ermuedung=dict(folgen="mittel", inspektion=True, geprueft="ja"))
         for l in p["aufgabe"]["lasten"]:
             l.update(R=-1, kraft=[0.6 * k for k in l["kraft"]])
         fehler = [m["text"] for m in hol("projekt", p)["meldungen"] if m["art"] == "fehler"]
@@ -89,7 +89,7 @@ def _pruefe(args):
         endungen = {Path(q["name"]).suffix for q in e["dateien"]}
         assert endungen == {".step", ".stl", ".inp", ".html"}, endungen
         assert 0.3 < e["masse"] < 1.5 and e["nachweis"][-1]["max"] < 2 * e["grenze"], (e["masse"], e["nachweis"][-1]["max"])
-        assert e["fertigung"]["verfahren"] == "sandguss" and len(e["fertigung"]["punkte"]) > 4 and e["nachweis"][-1]["ermuedung"] and e["knicken"], sorted(e)
+        assert e["fertigung"]["verfahren"] == "sandguss" and len(e["fertigung"]["punkte"]) > 4 and e["nachweis"][-1]["ermuedung"] and e["nachweis"][-1]["fkm"]["nutzung"] > 0 and e["knicken"], sorted(e)
         sag("Fertigung: " + ", ".join(f"{q['titel']} {q['wert']}" for q in e["fertigung"]["punkte"]))
         assert json.loads(hol("ergebnisnetz", roh=True))["s"]
         w = hol("verlauf")["bilder"]

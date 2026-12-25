@@ -10,6 +10,7 @@ import numpy as np
 
 from . import anlage, fertigung, kern
 from .ermuedung import Ermuedung
+from .fkm import Statik
 from .kern import nd
 from scipy import ndimage
 
@@ -175,7 +176,10 @@ class Aufgabe:
         self.nachweise = [l for l in self.lasten if l["nachweis"]] or self.lasten[:1]
         self.kopplung()
         self.verfahren = fertigung.lies(d.get("fertigung"), self.werkstoff, m, self.tri)._richten(self.Q)
-        self.ermuedung = Ermuedung(self.werkstoff, d.get("ermuedung"), self.verfahren.rz) if any(l["R"] < 1 for l in self.nachweise) else None
+        self.fkm = Statik(self.werkstoff, d["fkm"], d.get("ermuedung")) if d.get("fkm") else None     # statischer FKM-Nachweis, sonst zählt von Mises gegen sigma_zul
+        if self.fkm:
+            self.werkstoff["sigma_zul"] = self.fkm.zul
+        self.ermuedung = Ermuedung(self.werkstoff, d.get("ermuedung"), self.verfahren.rz, self.fkm, m) if any(l["R"] < 1 for l in self.nachweise) else None
         self.knicken = float(d.get("knicken") or 0)             # geforderter Abstand zur Knicklast, 0 = nicht rechnen
         self.gitter(h)
 

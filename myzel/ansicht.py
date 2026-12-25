@@ -12,13 +12,13 @@ VORLAGE = """<!DOCTYPE html>
 :root{color-scheme:light dark;--g:radial-gradient(120% 90% at 60% 20%,#f8f9fb,#e6e8ed);--t:#1d1d1f;--l:#66686e;--k:#f6f7fac4;--s:0 0 0 .5px #0000001a,0 12px 34px #1c26401f;--r:#0000001a;--b:#0d479d}
 @media(prefers-color-scheme:dark){:root{--g:radial-gradient(120% 90% at 60% 20%,#26272c,#101013);--t:#f5f5f7;--l:#a1a1a8;--k:#25262bb8;--s:0 0 0 .5px #ffffff24,0 12px 34px #0008;--r:#ffffff1c;--b:#1d56b0}}
 *{box-sizing:border-box}body{margin:0;height:100vh;background:var(--g);color:var(--t);font:14px/1.45 -apple-system,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
-canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:default}
 section{position:fixed;left:18px;top:18px;padding:18px 20px 16px;background:var(--k);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);border-radius:26px;box-shadow:var(--s);width:min(340px,calc(100% - 36px));max-height:calc(100% - 36px);overflow:auto}
 h1{font-size:18px;letter-spacing:-.015em;margin:0 0 6px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 td{padding:7px 14px 7px 0;color:var(--l);vertical-align:top;border-top:.5px solid var(--r)}td:first-child{white-space:nowrap}tr:first-child td{border:0}td+td{color:var(--t);font-weight:550;padding-right:0;text-align:right}
 #b{height:8px;border-radius:9px;margin-top:12px}.s{display:flex;justify-content:space-between;color:var(--l);font-size:12px;margin-top:4px}
-label{display:flex;justify-content:space-between;align-items:center;margin-top:12px;cursor:pointer}
-input{appearance:none;-webkit-appearance:none;margin:0;width:46px;height:27px;border-radius:99px;background:var(--r);position:relative;cursor:pointer;transition:background .25s}
+label{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+input{appearance:none;-webkit-appearance:none;margin:0;width:46px;height:27px;border-radius:99px;background:var(--r);position:relative;transition:background .25s}
 input:before{content:"";position:absolute;left:2px;top:2px;width:26px;height:23px;border-radius:99px;background:#fff;box-shadow:0 1px 4px #0004;transition:transform .35s cubic-bezier(.3,1.4,.5,1)}input:checked{background:var(--b)}input:checked:before{transform:translateX(16px)}input:focus-visible{outline:3px solid #1f5fc488;outline-offset:2px}
 @media(max-width:700px){section{top:auto;bottom:12px;left:12px;width:calc(100% - 24px);max-height:46%}}
 </style>
@@ -63,10 +63,10 @@ function bild(){soll=false;const d=devicePixelRatio||1,w=innerWidth,h=innerHeigh
  const k=mass(),[fx,fy]=frei();gl.uniformMatrix3fv(U('R'),false,R);gl.uniform4f(U('z'),k/w,k/h,sx+fx/k,sy+fy/k);gl.uniform1f(U('f'),box.checked?1:0);gl.uniform1f(U('tief'),1/N.g);
  gl.drawElements(gl.TRIANGLES,I.length,gl.UNSIGNED_INT,0)}
 const neu=()=>{if(!soll){soll=true;requestAnimationFrame(bild)}};
-const z=new Map();let ab=0;
-c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);z.set(e.pointerId,[e.clientX,e.clientY]);ab=0};
-c.onpointerup=c.onpointercancel=e=>{z.delete(e.pointerId);ab=0};
-c.onpointermove=e=>{const a=z.get(e.pointerId);if(!a)return;const dx=e.clientX-a[0],dy=e.clientY-a[1];z.set(e.pointerId,[e.clientX,e.clientY]);
+const z=new Map();let ab=0,weg=0;
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);z.set(e.pointerId,[e.clientX,e.clientY]);ab=0;weg=0};
+c.onpointerup=c.onpointercancel=e=>{z.delete(e.pointerId);ab=0;if(!z.size)c.style.cursor=''};
+c.onpointermove=e=>{const a=z.get(e.pointerId);if(!a)return;const dx=e.clientX-a[0],dy=e.clientY-a[1];weg+=Math.abs(dx)+Math.abs(dy);if(weg>=5)c.style.cursor='grabbing';z.set(e.pointerId,[e.clientX,e.clientY]);
  const m=mass()/2;
  if(z.size==2){const[q,r]=[...z.values()],l=Math.hypot(q[0]-r[0],q[1]-r[1]);if(ab)zoom*=l/ab;ab=l;sx+=dx/2/m;sy-=dy/2/m}
  else if(e.buttons==2||e.shiftKey){sx+=dx/m;sy-=dy/m}else dreh(dx*.008,dy*.008);neu()};
@@ -122,8 +122,10 @@ def aus_nachweis(pfad, bericht, bild, name="Myzel"):
     de = lambda x, s: f"{x:.{s}f}".replace(".", ",")  # noqa: E731
     st = int(grenze < 100 or not bericht["bestanden"])
     erm, kn, ft = max((x.get("ermuedung") or {}).get("nutzung") or 0 for x in bericht["nachweis"]), bericht.get("knicken"), bericht.get("fertigung")
+    fk = max((x.get("fkm") or {}).get("nutzung") or 0 for x in bericht["nachweis"])
     spitze = max(x.get("mises") or x["max"] for x in bericht["nachweis"])
-    mehr = [("Ermüdung", de(100 * erm, 0) + " % ausgelastet")] if erm else []
+    mehr = [("Statisch nach FKM", de(100 * fk, 0) + " % ausgelastet"), ("Gesamtsicherheit", de(bericht["fkm"]["j_ges"], 2)), ("Bauteilfestigkeit", de(bericht["fkm"]["sigma_SK"], 0) + " MPa")] if fk else []
+    mehr += [("Ermüdung", de(100 * erm, 0) + " % ausgelastet")] if erm else []
     if kn:
         f = kn.get("faktor")
         mehr.append(("Knickt beim", f"{de(f, 1)}-fachen der Last, gefordert {de(kn['soll'], 1)}" if f and np.isfinite(f) else "nichts steht unter Druck"))
@@ -131,5 +133,6 @@ def aus_nachweis(pfad, bericht, bild, name="Myzel"):
         offen = [p["titel"] for p in ft["punkte"] if p["gut"] is False]
         mehr.append((ft["titel"], "alle Vorgaben eingehalten" if not offen else "offen: " + ", ".join(offen)))
     schreibe(pfad, V, F, s, [("Masse", gewicht(bericht["masse"])), ("Verschiebung", de(n["u"], 2) + " mm"), ("Höchste Spannung", de(spitze, st) + " MPa"),
-             *([] if erm else [("99 % liegen unter", de(n["p99"], st) + " MPa")]), ("Zulässig", de(grenze, st) + " MPa"), *mehr,
-             ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name, float(f"{grenze:.4g}"), "100 % ausgelastet" if erm else None)
+             *([] if erm or fk else [("99 % liegen unter", de(n["p99"], st) + " MPa")]), ("Zulässig", de(grenze, st) + " MPa"), *mehr,
+             *([("Netzkontrolle", f"{100 * bericht['feinnetz']['aenderung']:+.1f} % bei {bericht['feinnetz']['netz']:.1f} mm".replace(".", ","))] if bericht.get("feinnetz") else []),
+             ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name, float(f"{grenze:.4g}"), "100 % ausgelastet" if erm or fk else None)

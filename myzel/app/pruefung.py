@@ -1,7 +1,7 @@
 """Eingaben prüfen, bevor gerechnet wird. Jede Meldung sagt, was fehlt und in welchem Schritt."""
 import numpy as np
 
-from .. import ermuedung, fertigung
+from .. import ermuedung, fertigung, fkm
 
 
 def _achse(a):
@@ -74,7 +74,22 @@ def pruefe(d):
             sag("fehler", "werkstoff", f"{t} muss größer als 0 sein.")
     if not 0 <= float(w.get("nu", -1) or 0) < 0.5:
         sag("fehler", "werkstoff", "Die Querkontraktionszahl muss zwischen 0 und 0,5 liegen.")
-    if w.get("Rp") and w.get("sigma_zul") and w["sigma_zul"] > w["Rp"]:
+    nach_fkm = d.get("fkm")
+    if nach_fkm:
+        if w.get("gruppe") not in ermuedung.GRUPPEN:
+            sag("fehler", "werkstoff", "Für den FKM-Nachweis fehlt die Werkstoffgruppe.")
+        elif w["gruppe"] not in fkm.WERTE:
+            sag("fehler", "werkstoff", f"Die FKM-Richtlinie gilt nicht für {w.get('name') or 'diesen Werkstoff'}. Bitte „Eigene Sicherheit“ wählen.")
+        elif not (float(w.get("Rm") or 0) > 0 and float(w.get("Rp") or 0) > 0):
+            sag("fehler", "werkstoff", "Für den FKM-Nachweis fehlt die " + ("Zugfestigkeit." if float(w.get("Rp") or 0) > 0 else "Streckgrenze."))
+        elif not float(w.get("A") or 0) > 0:
+            sag("hinweis", "werkstoff", "Die Bruchdehnung fehlt. FKM rechnet deshalb wie mit einem spröden Werkstoff, das Teil wird schwerer als nötig.")
+        for k, t, a, b in (("js", "Der Lastfaktor", 1, 10), ("kp", "Die plastische Formzahl", 1, 3), ("jges", "Die Gesamtsicherheit", 1, 20)):
+            if nach_fkm.get(k) is not None and not a <= float(nach_fkm[k]) <= b:
+                sag("fehler", "werkstoff", f"{t} muss zwischen {a} und {b} liegen.")
+        if float(nach_fkm.get("kp") or 1) > 1:
+            sag("hinweis", "werkstoff", "Mit einer plastischen Formzahl über 1 darf die gerechnete Spannung über die Streckgrenze gehen. Der Wert muss aus einer Traglastrechnung kommen.")
+    elif w.get("Rp") and w.get("sigma_zul") and w["sigma_zul"] > w["Rp"]:
         sag("hinweis", "werkstoff", "Die zulässige Spannung liegt über der Streckgrenze.")
     schwingt = False
     for l in faelle:
@@ -117,7 +132,7 @@ def pruefe(d):
         for q, t, bis in (("wand", "Mindestwand", 200), ("radius", "Mindestradius", 100), ("schraege", "Formschräge", 20)):
             if f.get(q) is not None and not (0 if q == "schraege" else 1e-9) <= float(f[q]) <= bis:
                 sag("fehler", "fertigung", f"{t}: Bitte einen Wert bis {bis} eintragen.")
-    if g == "gjl" and w.get("Rm") and w.get("sigma_zul") and w["sigma_zul"] > w["Rm"] / 2:
+    if g == "gjl" and not nach_fkm and w.get("Rm") and w.get("sigma_zul") and w["sigma_zul"] > w["Rm"] / 2:
         sag("hinweis", "werkstoff", "Grauguss bricht spröde. Die zulässige Spannung sollte höchstens die halbe Zugfestigkeit sein.")
     verteilt = {n for n in namen if all(l.get("kopplung") == "verteilt" for l in faelle if n in l["an"])}
     starr = [a["name"] for a in lager + last if a["name"] not in verteilt and (not a.get("sitz") or any(a["name"] in l["an"] and l.get("kopplung") == "starr" for l in faelle))]

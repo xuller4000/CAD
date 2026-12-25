@@ -8,6 +8,7 @@ import numpy as np
 
 from . import ansicht, feinform, fertigung, kern, nachweis, umlage
 from .aufgabe import Aufgabe, lade_netz
+from .fkm import Statik
 from .kerben import kerbwachstum
 from .kern import nd
 from .lauf import VOREINSTELLUNG, lauf
@@ -41,7 +42,7 @@ def einstellungen(d, V, stufe="standard", anteil=0.2):
     zul, q = float(w["sigma_zul"]), S["raster"]
     grob = {**S["grob"], "masse": anteil * V * w["rho"], "p99": 0.82 * zul, "h": 2.5 * q, "h_fein": 1.5 * q, "h_form": 0.8 * q}
     fein = dict(h=1.5 * q, ziele=(0.8 * zul, 0.67 * zul)[:S["ziele"]], schritte=S["schritte"], kerbziel=0.78 * zul, kerbrunden=S["kerbrunden"],
-                grenze=zul, spitze=zul, kante=5.0 * q**0.5, netze=tuple(v * q**0.5 for v in ((4.0, 3.2) if S["netze"] == 2 else (4.0,))))
+                grenze=zul, spitze=zul, kante=5.0 * q**0.5, kontrolle=2.2 * q**0.5 if S["netze"] == 2 else None, netze=tuple(v * q**0.5 for v in ((4.0, 3.2) if S["netze"] == 2 else (4.0,))))
     return grob, fein, dict(runden=S["umlage"], netz=4.0 * q**0.5)
 
 
@@ -94,6 +95,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     t0, ordner = time.time(), Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
     d = json.loads(Path(pfad).read_text(encoding="utf-8"))
+    if d.get("fkm"):                                            # die zulässige Spannung folgt aus dem FKM-Nachweis, eine eingetragene zählt nicht
+        d["werkstoff"]["sigma_zul"] = Statik(d["werkstoff"], d["fkm"], d.get("ermuedung")).zul
     phase("Bauraum einlesen", 0.01)
     tri = lade_netz(Path(pfad).parent / d["bauraum"])
     m = massstab(tri)
@@ -130,6 +133,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         phase("Kerben ausheilen", 0.60 + 0.10 * i / max(1, fein["kerbrunden"]))
         zeige(g)
     g, kerben, _ = kerbwachstum(B, *z, fein["kerbziel"], fein["kerbrunden"], ordner=str(ordner / "ccx"), melde=melde, merken=kerbe)
+    phase("Wellen ausgleichen", 0.695)
+    g = feinform.ausgleichen(B, (g, *z[1:]), melde=melde)
     zeige(g)
     np.savez_compressed(ordner / f"{name}_feld.npz", g=np.clip(g, -20, 20).astype(np.float16), loch=z[1].astype(np.float16), bau=z[2].astype(np.float16), o=z[3], h=z[4])
     verlauf = []
@@ -150,11 +155,14 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             pruefung.append(voller_bauraum(B, z, zul, sitze, um["netz"], melde))
         return not pruefung[0] or pruefung[0]["haelt"]
     for versuch in range(4):
+        if B.fkm:
+            B.fkm.setze_wand(m * umlage.dickste(g, z[1], float(z[4])))
         g, v, haelt = umlage.umlagern(B, (g, *z[1:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich, sitze=sitze, **um)
         phase("CAD-Körper und Nachweis", 0.91 + 0.02 * versuch)
         zeige(g)
         b, _, bild = feinform.abliefern(B, (g, *z[1:]), ordner, name, melde, **fein)
-        spitze = max(n["max"] for n in b["nachweis"])
+        nachweise = b["nachweis"] + ([b["feinnetz"]] if b["feinnetz"] else [])
+        spitze = max(n["max"] for n in nachweise)
         if b["knicken"]:                                        # Auslastung auf Knicken als Spannung ausgedrückt, damit beides an einer Grenze hängt
             spitze = max(spitze, B.knicken / b["knicken"]["faktor"] * zul)
         if spitze <= zul or versuch == 3 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" and versuch else 1e9) * zul:
@@ -162,7 +170,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         reserve *= max(0.94, 0.99 * zul / spitze)
         um = {**um, "runden": 6, "rate": 0.0, "nur_halten": True}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
         melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde mit mehr Reserve")
-        n = max(b["nachweis"], key=lambda n: n["max"])
+        n = max(nachweise, key=lambda n: n["max"])
         if n["max"] > zul:                                      # genau dort zulegen, wo der CAD-Körper die Spitze hat: die Gitterform sieht sie oft nicht
             g = umlage.zulegen(g, z[2], z[3], float(z[4]), bild[0], bild[2], zul, n["ort"])
     b["bestanden"] = bool(spitze <= zul)
@@ -182,8 +190,12 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
                 q["reaktionen"] = {k: [c * m * m for c in v] for k, v in q["reaktionen"].items()}
         if "mises_ort" in n:
             n["mises_ort"] = [c * m for c in n["mises_ort"]]
-        if "ermuedung" in n:
-            n["ermuedung"]["ort"] = [c * m for c in n["ermuedung"]["ort"]]
+        for k in ("ermuedung", "fkm"):
+            if k in n:
+                n[k]["ort"] = [c * m for c in n[k]["ort"]]
+    if b["feinnetz"]:
+        b["feinnetz"].update(u=b["feinnetz"]["u"] * m, ort=[c * m for c in b["feinnetz"]["ort"]])
+    b["flaeche"]["kehle"] *= m
     if b["knicken"] and b["knicken"]["ort"] is not None:
         b["knicken"]["ort"] = [c * m for c in b["knicken"]["ort"]]
     zuviel = None if b["bestanden"] else (moeglich(), pruefung[0])[1]
@@ -193,7 +205,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     b["stelle"] = bohrung_bei(C, max(b["nachweis"], key=lambda n: n["max"])["ort"])
     for i, l in enumerate(C.nachweise):
         nachweis.schreibe_inp(ordner / (f"{name}.inp" if len(C.nachweise) == 1 else f"{name}_{i + 1}.inp"), X, E, satz, C, l)
-    b.update(name=name, stufe=stufe, dauer=time.time() - t0, sitz="elastisch" if weich else "starr", werkstoff=d["werkstoff"], verlauf=verlauf)
+    b.update(name=name, stufe=stufe, dauer=time.time() - t0, sitz="elastisch" if weich else "starr", **({"fkm": B.fkm.beschreibung()} if B.fkm else {}), werkstoff=d["werkstoff"], verlauf=verlauf)
     (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     ansicht.aus_nachweis(ordner / f"{name}.html", b, bild, d.get("name", name))
     shutil.rmtree(ordner / "ccx", ignore_errors=True)

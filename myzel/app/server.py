@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import __version__, ermuedung, fertigung, werkstoffe
+from .. import __version__, ermuedung, fertigung, fkm, werkstoffe
 from .pruefung import pruefe
 
 WEB = Path(__file__).parent / "web"
@@ -173,12 +173,17 @@ class Werkstatt:
 
     def _werte(self, o, a):
         """Vorgaben des gewählten Verfahrens für Größe und Werkstoff dieses Teils."""
-        f = a.get("fertigung") or {}
+        f, nach = a.get("fertigung") or {}, {}
+        if a.get("fkm"):                                        # zulässige Spannung und Beiwerte, noch ohne Größeneinfluss des Teils
+            try:
+                nach = dict(fkm=fkm.Statik(a["werkstoff"], a["fkm"], a.get("ermuedung")).beschreibung())
+            except (KeyError, ValueError, TypeError, ZeroDivisionError):
+                pass
         try:
             v = fertigung.lies({k: q for k, q in f.items() if k == "verfahren"}, a["werkstoff"], 1.0, self._netz(o / a["bauraum"])["tri"])
         except (KeyError, ValueError, TypeError):
-            return {}
-        return {} if v.frei else dict(wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), rz=v.rz, quelle=v.v["quelle"])
+            return nach
+        return nach if v.frei else dict(**nach, wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), rz=v.rz, quelle=v.v["quelle"])
 
     def db_antwort(self, **dazu):
         return dict(werkstoffe=self.db.liste(), **dazu)
@@ -329,14 +334,15 @@ def _aufraeumen(o, gelungen):
 def _inhalt(d):
     """Aufgabe ohne Angaben, die nichts bewirken: leere Werte und Null-Momente ergänzt die Oberfläche schon beim Ansehen."""
     if isinstance(d, dict):
-        weg = {"bohrung", "eigenR"}
+        weg = {"bohrung", "eigenR", "system", "systeme"}
         if "werkstoff" in d and "lasten" in d:                  # die ganze Aufgabe: was ohne schwingende Last oder ohne Verfahren keine Rolle spielt
             schwingt, f = any(l.get("R") is not None and l["R"] < 1 for l in d["lasten"]), d.get("fertigung") or {}
-            weg |= set() if schwingt else {"ermuedung"}
-            egal = {"dicke"} if schwingt else {"dicke", "sigma_w"}
+            nach = bool(d.get("fkm"))
+            weg |= set() if schwingt or nach else {"ermuedung"}
+            egal = ({"sicherheit", "sigma_zul"} if nach else {"dicke", "A"}) | (set() if schwingt else {"sigma_w"})
             if f.get("verfahren", "frei") == "frei":
                 weg.add("fertigung")
-                egal |= {"verfahren"} if schwingt else {"verfahren", "gruppe", "Rm"}
+                egal |= {"verfahren"} if schwingt or nach else {"verfahren", "gruppe", "Rm"}
             d = {**d, "werkstoff": {k: v for k, v in d["werkstoff"].items() if k not in egal}}
         return {k: _inhalt(v) for k, v in d.items() if v is not None and k not in weg and not (k == "moment" and not any(v)) and not (k == "R" and v == 1) and not (k == "knicken" and not v)}
     return [_inhalt(v) for v in d] if isinstance(d, list) else d
@@ -467,7 +473,7 @@ def mach_server(ordner=None, port=0):
                     from .. import direkt, nachweis
                     l = W.lauf
                     return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=W.db.liste(), werkstoffmeldung=W.db.meldung, gruppen={k: g["titel"] for k, g in ermuedung.GRUPPEN.items()}, geschaetzt=sorted(ermuedung.AUSSERHALB),
-                                                 wechsel={k: {q: g[q] for q in ("fw", "sw", "rm") if q in g} for k, g in ermuedung.GRUPPEN.items()}, guss=[k for k, g in ermuedung.GRUPPEN.items() if g["guss"]],
+                                                 wechsel={k: {q: g[q] for q in ("fw", "sw", "rm") if q in g} for k, g in ermuedung.GRUPPEN.items()}, guss=[k for k, g in ermuedung.GRUPPEN.items() if g["guss"]], fkm=list(fkm.WERTE),
                                                  verfahren=[dict(key=k, titel=v["titel"], kurz=v["kurz"], zug=v.get("zwang") == "zug", gruppen=v.get("gruppen")) for k, v in fertigung.VERFAHREN.items()], loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
                                                  kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None, mac=bool(getattr(self.server.fenster, "kopf", False))))
                 if a == "dialog":

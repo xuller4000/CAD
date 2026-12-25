@@ -23,7 +23,7 @@ GRENZEN = {                                                     # Feld: Name, Ei
     "Rp": ("Streckgrenze", "MPa", 0.01, 1e4, True), "Rm": ("Zugfestigkeit", "MPa", 0.01, 1e4, True), "A": ("Bruchdehnung", "%", 0.0, 2000.0, False),
     "sigma_w": ("Wechselfestigkeit", "MPa", 0.01, 1e4, False)}
 TEXTE = dict(name=60, nummer=30, art=60, haerte=30, hinweis=600)
-RECHNET = ("name", "gruppe", "E", "nu", "rho", "Rp", "Rm", "sigma_w", "verfahren")    # das übernimmt ein Projekt
+RECHNET = ("name", "gruppe", "E", "nu", "rho", "Rp", "Rm", "A", "sigma_w", "verfahren")    # das übernimmt ein Projekt
 
 
 def _festigkeit(t):

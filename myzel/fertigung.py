@@ -434,7 +434,7 @@ def kleinste_wand(g, h, bis):
     return float("inf"), None
 
 
-def _tiefe(g, h):
+def tiefe(g, h):
     """Abstand zur Oberfläche im Inneren. Genauer als kern.abstand, das in Kugelmitten bis zu 10 % zu wenig zeigt."""
     d, k = ndimage.distance_transform_edt(g < 0, return_indices=True)
     return np.where(g < 0, d * h - np.clip(g[tuple(k)], 0, h), -1.0)
@@ -443,7 +443,7 @@ def _tiefe(g, h):
 def waermeknoten(g, h, ab):
     """Stellen, die beim Erstarren zuletzt fest werden: Mitten der größten einbeschriebenen Kugeln (Heuverssche Kreise räumlich).
     Je Knoten Radius r, Platz i und hals = engste Kugel auf dem Weg zum nächsten dickeren Knoten (None beim dicksten)."""
-    d = _tiefe(g, h)
+    d = tiefe(g, h)
     dmax = float(d.max())
     if dmax < ab:
         ab = 0.6 * dmax

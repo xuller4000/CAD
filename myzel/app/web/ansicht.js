@@ -238,6 +238,16 @@ export class Ansicht {
     }
     return best;
   }
+  // Richtung, in der die meisten geraden Randkanten einer ebenen Fläche laufen. null, wenn keine heraussticht, etwa bei einem Kreis
+  kante(id) {
+    const { V, I, F } = this.gebiete, R = new Map(), L = []; let ganz = 0; const ecke = i => [V[3 * i], V[3 * i + 1], V[3 * i + 2]];
+    for (let t = 0; t < F.length; t++) if (F[t] == id) for (let k = 0; k < 3; k++) { const i = I[3 * t + k], j = I[3 * t + (k + 1) % 3], s = i < j ? `${i},${j}` : `${j},${i}`; R.has(s) ? R.delete(s) : R.set(s, [i, j]); }
+    for (const [i, j] of R.values()) {
+      const a = ecke(i), d = ecke(j).map((x, k) => x - a[k]), l = Math.hypot(...d); if (l < 1e-9) continue; ganz += l; const e = d.map(x => x / l);
+      const q = L.find(q => Math.abs(q.e[0] * e[0] + q.e[1] * e[1] + q.e[2] * e[2]) > .99996); q ? q.l += l : L.push({ e, l });
+    }
+    const b = L.reduce((a, q) => q.l > (a?.l || 0) + 1e-6 ? q : a, null); return b && b.l > .15 * ganz ? b.e : null;
+  }
   // Dreiecke einer Fläche, um s nach außen gerückt, damit sie vor dem Bauraum liegt
   gebiet(id, s) {
     const { V, I, F } = this.gebiete, P = [], J = [];
@@ -270,12 +280,12 @@ export class Ansicht {
   maus() {
     const c = this.c, z = new Map(); let ab = 0, weg = 0, tempo = [0, 0, 0];
     c.onpointerdown = e => { c.setPointerCapture(e.pointerId); this.halt(); z.set(e.pointerId, [e.clientX, e.clientY]); ab = 0; weg = 0; tempo = [0, 0, 0]; };
-    const los = e => { z.delete(e.pointerId); ab = 0; };
+    const los = e => { z.delete(e.pointerId); ab = 0; if (!z.size) c.classList.remove('dreht'); };
     c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && !z.size && weg > 8 && e.timeStamp - tempo[2] < 45 && Math.hypot(tempo[0], tempo[1]) > 3e-4) this.schwinge(tempo[0], tempo[1]); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY), () => this.flaeche(e.clientX, e.clientY)); };
     c.onpointercancel = los;
     c.onpointermove = e => {
-      const a = z.get(e.pointerId); if (!a) { c.classList.toggle('zeigt', this.treffer(e.clientX, e.clientY) >= 0 || (this.flaechig && this.gebiete?.F.length < 4e4 && !!this.flaeche(e.clientX, e.clientY))); return; }
-      const dx = e.clientX - a[0], dy = e.clientY - a[1]; weg += Math.abs(dx) + Math.abs(dy); z.set(e.pointerId, [e.clientX, e.clientY]); const m = this.masse().k / 2;
+      const a = z.get(e.pointerId); if (!a) return;
+      const dx = e.clientX - a[0], dy = e.clientY - a[1]; weg += Math.abs(dx) + Math.abs(dy); if (weg >= 5) c.classList.add('dreht'); z.set(e.pointerId, [e.clientX, e.clientY]); const m = this.masse().k / 2;
       if (z.size == 2) { const [q, r] = [...z.values()], l = Math.hypot(q[0] - r[0], q[1] - r[1]); if (ab) this.zoom *= l / ab; ab = l; this.s[0] += dx / 2 / m; this.s[1] -= dy / 2 / m; this.neu(); }
       else if (e.buttons == 2 || e.buttons == 4 || e.shiftKey) { this.s[0] += dx / m; this.s[1] -= dy / m; this.neu(); }
       else { this.dreh(dx * .008, dy * .008); const t = e.timeStamp, d = Math.max(4, Math.min(50, t - tempo[2])); tempo = [.5 * tempo[0] + .5 * dx * .008 / d, .5 * tempo[1] + .5 * dy * .008 / d, t]; }

@@ -2,12 +2,12 @@
 // Ein Projekt behält die Zahlen, mit denen es angelegt wurde. Erst „Für dieses Projekt nehmen“ schreibt sie um.
 import { el, glatt, haken, kreuz, lies, lupe, merkeFeld, pfeil, plus, zahl, zeile, zurueck } from './teile.js';
 
-const RECHNET = ['name', 'gruppe', 'E', 'nu', 'rho', 'Rp', 'Rm', 'sigma_w', 'verfahren'];      // das übernimmt ein Projekt, dieselbe Liste wie in werkstoffe.py
+const RECHNET = ['name', 'gruppe', 'E', 'nu', 'rho', 'Rp', 'Rm', 'A', 'sigma_w', 'verfahren'];      // das übernimmt ein Projekt, dieselbe Liste wie in werkstoffe.py
 const ANGEPASST = ' (angepasst)', nah = (a, b) => a == b || (typeof a == 'number' && typeof b == 'number' && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)));
 const grund = w => (w.name || '').replace(ANGEPASST, '');
 export const eintrag = (w, V) => V.find(v => v.name == grund(w));
 const stufe = (v, dicke) => v.stufen ? v.stufen.find(s => s.bis == dicke) || v.stufen[0] : null;
-const gleich = (w, v, dicke) => { const s = { ...v, ...stufe(v, dicke) }; return ['E', 'nu', 'rho', 'Rp', 'Rm', 'gruppe', 'sigma_w'].every(k => nah(w[k], s[k])); };
+const gleich = (w, v, dicke) => { const s = { ...v, ...stufe(v, dicke) }; return ['E', 'nu', 'rho', 'Rp', 'Rm', 'gruppe', 'sigma_w'].every(k => nah(w[k], s[k])) && (w.A == null || nah(w.A, s.A)); };
 // Wie steht der Werkstoff eines Projekts zur Datenbank? null: unbekannt, sonst der Eintrag und ob die Zahlen dieselben sind
 export function abweichung(w, V) { const v = eintrag(w, V); return v ? { v, gleich: gleich(w, v, w.dicke) } : null; }
 export function uebernimm(w, v, dicke) {

@@ -90,7 +90,7 @@ class Statik:
 
     def mises(self):
         """Größte Vergleichsspannung über die Nachweis-Lastfälle, je Zelle, in MPa. Schwingende Lastfälle zählen mit ihrer Ermüdung."""
-        if not getattr(self.auf, "ermuedung", None):
+        if not (getattr(self.auf, "ermuedung", None) or getattr(self.auf, "fkm", None)):
             return np.max([kern.mises(self.L.spannung(self.u(i))) for i in self.haupt], 0) * self.auf.werkstoff["E"]
         h = Huelle(self.auf)
         for i in self.haupt:

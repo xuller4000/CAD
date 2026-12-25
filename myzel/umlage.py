@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import direkt, flaeche, haut, kern, knicken, nachweis
+from . import direkt, fertigung, flaeche, haut, kern, knicken, nachweis
 from .aufgabe import kehl_min, weich_max
 from .ermuedung import Huelle
 from .kern import mises, nd
@@ -23,6 +23,7 @@ UMLAGE = dict(
     weite=3.5,          # Einflussweite eines Knotens in mm
     p=24.0,             # Schärfe des Spitzenmaßes
     dicke=1.6,          # Wände unter 2 x dicke werden nicht weiter abgetragen, None = nicht prüfen
+    kehle=2.5,          # kein Kehlradius darunter
     rate=0.007,         # höchstens dieser Massenanteil geht je Runde netto weg
     senken=0.015,       # höchstens so viel Spannungsabnahme (relativ) je Runde ansetzen
     glatt=1.0,          # Glättung je Runde in mm
@@ -80,6 +81,11 @@ def bohrungen(auf, form, o, h):
     return f
 
 
+def dickste(g, loch, h):
+    """Durchmesser der größten Kugel, die ins fertige Teil passt."""
+    return float(2 * fertigung.tiefe(np.maximum(g, -loch), h).max())
+
+
 def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambda *_: None, knick=0.0):
     """Netz, Masse, gewichtete Hüllspannung s je Knoten, je Sitz (größte Spannung, Verschiebung). Mit grenze dazu das Gefälle G.
     knick: geforderter Knickfaktor. Er wird am ersten Sitz gerechnet und geht als Auslastung knick / Faktor in das Gefälle ein."""
@@ -105,7 +111,7 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
             if callable(gewicht):                               # örtliches Gewicht: Funktion der Knotenlage
                 w0, gewicht = 1.0, np.asarray(gewicht(X), float)
                 gew *= gewicht[T].mean(1)**p
-            huelle, umax = Huelle(auf), 0.0
+            huelle, umax = Huelle(auf, (X, T)), 0.0
             for last in auf.nachweise:
                 if y is None or last["an"] != zuletzt["an"] or not np.allclose(last["p"], zuletzt["p"]) or last["verteilt"] != zuletzt["verteilt"]:
                     if y:
@@ -117,8 +123,8 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
                 w = huelle.dazu(last, sp, vm) * zaehlt
                 umax = max(umax, float(np.linalg.norm(uq)))
                 if grenze:
-                    # Ermüdung ist örtlich ein fester Faktor auf die Vergleichsspannung, er wandert als Gewicht in das Spitzenmaß
-                    q = gew if w is vm or not huelle.e or last["R"] >= 1 else gew * np.clip(w / np.maximum(vm, 1e-6 * vm.max()), 0, 50)[T].mean(1)**p
+                    # Ermüdung und FKM sind örtlich ein fester Faktor auf die Vergleichsspannung, er wandert als Gewicht in das Spitzenmaß
+                    q = gew if not huelle.rechnet or not huelle.f and last["R"] >= 1 else gew * np.clip(w / np.maximum(vm, 1e-6 * vm.max()), 0, 50)[T].mean(1)**p
                     J, G = y.spitzengefaelle(u, grenze / w0, q, p)
                     # Fälle nach ihrer Spitze gewichten: was weit unter der Grenze bleibt, redet kaum mit
                     faelle.append((float((w * gewicht).max()), G))
@@ -259,11 +265,13 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     V, zp = auf.verfahren, None
     if P["dicke"]:
         P["dicke"] = V.dicke(P["dicke"])
+    P["kehle"] = V.kehle(P["kehle"])
 
     def sauber(g, dick=False):
         g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)
         if dick:                                                # nur einmal am Anfang: in jeder Runde kerbt es die Stellen wieder ein, die gerade ausheilen
             g = haut.mindestdicke(kern.abstand(g, h), h, V.dicke(1.6))
+        g = np.maximum(haut.schliessen(g, h, P["kehle"]), frei)  # wo zwei Stränge zusammenwachsen, bleibt sonst eine scharfe Rille stehen
         if not V.frei:
             g = V.formen(g, h, frei, fest, zp)
         return kern.abstand(_groesstes(g), h)

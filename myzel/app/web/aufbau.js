@@ -14,6 +14,7 @@ export const ERKLAERT = {
   'Glätten und dimensionieren': 'Die Oberfläche wird glatt gezogen, jeder Strang bekommt seine Dicke.',
   'Oberfläche straken': 'Beulen und Knicke verschwinden.',
   'Kerben ausheilen': 'An Kerben mit hoher Spannung wächst Material nach.',
+  'Wellen ausgleichen': 'Knubbel und lange Wellen verschwinden aus den Strängen.',
   'Umlagern bis jeder Knoten hält': 'Material geht von kalten Stellen weg und kommt an die höchsten Spannungen.',
   'CAD-Körper und Nachweis': 'Die Form ist fertig. Jetzt entsteht der CAD-Körper und wird nachgerechnet.',
 };

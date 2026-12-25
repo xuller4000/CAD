@@ -148,6 +148,33 @@ def _nachstraken(auf, z, staerke, melde):
     return auf.verfahren.formen(haut.mindestdicke(v, h, auf.verfahren.dicke(2.4)), h, bau, fest), loch, bau, o, h
 
 
+def ausgleichen(auf, z, melde=print, stufen=((12.0, 15.0), (4.0, 9.0))):
+    """Lange Wellen und Knubbel aus den Strängen nehmen, bevor umgelagert wird. Die Kerbschleife trägt örtlich auf und hinterlässt sie, das
+    Umlagern danach verschiebt nur noch Zehntel und behielte sie. Es stellt aber die Festigkeit wieder her, die das Ausgleichen kostet.
+    stufen: (Stärke, Mittelungsweite) für straken(), die erste, bei der jeder Lastpfad bleibt, zählt."""
+    from .umlage import augen, bohrungen, lose_augen
+    g, loch, bau, o, h = z
+    ziel = (auf.g0 + auf.h / 2, auf.n, auf.h)
+    st = Statik(auf)
+    st.nur_nachweis()
+
+    def c(v):
+        return nachgiebigkeit(auf, umfuellen(v, (o, float(h)), ziel), st)
+    fest, vorher = weich_max(auf.formfelder(nd.Gitter(o, h, g.shape))[0], bau, 1.0).astype(np.float32), c(g)
+    voxel = augen(auf, g.shape, o, float(h), bau, bohrungen(auf, g.shape, o, float(h)))
+    lose = len(lose_augen(auf, g, o, float(h), bau, voxel)[0])
+    for staerke, breite in stufen:
+        v = _ab(haut.straken(_ab(g, h), o, h, staerke, breite, melde=melde), h)
+        v = _ab(np.maximum(np.minimum(haut.mindestdicke(v, h, auf.verfahren.dicke(2.4)), fest), bau), h)
+        v = auf.verfahren.formen(v, h, bau, fest)
+        nachher = c(v)
+        melde(f"Ausgleichen mit Stärke {staerke:g}: Nachgiebigkeit {nachher:.0f} nach {vorher:.0f}")
+        if 0 < nachher < 1.25 * vorher and len(lose_augen(auf, v, o, float(h), bau, voxel)[0]) <= lose:
+            return v
+        melde(f"Ausgleichen mit Stärke {staerke:g} schwächt einen Lastpfad, Nachgiebigkeit {nachher:.0f} statt {vorher:.0f}")
+    return g
+
+
 def freiform_im_bauraum(g, bau, o, h, kante, melde=print, aufmass=None):
     """Freiformflächen über die Form legen. An scharfen Ecken des Bauraums schwingen sie über. Dann werden dessen Kanten gerundet, und wo
     danach noch etwas übersteht, rückt die Wand örtlich um genau dieses Maß nach innen.
@@ -179,7 +206,7 @@ def freiform_im_bauraum(g, bau, o, h, kante, melde=print, aufmass=None):
 
 def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     """Freiformkörper mit exakten Bohrungen als STEP und STL, dazu der CalculiX-Nachweis am CAD-Körper."""
-    from . import flaeche, nachweis
+    from . import flaeche, nachweis, umlage
     P = {**FEIN, **kw}
     ordner = Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
@@ -206,6 +233,8 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     fertig = auf.verfahren.pruefe(auf, G, o, h, bau, m)
     for p in fertig["punkte"] if fertig else ():
         melde(f"{fertig['titel']}: {p['titel']} {p['wert']}{', Vorgabe ' + p['soll'] if p['soll'] else ''}{'' if p['gut'] is None else ' (gut)' if p['gut'] else ' (offen)'}")
+    if auf.fkm:
+        auf.fkm.setze_wand(auf.m * umlage.dickste(G, loch, h))
     stufen, bild, knick = [], None, None
     for w in P["netze"]:
         e, X, E, vm, rk = nachweis.rechne_sicher(ordner / "ccx", f"{name}_h{w:g}", m, w, auf, auf.nachweise, melde, knick=bool(auf.knicken) and w == P["netze"][-1])
@@ -223,11 +252,21 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
         melde(f"Gegenprobe CalculiX: Spitze {probe['max']:.1f} statt {stufen[0]['faelle'][i]['max']:.1f} MPa")
         if d > 0.05 or abs(probe["u"] / stufen[0]["faelle"][i]["u"] - 1) > 0.01:
             raise RuntimeError("CalculiX bestätigt den schnellen Löser nicht")
+    fein = None
+    if P.get("kontrolle") and max(e["max"] for e in stufen) <= P["grenze"]:     # Netzkontrolle: ändert ein viel feineres Netz noch etwas an der Spitze?
+        w = max(P["kontrolle"], stufen[-1]["netz"] * (stufen[-1]["knoten"] / 3e5)**0.45)     # nicht mehr, als in den Speicher passt
+        n = m.copy()                                            # ohne das gröbere Abstandsfeld, das schon am Netz hängt
+        try:
+            e = nachweis.rechne_sicher(ordner / "ccx", f"{name}_fein", n, w, auf, auf.nachweise, melde, feld=0.5)[0]
+            fein = dict(netz=w, **{q: e[q] for q in ("max", "p99", "u", "ort", "knoten")}, aenderung=e["max"] / stufen[-1]["max"] - 1)
+            melde(f"Netzkontrolle: Spitze {100 * fein['aenderung']:+.1f} %, Verschiebung {100 * (e['u'] / stufen[-1]['u'] - 1):+.2f} % gegen das {stufen[-1]['netz']:.1f}-mm-Netz")
+        except (RuntimeError, MemoryError) as x:
+            melde(f"Netzkontrolle nicht möglich: {x}")
     form = knick.pop("form") if knick else None
     if knick:
         knick["soll"] = auf.knicken
-    b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, gegenprobe=probe, grenze=P["grenze"], knicken=knick, fertigung=fertig,
-             spitze=P["spitze"], bestanden=bool(stufen[-1]["p99"] <= P["grenze"] and stufen[-1]["max"] <= (P["spitze"] or np.inf) and (not knick or knick["faktor"] >= auf.knicken)),
+    b = dict(masse=masse, flaeche=bericht, cad=k, nachweis=stufen, feinnetz=fein, gegenprobe=probe, grenze=P["grenze"], knicken=knick, fertigung=fertig,
+             spitze=P["spitze"], bestanden=bool(stufen[-1]["p99"] <= P["grenze"] and stufen[-1]["max"] <= (P["spitze"] or np.inf) and (not knick or knick["faktor"] >= auf.knicken) and (not fein or fein["max"] <= P["grenze"])),
              stand=time.strftime("%Y-%m-%d %H:%M"))
     (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     return b, m, (*bild, form)

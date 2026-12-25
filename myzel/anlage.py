@@ -113,6 +113,21 @@ def umrisse(T):
     return aus
 
 
+def ecken_rund(K, w, r=4.0):
+    """Ausspringende Ecken eines ebenen Abstandsfelds mit Rasterweite w runden. Sonst treffen sich zwei gerundete Kanten der Auflage in einer
+    Spitze, die feiner ist als die Freiform. Schmale Stellen, die dabei ganz verschwänden, bekommen einen kleineren Radius."""
+    r = min(r, -0.5 * float(K.min()))
+    while r > 2 * w:
+        d, i = ndimage.distance_transform_edt(K > -r, return_indices=True)
+        d = d * w + np.minimum(K[tuple(i)] + r, 0)              # Bruchteil der Zelle, sonst stünde der Rand in Stufen
+        auf = np.where(K > -r, d - r, K)
+        l, n = ndimage.label((auf > 0) & (K < 0))
+        if not n or np.bincount(l.ravel())[1:].max() * w * w < r * r:
+            return np.maximum(auf, K)
+        r /= 2
+    return K
+
+
 class Anlage:
     """Verhält sich gegenüber dem Rechenkern wie ein Anschluss mit starrem Dorn, nur sitzt der Dorn außen auf der Fläche statt in einem Loch.
     radial() liefert den Abstand zur Fläche, auf R aufgesetzt: Alles, was Umgebungen über Radius und Länge abfragt, passt damit von selbst."""
@@ -186,7 +201,7 @@ class Anlage:
         return len(self.umriss) > 0
 
     def innen(self, s, t):
-        """Abstand zum Umriss in der Ebene der Anlage, innen negativ. Aus einer Karte mit 0,25 mm Raster, bei großen Flächen gröber."""
+        """Abstand zum Umriss in der Ebene der Anlage mit runden Ecken, innen negativ. Aus einer Karte mit 0,25 mm Raster, bei großen Flächen gröber."""
         if self._karte is None:
             Z = [np.stack(self.koord(P)[:2], 1) for P in self.umriss]
             A, B = np.concatenate(Z), np.concatenate([np.roll(q, -1, 0) for q in Z])
@@ -200,7 +215,7 @@ class Anlage:
                 d = np.minimum(d, (x - p[0] - u * r[0])**2 + (y - p[1] - u * r[1])**2)
                 if r[1]:
                     drin ^= ((p[1] > y) != (q[1] > y)) & (x < p[0] + (y - p[1]) * r[0] / r[1])
-            self._karte = lo, w, np.where(drin, -1, 1) * np.sqrt(d)
+            self._karte = lo, w, ecken_rund(np.where(drin, -1, 1) * np.sqrt(d), w)
         lo, w, K = self._karte
         s, t = np.asarray(s), np.asarray(t)
         return ndimage.map_coordinates(K, [(s.ravel() - lo[0]) / w, (t.ravel() - lo[1]) / w], order=1, mode="nearest").reshape(s.shape)
