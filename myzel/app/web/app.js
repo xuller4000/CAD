@@ -464,11 +464,11 @@ function daumen() {
   if (S.start?.mac) kopfzeile();
 }
 // Am Mac sind Kopfzeile und Titelleiste eins: wo kein Knopf ist, lässt sich das Fenster ziehen
-let leiste = '', kopfuhr = null, meldet = false;
+let leiste = '', kopfuhr = null, meldet = false, nochmal = false;
 window.vollbild = v => { document.body.classList.toggle('voll', v); if (S.P) daumen(); kopfzeile(); };      // ruft das Mac-Fenster: im Vollbild fehlen die drei Knöpfe
 // Die Menüleiste am Mac fragt hier, was gerade geht, und ruft window.menue
 const menuestand = () => ({ projekt: !!S.P, ergebnis: !!S.ergebnis && !!S.P, rechnet: S.lauf?.zustand == 'rechnet', seite: S.schritt, dialog: !!document.querySelector('dialog[open]') });
-async function kopfzeile() { if (meldet || !S.start?.mac && !S.start?.menue) return; const r = [...document.querySelectorAll('body>header>*,dialog[open]')].map(e => e.getBoundingClientRect()).filter(r => r.width && r.top < 72).map(r => [Math.floor(r.left), Math.ceil(r.right)]), m = menuestand(), t = JSON.stringify([r, m]); if (t == leiste) return; meldet = true; try { await hol('kopf', { belegt: r, menue: m }); leiste = t; } catch { } meldet = false; }      // immer nur eine Meldung unterwegs, sonst überholt eine alte die neue
+async function kopfzeile() { if (!S.start?.mac && !S.start?.menue) return; if (meldet) { nochmal = true; return; } const r = [...document.querySelectorAll('body>header>*,dialog[open]')].map(e => e.getBoundingClientRect()).filter(r => r.width && r.top < 72).map(r => [Math.floor(r.left), Math.ceil(r.right)]), m = menuestand(), t = JSON.stringify([r, m]); if (t == leiste) return; meldet = true; try { await hol('kopf', { belegt: r, menue: m }); leiste = t; } catch { } meldet = false; if (nochmal) { nochmal = false; kopfzeile(); } }      // immer nur eine Meldung unterwegs, sonst überholt eine alte die neue
 let gemalt;
 function male() {
   const t = $('#tafel'), y = t.scrollTop, zurueck = gemalt == S.schritt ? merkeFeld(t) : null;
@@ -539,6 +539,7 @@ const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) r
   addEventListener('resize', () => { rand(); if (S.P) { daumen(); rollt(); } else if (S.start?.mac) kopfzeile(); }); addEventListener('pagehide', () => { if (S.P) navigator.sendBeacon(`/api/projekt?p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}`, JSON.stringify(S.P)); });
   addEventListener('contextmenu', e => { if (S.start?.eigen && !e.target.closest?.('input,textarea,pre')) e.preventDefault(); });      // „Neu laden“ hat in einem Programm nichts verloren
   // Datei, die im Finder mit Myzel geöffnet oder aufs Dock-Symbol gezogen wurde
+  new MutationObserver(kopfzeile).observe(W.k, { attributes: true, attributeFilter: ['open'] });      // die Menüleiste sofort freigeben oder sperren
   const gebracht = sicher(async () => { if (S.P) await speichern(); const d = await hol('gebracht', {}); if (d.projekt) { if (W.k.open) W.k.close(); aufmachen(d); } });
   const tun = { oeffnen: () => waehlen(), projekte: heim, beispiel: () => $('#beispiel').click(), sichern: () => sichern('bauteil.step'), kostenblatt: async () => { await speichern(); return sichern('kostenblatt.csv'); }, rechnen: () => $('#los').click(), stopp: () => hol('stopp', {}), werkstoffe: () => W.zeige(), einpassen: () => A.mitte(), gebracht };
   window.menue = sicher(async was => { const [a, k] = was.split(':'); document.activeElement?.blur?.(); await (a == 'seite' ? geh(k) : tun[a]()); kopfzeile(); });

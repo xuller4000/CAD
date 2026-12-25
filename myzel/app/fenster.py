@@ -435,10 +435,12 @@ def menue_probe(f, js, sag, warte, im_hauptfaden, stl):
         return aus
 
     def waehle(oben, text):
+        warte(lambda: frei()[text], f"„{text}“ ist wählbar", 15)
         m = leiste.itemWithTitle_(oben).submenu()
         im_hauptfaden(lambda: m.performActionForItemAtIndex_(m.indexOfItemWithTitle_(text)))
     warte(lambda: frei()["Lasten"], "Menüpunkte für das offene Projekt wählbar", 15)
     an = frei()
+    sag(f"Wählbar: {[k for k, v in an.items() if v]}")
     assert an["Berechnen"] and an["Im Finder zeigen"] and not an["Ergebnis"] and not an["Bauteil sichern …"] and not an["Rechnung abbrechen"], an
     waehle("Bauteil", "Lasten")
     warte("myzel.S.schritt == 'lasten'", "Menü Bauteil, Lasten", 15)
