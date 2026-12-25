@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import __version__, ermuedung, fertigung, fkm, werkstoffe
+from .. import __version__, ermuedung, fertigung, fkm, kosten, werkstoffe
 from .pruefung import pruefe
 
 WEB = Path(__file__).parent / "web"
@@ -134,7 +134,7 @@ class Werkstatt:
         self.ordner.mkdir(parents=True, exist_ok=True)
         self.db = werkstoffe.Datenbank(self.ordner)
         self.offen, self.lauf, self.schloss = None, None, threading.RLock()
-        self.netz = {}
+        self.netz, self.masse, self.kostenschloss = {}, {}, threading.Lock()
 
     def pfad(self, name=None):
         name = name or self.offen or ""
@@ -270,11 +270,40 @@ class Werkstatt:
         return dict(zustand=ende if ende and da >= len(l.zeilen) else "rechnet", zeilen=z, n=da, projekt=l.projekt)
 
     def datei(self, name, projekt=None):
-        """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts."""
+        """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts. Das Kostenblatt entsteht erst beim Holen."""
+        if name == "kostenblatt.csv":
+            o = self.pfad(projekt)
+            p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
+            v, w = self.kosten(p, projekt)
+            (o / name).write_text(kosten.tabelle(v, w, o.name), encoding="utf-8", newline="")
+            return o / name, f"{o.name} Kosten.csv"
         f = self.pfad(projekt) / "ergebnis" / Path(name).name
         if f.suffix not in (".step", ".stl", ".inp", ".html", ".json") or not f.is_file():
             raise FileNotFoundError("Datei nicht gefunden")
         return f, f"{f.parents[1].name}{f.name.removeprefix('bauteil')}"
+
+    def kosten(self, p, name=None):
+        """(Vergleich der Verfahren, Werkstoff mit Preis). Gemessen am fertigen Teil, ohne Ergebnis geschätzt aus dem Bauraum. Der Preis kommt immer frisch aus der Datenbank."""
+        o, a, k = self.pfad(name), p["aufgabe"], p.get("kosten") or {}
+        zahl = lambda q, sonst: q if isinstance(q, (int, float)) and math.isfinite(q) and q > 0 else sonst  # noqa: E731
+        w = a["werkstoff"]
+        e = werkstoffe.finde((w.get("name") or "").replace(" (angepasst)", ""), self.db.liste()) or {}
+        eigen = zahl(k.get("material"), None)
+        preis = eigen or e.get("preis") or kosten.uebliches(w)
+        w = {**w, "preis": preis, "preis_fest": bool(eigen or (e and e["herkunft"] != "mitgeliefert" and e.get("preis") and e["preis"] != (e.get("original") or {}).get("preis")))}
+        stl = o / "ergebnis" / "bauteil.stl"
+        with self.kostenschloss:                                # zwei Anfragen kurz nacheinander sollen das Teil nicht zweimal vermessen
+            if stl.is_file() and self.ergebnis(name):
+                marke = str(stl), stl.stat().st_mtime_ns
+                if self.masse.get("marke") != marke:
+                    from ..aufgabe import lade_netz
+                    b = json.loads((o / "ergebnis" / "bauteil.json").read_text(encoding="utf-8"))
+                    self.masse = dict(marke=marke, F=kosten.merkmale(lade_netz(stl), json.loads((o / "aufgabe.json").read_text(encoding="utf-8")), (b.get("fertigung") or {}).get("zug")))
+                F = self.masse["F"]
+            else:
+                F = kosten.vorab(self._netz(o / json.loads((o / "projekt.json").read_text(encoding="utf-8"))["aufgabe"]["bauraum"])["tri"], a, zahl(p.get("anteil"), 0.2))
+        v = kosten.vergleich(F, w, min(1e7, max(1, zahl(k.get("menge"), 100))), min(1e6, max(1, zahl(k.get("lose"), 1))), k.get("eigen"), (a.get("fertigung") or {}).get("verfahren", "frei"))
+        return dict(v, preisart="dein eigener Preis für dieses Projekt" if eigen else e.get("preisart") or ("" if e.get("preis") else "üblicher Preis der Gruppe, beim Werkstoff steht keiner")), w
 
     def bilder(self, name=None):
         """Alle Bilder vom Wachsen: Nummer, Zeit, Schritt, Masse, dazu, weg."""
@@ -541,6 +570,8 @@ def mach_server(ordner=None, port=0):
                     if W.lauf:
                         W.lauf.stopp()
                     return self._sende(200, dict(ok=True))
+                if a == "kosten":                               # vermisst das Teil, das dauert beim ersten Mal ein paar Sekunden
+                    return self._sende(200, W.kosten(json.loads(daten), p)[0])
                 with W.schloss:
                     if a == "bauraum":
                         r = W.neu(q["name"], daten)

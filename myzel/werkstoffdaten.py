@@ -342,3 +342,25 @@ SAETZE = [
         PETG (FDM)       | | 19/19 | | E=1710; rho=1.27; quelle={ULTIMAKER}PETG/Ultimaker-PETG-TDS-v1.00.pdf
         PA (FDM)         | | 23/23 | | E=2300; rho=1.14; quelle={ULTIMAKER}NYLON/Ultimaker-Nylon-TDS-v5.00.pdf; art=Polyamid, Filamentdruck"""),
 ]
+
+# Einkaufspreise in €/kg ohne Steuer, Stand 2026: (Muster auf "Gruppe Name (Art)", Preis, Lieferform und Beleg). Der erste Treffer gilt.
+# Belege: DFMA = Kostenleitfäden von Boothroyd Dewhurst (dfma.com/resources, in $/lb, umgerechnet mit 1,1225 $/€), übrige Quellen in kosten.py.
+# "Schätzung" heißt: keine Quelle mit genau diesem Werkstoff gefunden, Preis zwischen belegte Nachbarn gelegt. Vor einer Bestellung ersetzt ihn das Angebot.
+SCHMELZE, STAB, PULVER, FILAMENT = "Schmelze", "Stab und Platte", "Pulver", "Filament"
+PREISE = [
+    (r"gjs .*ADI", 2.4, f"{SCHMELZE}, Schätzung"), (r"^gjs", 1.8, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^gjl", 1.2, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^gjm", 1.6, f"{SCHMELZE}, Schätzung"),
+    (r"stahlguss .*1\.4(470|469|517)", 13.0, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*1\.4(408|409|581)", 8.0, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*Nichtrostend", 6.5, f"{SCHMELZE}, Boothroyd Dewhurst"),
+    (r"stahlguss GX", 5.5, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*Ni", 3.8, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*(Cr|Feinguss)", 3.2, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^stahlguss", 2.7, f"{SCHMELZE}, Boothroyd Dewhurst"),
+    (r"alguss .*Druckguss", 2.6, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^alguss", 3.3, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"mg .*Druckguss", 3.5, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^mg", 20.0, f"{STAB}, Schätzung"),
+    (r"stahl (42CrMo4|34CrMo4|25CrMo4)", 2.1, f"{STAB}, Händlerpreise 1,70 bis 2,63"), (r"stahl S690", 2.2, f"{STAB}, Schätzung"), (r"stahl (S\d|C45)", 1.4, f"{STAB}, Schätzung"),
+    (r"stahl (34CrNiMo6|30CrNiMo8|31CrMoV9|18CrNiMo7)", 3.0, f"{STAB}, Schätzung"), (r"^stahl", 2.2, f"{STAB}, Schätzung"),
+    (r"rostfrei 1\.4539", 13.0, f"{STAB}, Schätzung"), (r"rostfrei 1\.4(401|404|571)", 5.5, f"{STAB}, Legierungszuschlag 4,10 plus Grundpreis"), (r"rostfrei 1\.4(462|542)", 7.0, f"{STAB}, Schätzung"),
+    (r"rostfrei 1\.4(313|418)", 5.5, f"{STAB}, Schätzung"), (r"rostfrei 1\.40", 3.0, f"{STAB}, Schätzung"), (r"^rostfrei", 3.8, f"{STAB}, Legierungszuschlag 2,30 plus Grundpreis"),
+    (r"al .*-7", 8.0, f"{STAB}, Schätzung"), (r"al .*-2", 8.0, f"{STAB}, Schätzung"), (r"al .*-6082", 5.4, f"{STAB}, RFQdecoder"), (r"^al ", 5.2, f"{STAB}, Schätzung"),
+    (r"titan .*L-PBF", 330.0, f"{PULVER}, Simpson, 250 bis 500 $"), (r"titan Ti-6", 45.0, f"{STAB}, HonTitan, 15 bis 66 $"), (r"^titan", 25.0, f"{STAB}, HonTitan, ab 18 $"),
+    (r"cu CuZn", 8.0, f"{STAB}, Schätzung"), (r"^cu", 14.0, f"{STAB}, Schätzung"),
+    (r"^alsi_druck", 85.0, f"{PULVER}, MakerVerse, 60 bis 115"), (r"metalldruck IN718", 450.0, f"{PULVER}, MakerVerse, 350 bis 700"), (r"^metalldruck", 85.0, f"{PULVER}, MakerVerse, 60 bis 115"),
+    (r"(pa12|kunststoff) .*SLS", 75.0, f"{PULVER}, Formlabs, 45 bis 100 $"), (r"kunststoff PA .*FDM", 55.0, f"{FILAMENT}, Schätzung"), (r"kunststoff .*FDM", 25.0, f"{FILAMENT}, Schätzung"),
+    (r"kunststoff PEEK-CF", 170.0, f"{STAB}, Schätzung"), (r"kunststoff PEEK-GF", 130.0, f"{STAB}, Schätzung"), (r"kunststoff PEEK", 110.0, f"{STAB}, Schätzung"), (r"kunststoff PEI", 45.0, f"{STAB}, Schätzung"),
+    (r"kunststoff (PPS|PSU|PVDF)", 37.0, f"{STAB}, Schätzung"), (r"kunststoff PTFE", 22.0, f"{STAB}, Schätzung"), (r"kunststoff .*-GF", 12.0, f"{STAB}, Schätzung"), (r"kunststoff (PVC|PP|PE-HD)", 5.0, f"{STAB}, Schätzung"),
+    (r"^kunststoff", 8.0, f"{STAB}, Schätzung")]

@@ -37,6 +37,7 @@ python -m myzel
 5. **Fertigung**: Verfahren wählen. Mindestwand, Radien und Formschräge sind vorbelegt und lassen sich überschreiben.
 6. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
 7. **Ergebnis**: Masse, Auslastung auf Festigkeit, Ermüdung und Knicken, die Prüfungen des Verfahrens und die Dateien (STEP, STL, INP für CalculiX, 3D-Bericht).
+8. **Kosten**: Stückzahl eintragen und sehen, was ein Stück kostet, woraus sich der Preis zusammensetzt und ab welcher Menge ein anderes Verfahren günstiger wird. Geht schon vor der Rechnung als Schätzung.
 
 ## Werkstoffdatenbank
 
@@ -45,6 +46,14 @@ Mitgeliefert sind 230 Werkstoffe: Stahl, nichtrostender Stahl, Stahlguss, Sphär
 Jeder Wert lässt sich ändern, neue Werkstoffe kommen über das Plus dazu. Ein geänderter Eintrag zeigt daneben den mitgelieferten Wert und lässt sich zurücksetzen. Alles Eigene liegt in `werkstoffe.json` im Arbeitsordner und wandert per Export und Import auf andere Rechner. Projekte behalten die Zahlen, mit denen sie angelegt wurden; hat sich in der Datenbank etwas geändert, sagt die Seite Werkstoff das und bietet die neuen Werte an.
 
 Die Daten stehen in [myzel/werkstoffdaten.py](myzel/werkstoffdaten.py). Sie sind gegen Datenblätter geprüft, für den Nachweis zählt trotzdem das Zeugnis zum Werkstoff.
+
+## Kosten
+
+Myzel misst am fertigen Teil Masse, Oberfläche, dickste Stelle, Hinterschnitte je Achse, unerreichbare Stellen und die Anschlüsse. Daraus rechnet es für jedes der zehn Verfahren Posten für Posten: Material mit Anguss oder Spänen, Fertigung, Nacharbeit, Bearbeitung der Bohrungen, Rüsten je Los und Werkzeug samt Standmenge. Beim Guss sucht es sich den günstigsten Weg selbst (Handformen, Maschinenformen oder gedruckte Sandform, Holz- oder Metallmodell, Zahl der Nester). Unter jedem Posten steht, wie er zustande kommt, und das Kostenblatt nimmt alles als CSV mit.
+
+Der Preis pro Kilogramm steht bei jedem Werkstoff in der Datenbank und lässt sich ändern. Eigene Stundensätze, Werkzeugkosten oder ein echtes Angebot trägt man auf der Kostenseite ein.
+
+Die Sätze stammen aus veröffentlichten Leitfäden und Preislisten von 2026, die Quellen stehen in [myzel/kosten.py](myzel/kosten.py). Wo es keine gab, steht „Annahme“ oder „Schätzung“ dabei. Geeicht ist das Modell an den Beispielrechnungen von Boothroyd Dewhurst und an den Rohgusspreisen einer Gießerei. Es sind Richtwerte ohne Steuer mit einer Spanne, kein Angebot.
 
 ## Was nachgewiesen wird
 

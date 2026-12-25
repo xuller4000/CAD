@@ -5,7 +5,7 @@ Projekte behalten immer die Zahlen, mit denen sie angelegt wurden. Eine Änderun
 
 Ein Eintrag: name, nummer, art, gruppe, E, Rp, Rm in MPa, nu, rho in kg/mm³, A in %, haerte (HBW als Text), sigma_w (Wechselfestigkeit als Amplitude
 in MPa, polierter Stab, R = -1), stufen (Liste aus bis, Rp, Rm, A: bis zu dieser Dicke in mm), verfahren (Schlüssel aus fertigung.VERFAHREN),
-werte ("mindest" oder "typisch"), hinweis, quelle (Liste). Rp, Rm und A gehören bei Einträgen mit Stufen zur dünnsten."""
+werte ("mindest" oder "typisch"), preis in €/kg, preisart (Lieferform und Beleg dazu), hinweis, quelle (Liste). Rp, Rm und A gehören bei Einträgen mit Stufen zur dünnsten."""
 import copy
 import functools
 import json
@@ -15,14 +15,14 @@ import re
 from pathlib import Path
 
 from . import ermuedung, fertigung
-from .werkstoffdaten import SAETZE
+from .werkstoffdaten import PREISE, SAETZE
 
 DATEI = "werkstoffe.json"
 GRENZEN = {                                                     # Feld: Name, Einheit, kleinster, größter Wert, Pflicht
     "E": ("E-Modul", "MPa", 1.0, 1.5e6, True), "nu": ("Querkontraktion", "", 0.0, 0.49, True), "rho": ("Dichte", "kg/mm³", 1e-8, 3e-5, True),
     "Rp": ("Streckgrenze", "MPa", 0.01, 1e4, True), "Rm": ("Zugfestigkeit", "MPa", 0.01, 1e4, True), "A": ("Bruchdehnung", "%", 0.0, 2000.0, False),
-    "sigma_w": ("Wechselfestigkeit", "MPa", 0.01, 1e4, False)}
-TEXTE = dict(name=60, nummer=30, art=60, haerte=30, hinweis=600)
+    "sigma_w": ("Wechselfestigkeit", "MPa", 0.01, 1e4, False), "preis": ("Preis", "€/kg", 0.001, 1e6, False)}
+TEXTE = dict(name=60, nummer=30, art=60, haerte=30, hinweis=600, preisart=80)
 RECHNET = ("name", "gruppe", "E", "nu", "rho", "Rp", "Rm", "A", "sigma_w", "verfahren")    # das übernimmt ein Projekt
 
 
@@ -56,6 +56,7 @@ def _mitgeliefert():
                 w["haerte"] = haerte
             w["verfahren"] = list(w["verfahren"])
             w.setdefault("werte", "mindest")
+            w["preis"], w["preisart"] = next(q[1:] for q in PREISE if re.search(q[0], f"{w['gruppe']} {name} ({w['art']})"))
             aus.append({k: v for k, v in w.items() if v != ""})
     return aus
 

@@ -51,7 +51,7 @@ def _pruefe(args):
             raise SystemExit("FEHLER: Server lässt fremde Anfragen durch")
         except urllib.error.HTTPError as e:
             assert e.code == 403
-        for f in ("", "app.js", "ansicht.js", "aufbau.js", "kos.js", "stoffe.js", "teile.js", "app.css", "zeichen.svg"):
+        for f in ("", "app.js", "ansicht.js", "aufbau.js", "kos.js", "kosten.js", "stoffe.js", "teile.js", "app.css", "zeichen.svg"):
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(basis + f, timeout=20) as a:
                 assert len(a.read()) > 300, f
         d = hol("beispiel", {})
@@ -86,6 +86,10 @@ def _pruefe(args):
             time.sleep(0.5)
         assert r["zustand"] == "fertig" and bilder > 3, (r["zustand"], bilder)
         e = hol("ergebnis")["ergebnis"]
+        k = hol("kosten", {**p, "kosten": dict(menge=500, lose=1)})
+        assert not k["geschaetzt"] and len(k["verfahren"]) > 2 and abs(k["masse"] / e["masse"] - 1) < 0.02 and all(r["von"] < r["stueck"] < r["bis"] for r in k["verfahren"]), k["masse"]
+        assert "Sandguss;Material" in hol("datei?name=kostenblatt.csv", roh=True).decode("utf-8-sig")
+        sag(f"Kosten für {len(k['verfahren'])} Verfahren gerechnet, {k['verfahren'][0]['titel']} {k['verfahren'][0]['stueck']:.2f} € je Stück")
         endungen = {Path(q["name"]).suffix for q in e["dateien"]}
         assert endungen == {".step", ".stl", ".inp", ".html"}, endungen
         assert 0.3 < e["masse"] < 1.5 and e["nachweis"][-1]["max"] < 2 * e["grenze"], (e["masse"], e["nachweis"][-1]["max"])

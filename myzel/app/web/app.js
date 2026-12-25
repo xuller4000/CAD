@@ -1,5 +1,6 @@
 import { Ansicht, kantig, zerlege } from './ansicht.js';
 import { Aufbau, ERKLAERT } from './aufbau.js';
+import { Kosten, euro } from './kosten.js';
 import { BAURAUM, ausWinkel, ausX, ausZ, gedreht, heraus, hinein, rund, zuWinkel } from './kos.js';
 import { Stoffe, abweichung, benenne, uebernimm } from './stoffe.js';
 import { el, glatt, haken, lies, merkeFeld, pfeil, svg, zahl, zeile } from './teile.js';
@@ -24,9 +25,9 @@ function melde(t, knopf) { const m = $('#meldung'), wo = $('dialog[open]:not(.ge
 const sicher = f => async (...a) => { document.body.classList.add('arbeitet'); try { return await f(...a); } catch (e) { console.error(e); melde(e.message); } finally { document.body.classList.remove('arbeitet'); } };
 
 const S = { start: null, name: null, P: null, schritt: 'bauraum', wahl: null, meldungen: [], ergebnis: null, lauf: null, zeig: { bauraum: true, lasten: true } };
-const SCHRITTE = [['bauraum', 'Bauraum'], ['anschluesse', 'Anschlüsse'], ['lasten', 'Lasten'], ['werkstoff', 'Werkstoff'], ['fertigung', 'Fertigung'], ['rechnen', 'Rechnen'], ['ergebnis', 'Ergebnis']];
+const SCHRITTE = [['bauraum', 'Bauraum'], ['anschluesse', 'Anschlüsse'], ['lasten', 'Lasten'], ['werkstoff', 'Werkstoff'], ['fertigung', 'Fertigung'], ['rechnen', 'Rechnen'], ['ergebnis', 'Ergebnis'], ['kosten', 'Kosten']];
 const dunkel = matchMedia('(prefers-color-scheme: dark)'), BLAU = () => dunkel.matches ? [.27, .49, .86] : [.05, .25, .56], ORANGE = [.88, .40, .08], GRAU = [.60, .62, .66], METALL = [.70, .73, .78], ACHSFARBE = [[.90, .25, .22], [.20, .65, .30], [.10, .45, .90]];
-let A, B, W;
+let A, B, W, K;
 
 /* ---------- Eingabebausteine ---------- */
 function feld(o, k, einheit, wie = {}) {
@@ -141,7 +142,7 @@ let unten = false, steht = false;
 addEventListener('pointerdown', () => unten = true, true); for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, () => setTimeout(() => unten = false), true);
 function bald() { if (steht) return; steht = true; const tu = () => { if (unten) return setTimeout(tu, 20); steht = false; if (S.P) male(); }; setTimeout(tu); }
 function geaendert(neu) { if (neu) bald(); szene(); clearTimeout(uhr); uhr = setTimeout(speichern, 250); }
-function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P), name = S.name; return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt]), name); if (S.name != name) return; S.meldungen = r.meldungen; if (JSON.stringify(r.werte) != JSON.stringify(S.werte)) { S.werte = r.werte; if (['fertigung', 'werkstoff'].includes(S.schritt)) bald(); } if (S.ergebnis) S.ergebnis.veraltet = r.veraltet; schritteMalen(); hinweiseMalen(); }).catch(e => melde(e.message)); }
+function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P), name = S.name; return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt]), name); if (S.name != name) return; S.meldungen = r.meldungen; if (JSON.stringify(r.werte) != JSON.stringify(S.werte)) { S.werte = r.werte; if (['fertigung', 'werkstoff'].includes(S.schritt)) bald(); } if (S.ergebnis) S.ergebnis.veraltet = r.veraltet; schritteMalen(); hinweiseMalen(); K.frisch(); }).catch(e => melde(e.message)); }
 
 /* ---------- Seiten ---------- */
 const hinweisbox = el('div'), fehler = s => S.meldungen.filter(m => m.art == 'fehler' && (!s || m.schritt == s));
@@ -275,10 +276,11 @@ const SEITEN = {
   },
   fertigung() {
     const f = auf().fertigung ??= { verfahren: 'frei' }, V = S.start.verfahren, { gruppe: g, verfahren: ueblich } = auf().werkstoff, passt = v => v.key == 'frei' || (ueblich?.length ? ueblich.includes(v.key) : !v.gruppen || !g || g == 'sonst' || v.gruppen.includes(g)), v = V.find(v => v.key == f.verfahren) || V[0], W = S.werte || {};
-    const nimm = k => { if (k != v.key) tipp(); auf().fertigung = { verfahren: k, ...(f.zug && { zug: f.zug }) }; geaendert(true); }, reihe = q => el('button.zeile.wahl' + (q === v ? '.an' : ''), { 'aria-pressed': String(q === v), onclick: () => nimm(q.key) }, el('span', { style: 'flex:1' }, q.titel, el('small', null, q.kurz)), q === v && haken());
+    const nimm = k => { if (k != v.key) tipp(); auf().fertigung = { verfahren: k, ...(f.zug && { zug: f.zug }) }; geaendert(true); }, reihe = q => el('button.zeile.wahl' + (q === v ? '.an' : ''), { 'aria-pressed': String(q === v), onclick: () => nimm(q.key) }, el('span', { style: 'flex:1' }, q.titel, el('small', null, q.kurz)), q === v && haken(), preis(q));
+    const preis = q => { const p = K.preisFuer(q.key); return p && el('b' + (p.nein.length ? '.fraglich' : ''), null, euro(p.stueck)); }, zeigt = K.d && V.some(q => K.preisFuer(q.key));
     const da = V.filter(passt), rest = V.filter(q => !passt(q)), zug = f.zug ?? 'auto', eigen = Array.isArray(zug), zahlen = [['wand', 'Mindestwand', 'mm'], ['schraege', 'Formschräge', '°'], ['radius', 'Mindestradius', 'mm']].filter(([k]) => W[k] != null);
     return [el('h2', null, 'Fertigung'), el('p', null, 'Wie wird das Teil hergestellt? Myzel achtet dann selbst auf Mindestwand, Radien und Formschrägen.'),
-      el('div.gruppe', null, da.map(reihe)),
+      el('div.gruppe', null, da.map(reihe)), zeigt && el('p.klein', null, `Preise je Stück bei ${zahl(K.d.menge, 0)} Stück, ${K.d.geschaetzt ? 'grob geschätzt aus dem Bauraum' : 'gemessen am letzten Ergebnis'}. `, el('button.textknopf', { onclick: () => geh('kosten') }, 'Kosten ansehen')),
       rest.length > 0 && el('details', { open: rest.includes(v) }, el('summary', null, `${rest.length} Verfahren, die für ${auf().werkstoff.name || 'diesen Werkstoff'} unüblich sind`), el('div.gruppe', { style: 'margin-top:4px' }, rest.map(reihe))),
       v.zug && [el('h3', null, v.key == 'fraesen3' ? 'Werkzeugachse' : 'Entformungsrichtung'), wahlfeld([['auto', 'Auto'], ['x', 'X'], ['y', 'Y'], ['z', 'Z'], ['eigen', 'Eigene']], eigen ? 'eigen' : zug, k => { f.zug = k == 'eigen' ? [0, 0, 1] : k; geaendert(true); }, 'Entformungsrichtung'),
         eigen ? vektor(zug, ['X', 'Y', 'Z'], { name: 'Richtung', neu: true }) : el('p.klein', null, zug == 'auto' ? 'Myzel nimmt die Richtung, in der am wenigsten aufgefüllt werden muss.' : 'Die beiden Formhälften öffnen sich längs dieser Achse.')],
@@ -296,6 +298,7 @@ const SEITEN = {
       hinweisbox, el('button.knopf.blau.breit', { id: 'starten', style: 'margin-top:16px;position:relative', disabled: !!fehler().length, onclick: starten }, S.ergebnis ? 'Neu berechnen' : 'Berechnen'),
       el('p.klein.mitte', { style: 'margin-top:10px' }, S.ergebnis ? 'Das vorhandene Ergebnis wird erst ersetzt, wenn die neue Rechnung gelungen ist.' : 'Dauert je nach Teil einige Minuten bis Stunden. Du kannst zusehen, wie das Teil wächst.')];
   },
+  kosten() { return K.seite(); },
   ergebnis() {
     const e = S.ergebnis; if (!e) return [el('h2', null, 'Ergebnis'), el('p', null, 'Hier erscheint das fertige Bauteil, sobald gerechnet wurde.')];
     const n = e.nachweis.at(-1), sp = Math.max(...e.nachweis.map(x => x.max), e.feinnetz?.max || 0), genau = x => zahl(x, e.grenze < 100 || (!e.bestanden && Math.round(sp) == Math.round(e.grenze)) ? 1 : 0);      // sonst stünde da „20 von 20“ und trotzdem durchgefallen
@@ -411,7 +414,7 @@ async function ergebnisLaden() { A.setze('form', null); if (!S.ergebnis) return;
 /* ---------- 3D ---------- */
 function szene() {
   if (!S.P) return;
-  const in3 = S.schritt, rechnet = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name, fertigTeil = !!S.ergebnis && in3 == 'ergebnis', waechst = rechnet && in3 == 'rechnen', leiste = B.liste.length > 0 && (waechst || (fertigTeil && !!S.zeig.aufbau)), form = fertigTeil || leiste;
+  const in3 = S.schritt, rechnet = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name, fertigTeil = !!S.ergebnis && (in3 == 'ergebnis' || in3 == 'kosten'), waechst = rechnet && in3 == 'rechnen', leiste = B.liste.length > 0 && (waechst || (fertigTeil && !!S.zeig.aufbau)), form = fertigTeil || leiste;
   B.sichtbar(leiste, waechst); rand(); if (leiste && (B.live || !A.teile.has('bau'))) B.zeige(B.live ? B.liste.length - 1 : Math.max(0, B.i)); A.zeige('bau', leiste); A.zeige('weg', leiste && B.farbig);
   A.zeige('raum', !form); A.zeige('hauch', form && S.zeig.bauraum && (!fertigTeil || leiste)); A.zeige('kanten', S.zeig.bauraum && (!fertigTeil || leiste));
   const knickt = fertigTeil && !leiste && !!S.zeig.knick && A.teile.has('knick'); A.zeige('knick', knickt); A.zeige('form', fertigTeil && !leiste && !knickt && !S.zeig.spannung); A.zeige('spannung', fertigTeil && !leiste && !knickt && S.zeig.spannung);
@@ -447,7 +450,7 @@ function szene() {
 const einheit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
 let blickwas = '';
 function blickMalen(leiste) {
-  const E = S.schritt == 'ergebnis' && S.ergebnis, um = k => () => { S.zeig[k] = !S.zeig[k]; szene(); }, dreh = r => () => { tipp(); A.richtung(r); };
+  const E = ['ergebnis', 'kosten'].includes(S.schritt) && S.ergebnis, um = k => () => { S.zeig[k] = !S.zeig[k]; szene(); }, dreh = r => () => { tipp(); A.richtung(r); };
   const L = [...['X', 'Y', 'Z'].map(r => [r, null, dreh(r), `Blick längs ${r}`]), ['Schräg', null, dreh('iso')], ['Einpassen', null, () => A.mitte()], null, leiste && ['Änderungen', B.farbig, () => { B.faerbe(!B.farbig); szene(); }], E && B.liste.length > 0 && ['Aufbau', !!S.zeig.aufbau, () => { S.zeig.aufbau = !S.zeig.aufbau; if (S.zeig.aufbau) B.i = -1; szene(); if (S.zeig.aufbau) B.spiele(); }],
     E && !leiste && E.fertigung && ['Fertigung', !!S.zeig.fertigung, um('fertigung')], E && !leiste && A.teile.has('knick') && ['Knickform', !!S.zeig.knick, um('knick')], E && !leiste ? ['Spannung', !!S.zeig.spannung, um('spannung')] : ['Bauraum', S.zeig.bauraum, um('bauraum')]].filter(x => x !== false && x !== undefined);
   const was = L.map(x => x ? x[0] : '|').join(); if (was != blickwas) $('#blick').replaceChildren(...L.map(x => x ? el('button', { title: x[3] || null }, x[0]) : el('i'))); blickwas = was;      // stehen bleiben, solange es dieselben Knöpfe sind: sonst bricht das Zurückfedern ab
@@ -461,7 +464,7 @@ function stand(k) {
   const n = fehler(k).length, a = auf(), gesetzt = a.anschluesse.filter(a => a.typ != 'frei').length, F = a.lasten.map(l => Math.hypot(...l.kraft)), M = Math.max(0, ...a.lasten.map(l => Math.hypot(...(l.moment || [0])))), kraft = F => F < 1000 ? `${zahl(F, 0)} N` : `${zahl(F / 1000, F < 1e5 ? 1 : 0)} kN`, laeuft = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name;
   if (n) return { anschluesse: gesetzt ? 'unvollständig' : 'noch keine', lasten: a.lasten.length ? 'unvollständig' : 'noch keine' }[k] || 'bitte prüfen';
   return { bauraum: `${zahl(S.volumen / 1000, S.volumen < 1e4 ? 2 : 0)} cm³`, anschluesse: gesetzt ? `${gesetzt} gesetzt` : 'noch keine', lasten: F.length > 1 ? `${F.length} Fälle` : F[0] > 0 ? kraft(F[0]) : M > 0 ? `${zahl(M / 1000, 0)} Nm` : 'noch keine', werkstoff: a.werkstoff.name, fertigung: S.start.verfahren.find(v => v.key == (a.fertigung?.verfahren || 'frei'))?.titel,
-    rechnen: laeuft ? `${Math.round(100 * S.lauf.anteil)} %` : { entwurf: 'Entwurf', standard: 'Standard', fein: 'Fein' }[S.P.stufe], ergebnis: S.ergebnis ? (S.ergebnis.veraltet ? 'veraltet' : gewicht(S.ergebnis.masse)) : 'offen' }[k];
+    rechnen: laeuft ? `${Math.round(100 * S.lauf.anteil)} %` : { entwurf: 'Entwurf', standard: 'Standard', fein: 'Fein' }[S.P.stufe], ergebnis: S.ergebnis ? (S.ergebnis.veraltet ? 'veraltet' : gewicht(S.ergebnis.masse)) : 'offen', kosten: K.stand() }[k];
 }
 function schritteMalen() {
   const N = $('#schritte');
@@ -481,6 +484,7 @@ async function kopfzeile() { if (meldet) return; const r = [...document.querySel
 let gemalt;
 function male() {
   const t = $('#tafel'), y = t.scrollTop, zurueck = gemalt == S.schritt ? merkeFeld(t) : null;
+  if (['fertigung', 'kosten'].includes(S.schritt)) K.frisch();
   t.replaceChildren(...SEITEN[S.schritt]().flat(9).filter(Boolean)); t.scrollTop = y; schritteMalen(); hinweiseMalen(); gleite(t); rollt(); gemalt = S.schritt; frisch = false;
   zurueck?.();      // wer mit der Tabulatortaste arbeitet, bleibt an seiner Stelle
 }
@@ -493,7 +497,7 @@ function geh(s) {
 }
 
 function aufmachen(d) {
-  $('#meldung').hidden = true;
+  $('#meldung').hidden = true; K.leere();
   S.name = d.name; S.P = d.projekt; S.meldungen = d.meldungen; S.werte = d.werte; S.ergebnis = d.ergebnis; S.wahl = S.fw = null; S.flaechen = d.netz.flaechen; S.zeig = { bauraum: true, lasten: true };
   for (const a of auf().anschluesse) if (a.bohrung == null && a.form != 'flaeche') { const i = S.P.bohrungen.findIndex((b, i) => passt(a, b) && !auf().anschluesse.some(x => x.bohrung === i)); if (i >= 0) a.bohrung = i; }
   document.body.classList.remove('leer'); $('.marke span').textContent = d.name; document.title = `${d.name} | Myzel`;
@@ -506,7 +510,7 @@ function aufmachen(d) {
   A.einpassen(V); A.richtung('iso', true); B.leere(); rand();
   if (d.rechnet) { S.lauf = null; verfolge(); } else if (S.ergebnis) verlaufLaden().catch(() => 0);
   if (S.ergebnis) sicher(async () => { await ergebnisLaden(); szene(); })();
-  geh(d.rechnet ? 'rechnen' : S.ergebnis ? 'ergebnis' : 'bauraum');
+  geh(d.rechnet ? 'rechnen' : S.ergebnis ? 'ergebnis' : 'bauraum'); K.frisch();
 }
 async function heim() {
   if (S.P) await speichern(); S.P = S.name = null; B.leere(); B.sichtbar(false); document.body.classList.add('leer'); $('.marke span').textContent = 'Myzel'; document.title = 'Myzel'; $('#skala').hidden = true;
@@ -523,7 +527,8 @@ const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) r
 (async () => {
   A = new Ansicht($('#bild'), $('#schilder'), fehlt => { $('#ohnebild').hidden = !fehlt; });
   B = new Aufbau($('#aufbau'), A, nr => hol(`bild?nr=${nr}`), () => 0);
-  W = new Stoffe({ S, hol, melde, dialog, tipp, sicher, verweis: a => `/api/${a}?t=${encodeURIComponent(schluessel)}`, nimm: (v, dicke) => { uebernimm(auf().werkstoff, v, dicke); geaendert(true); }, nach: () => { if (S.P) bald(); } });
+  K = new Kosten({ S, hol, melde, feld, klapp, geaendert, bald, speichern, tipp, sicher, sichern, schritte: schritteMalen, verweis: n => `/api/datei?name=${n}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}` });
+  W = new Stoffe({ S, hol, melde, dialog, tipp, sicher, verweis: a => `/api/${a}?t=${encodeURIComponent(schluessel)}`, nimm: (v, dicke) => { uebernimm(auf().werkstoff, v, dicke); geaendert(true); }, nach: () => { if (S.P) { bald(); K.frisch(); } } });
   addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !W.k.open && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
   A.klick = (i, wo) => {
     if (S.ziel && S.schritt == 'lasten') {
@@ -547,5 +552,5 @@ const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) r
   setInterval(() => hol('puls', {}).catch(() => 0), 60000);
   await sicher(heim)(); if (S.start?.werkstoffmeldung) melde(S.start.werkstoffmeldung);
   if (S.start?.rechnet) aufmachen(await hol('oeffnen', { name: S.start.rechnet }));
-  window.myzel = { S, A, B, W };
+  window.myzel = { S, A, B, W, K };
 })();

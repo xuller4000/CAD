@@ -36,6 +36,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 | Ermüdung | `ermuedung.py` | Ertragbarer Ausschlag je Knoten, angelehnt an den örtlichen FKM-Nachweis. Geht als umgerechnete Spannung in Formen und Umlagern ein |
 | Knicken | `knicken.py` | Lineare Beulrechnung am selben Netz. Der kleinste Faktor formt mit, sobald er unter die Vorgabe rutscht |
 | Fertigung | `fertigung.py` | Formzwang je Verfahren (Hinterschnitte füllen, Schräge, Gusskehlen, Mindestwand) und die Prüfung am fertigen Körper |
+| Kosten | `kosten.py` | Merkmale am fertigen Netz messen, Posten je Verfahren mit Spanne, Kurven über der Stückzahl, Kostenblatt. Alle Sätze mit Quelle oder als Annahme gekennzeichnet |
 
 `ablauf.py` ruft das alles auf und leitet die Einstellungen aus Bauraumgröße, zulässiger Spannung und Stufe ab. Sehr kleine und sehr große Teile rechnet es auf Normalgröße umskaliert.
 

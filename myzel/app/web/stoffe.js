@@ -18,6 +18,7 @@ export function uebernimm(w, v, dicke) {
 // Nach einer Eingabe von Hand: weicht der Werkstoff vom Eintrag ab, sagt das sein Name
 export function benenne(w, V) { const a = abweichung(w, V); w.name = a ? a.v.name + (a.gleich ? '' : ANGEPASST) : grund(w) || 'Eigener Werkstoff'; }
 
+const geld = x => x < 100 ? Number(x).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : zahl(x, 0);
 const norm = t => t.toLowerCase().replace(/[\s\-.,_+()/]/g, ''), wirt = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
 const FELDER = [['E', 'E-Modul', 'MPa'], ['nu', 'Querkontraktion', ''], ['rho', 'Dichte', 'g/cm³']], FEST = [['Rp', 'Streckgrenze', 'MPa'], ['Rm', 'Zugfestigkeit', 'MPa'], ['A', 'Bruchdehnung', '%']];
 
@@ -108,6 +109,7 @@ export class Stoffe {
       v.stufen ? el('div.gruppe', null, el('div.zeile.reihe.titelreihe', null, ['Dicke', 'Streckgrenze', 'Zugfestigkeit', 'Dehnung'].map(t => el('span', null, t))), v.stufen.map(reihe)) : null,
       el('div.gruppe', null, !v.stufen && FEST.map(([k, t, e]) => wert(k, t, e)), v.haerte && zeile('Härte', el('b', null, `${v.haerte} HBW`)), zeile('Wechselfestigkeit', el('b', null, W[0], W[1] && el('small', null, W[1]))), zeile('Streckgrenze je Dichte', el('b', null, `${zahl(q.Rp / dichte, q.Rp / dichte < 10 ? 1 : 0)} kNm/kg`))),
       el('h3', null, 'Steifigkeit und Gewicht'), el('div.gruppe', null, wert('E', 'E-Modul', 'MPa'), wert('nu', 'Querkontraktion', ''), wert('rho', 'Dichte', 'g/cm³', 1e6)),
+      el('h3', null, 'Kosten'), el('div.gruppe', null, v.preis ? [zeile('Preis je Kilogramm', el('b', null, `${geld(v.preis)} €/kg`, o && o.preis && !nah(o.preis, v.preis) ? el('small', null, `mitgeliefert ${geld(o.preis)}`) : v.preisart && el('small', null, v.preisart))), zeile('Preis je Liter', el('b', null, `${zahl(v.preis * v.rho * 1e6, v.preis * v.rho * 1e6 < 100 ? 1 : 0)} €/dm³`))] : zeile('Preis', el('b', null, 'nicht hinterlegt', el('small', null, 'die Kosten nehmen den üblichen Preis der Gruppe')))),
       el('h3', null, 'Fertigung'), el('div.gruppe', null, zeile('Gruppe', el('b', null, this.titel(v.gruppe))), zeile('Üblich', el('b', null, v.verfahren?.length ? v.verfahren.map(k => V.find(x => x.key == k)?.titel).filter(Boolean).join('; ').replace('Fräsen, 3 Achsen; Fräsen, 5 Achsen', 'Fräsen').replace(/; /g, ', ') : 'alles, was zur Gruppe passt'))),
       (v.hinweis || v.quelle?.length > 0) && [el('h3', null, 'Herkunft'), v.hinweis && el('p.klein', null, v.hinweis), v.quelle?.length > 0 && el('p.klein.quellen', null, v.quelle.map(x => /^https?:\/\//.test(x) ? el('a.textknopf', { href: x, target: '_blank', rel: 'noopener noreferrer', title: x }, wirt(x)) : el('span', null, x)))],
     ].flat(3).filter(Boolean));
@@ -129,7 +131,7 @@ export class Stoffe {
   blanko(v, alt = null) {      // alles als Text, damit halbe Eingaben stehen bleiben dürfen
     const t = x => x == null ? '' : glatt(x), s = q => ({ bis: t(q.bis), Rp: t(q.Rp), Rm: t(q.Rm), A: t(q.A) });
     return { alt, neuig: false, name: v.name || '', nummer: v.nummer || '', art: v.art || '', gruppe: v.gruppe || '', haerte: v.haerte || '', hinweis: v.hinweis || '', quelle: (v.quelle || []).join('\n'), werte: v.werte || 'mindest',
-      E: t(v.E), nu: t(v.nu), rho: v.rho ? t(v.rho * 1e6) : '', sigma_w: t(v.sigma_w), ...s(v), stufen: (v.stufen || []).map(s), verfahren: new Set(v.verfahren || []) };
+      E: t(v.E), nu: t(v.nu), rho: v.rho ? t(v.rho * 1e6) : '', sigma_w: t(v.sigma_w), preis: t(v.preis), preisart: v.preisart || '', altpreis: v.preis, ...s(v), stufen: (v.stufen || []).map(s), verfahren: new Set(v.verfahren || []) };
   }
   malEingabe() {
     const D = this.entwurf, u = this.u, mal = () => { const y = this.rolle.scrollTop, zurueck = merkeFeld(this.rolle); this.malEingabe(); this.rolle.scrollTop = y; zurueck(); };
@@ -147,6 +149,7 @@ export class Stoffe {
       el('button.textknopf.stufeneu', { onclick: () => { D.stufen.push(stufen ? { bis: '', Rp: '', Rm: '', A: '' } : { bis: '', Rp: D.Rp, Rm: D.Rm, A: D.A }); D.neuig = true; mal(); } }, stufen ? 'Stufe hinzufügen' : 'Nach Dicke unterscheiden'),
       el('div.gruppe', null, text('haerte', 'Härte, HBW', 'freiwillig'), z('sigma_w', 'Wechselfestigkeit', 'MPa', schaetz ? zahl(schaetz, 0) : we.fw ? 'aus Rm' : 'freiwillig')),
       el('p.klein', null, schaetz || we.fw ? 'Wechselfestigkeit: Amplitude am polierten Stab bei R = -1. Bleibt sie leer, schätzt Myzel sie.' : 'Wechselfestigkeit: Amplitude am polierten Stab bei R = -1. Für diese Gruppe gibt es keinen Schätzwert, ohne sie geht nur ruhende Last.'),
+      el('h3', null, 'Kosten'), el('div.gruppe', null, z('preis', 'Preis', '€/kg', 'freiwillig')), el('p.klein', null, 'Einkaufspreis ohne Steuer in der üblichen Lieferform: Schmelze beim Guss, sonst Stab und Platte oder Pulver.'),
       el('h3', null, 'Übliche Verfahren'), el('div.chips', { role: 'group', 'aria-label': 'Übliche Verfahren' }, u.S.start.verfahren.filter(v => v.key != 'frei').map(v => el('button', { type: 'button', 'aria-pressed': String(D.verfahren.has(v.key)), onclick: e => { if (!D.verfahren.delete(v.key)) D.verfahren.add(v.key); D.neuig = true; e.currentTarget.setAttribute('aria-pressed', String(D.verfahren.has(v.key))); } }, v.titel))), el('p.klein', null, 'Ohne Auswahl entscheidet die Gruppe.'),
       el('h3', null, 'Herkunft'), el('div.gruppe', null, zeile('Art der Werte', el('select', { 'aria-label': 'Art der Werte', onchange: e => { D.werte = e.target.value; D.neuig = true; } }, [['mindest', 'Mindestwerte'], ['typisch', 'Typische Werte']].map(([k, t]) => el('option', { value: k, selected: k == D.werte }, t)))),
         el('div.zeile.lang', null, el('span', null, 'Quelle'), el('textarea', { rows: Math.min(4, Math.max(1, D.quelle.split('\n').length)), 'aria-label': 'Quelle', placeholder: 'Norm, Datenblatt, Prüfzeugnis oder Link', spellcheck: false, oninput: setze(D, 'quelle') }, D.quelle)), el('div.zeile.lang', null, el('span', null, 'Notiz'), el('textarea', { rows: 2, 'aria-label': 'Notiz', placeholder: 'freiwillig', oninput: setze(D, 'hinweis') }, D.hinweis))),
@@ -161,7 +164,8 @@ export class Stoffe {
     const fest = (o, wo = '') => ({ Rp: n(o, 'Rp', wo + 'Streckgrenze', true), Rm: n(o, 'Rm', wo + 'Zugfestigkeit', true), A: n(o, 'A', wo + 'Bruchdehnung') });
     try {
       const rho = n(D, 'rho', 'Dichte'), st = D.stufen.map((s, i) => ({ bis: n(s, 'bis', `Stufe ${i + 1}, Dicke`), ...fest(s, `Stufe ${i + 1}, `) }));
-      const w = { name: D.name, nummer: D.nummer, art: D.art, gruppe: D.gruppe, haerte: D.haerte, hinweis: D.hinweis, werte: D.werte, quelle: D.quelle.split('\n'), verfahren: [...D.verfahren], E: n(D, 'E', 'E-Modul', true), nu: n(D, 'nu', 'Querkontraktion'), rho: rho == null ? null : +(rho * 1e-6).toPrecision(12), sigma_w: n(D, 'sigma_w', 'Wechselfestigkeit', true), ...(st.length ? { stufen: st } : fest(D)) };
+      const preis = n(D, 'preis', 'Preis', true), gleichbleibt = preis != null && nah(preis, D.altpreis);
+      const w = { name: D.name, nummer: D.nummer, art: D.art, gruppe: D.gruppe, haerte: D.haerte, hinweis: D.hinweis, werte: D.werte, quelle: D.quelle.split('\n'), verfahren: [...D.verfahren], E: n(D, 'E', 'E-Modul', true), nu: n(D, 'nu', 'Querkontraktion'), rho: rho == null ? null : +(rho * 1e-6).toPrecision(12), sigma_w: n(D, 'sigma_w', 'Wechselfestigkeit', true), preis, preisart: preis == null ? '' : gleichbleibt ? D.preisart : [...new Set([D.preisart.split(',')[0], 'eigene Angabe'])].filter(Boolean).join(', '), ...(st.length ? { stufen: st } : fest(D)) };
       const r = await this.u.hol('werkstoff', { alt: D.alt, werkstoff: w }); this.entwurf = null; this.neueListe(r.werkstoffe); this.wahl = r.name; const v = this.V.find(q => q.name == r.name); this.offen.add(v.gruppe); if (v.herkunft != 'mitgeliefert') this.offen.add('eigen'); if (!stufe(v, this.dicke) || !v.stufen.some(s => s.bis == this.dicke)) this.dicke = null;
       this.such = this.suche.value = ''; this.malAlles(true); this.hin(); this.u.tipp();
     } catch (e) { this.fehler = e.message; const y = this.rolle.scrollTop; this.malEingabe(); this.rolle.scrollTop = y; } finally { this.schreibt = false; }
