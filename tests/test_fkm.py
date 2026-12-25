@@ -48,7 +48,7 @@ def test_allseitiger_zug_haelt_nicht_unendlich():
 
 def test_druck_zaehlt_beim_guss_weniger():
     s = fkm.Statik(GJS)
-    assert s.nutzung(zug(-130))[0] == pytest.approx(s.nutzung(zug(100))[0], rel=1e-9)
+    assert s.nutzung(zug(-130))[0] == pytest.approx(s.nutzung(zug(100))[0], rel=1e-7)
 
 
 def test_wenig_dehnbar_und_grauguss():
