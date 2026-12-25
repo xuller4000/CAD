@@ -290,7 +290,7 @@ class Werkstatt:
         e = werkstoffe.finde((w.get("name") or "").replace(" (angepasst)", ""), self.db.liste()) or {}
         eigen = zahl(k.get("material"), None)
         preis = eigen or e.get("preis") or kosten.uebliches(w)
-        w = {**w, "preis": preis, "preis_fest": bool(eigen or (e and e["herkunft"] != "mitgeliefert" and e.get("preis") and e["preis"] != (e.get("original") or {}).get("preis")))}
+        w = {**w, "preis": preis, "preisart": e.get("preisart"), "preis_fest": bool(eigen or (e and e["herkunft"] != "mitgeliefert" and e.get("preis") and e["preis"] != (e.get("original") or {}).get("preis")))}
         stl = o / "ergebnis" / "bauteil.stl"
         with self.kostenschloss:                                # zwei Anfragen kurz nacheinander sollen das Teil nicht zweimal vermessen
             if stl.is_file() and self.ergebnis(name):

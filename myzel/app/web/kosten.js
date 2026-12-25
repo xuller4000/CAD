@@ -1,12 +1,12 @@
 // Kosten: was ein Stück kostet, woraus sich der Preis zusammensetzt, und ab welcher Stückzahl sich ein anderes Verfahren lohnt.
 // Gerechnet wird in kosten.py. Die Angaben liegen im Projekt neben der Aufgabe, ein fertiges Ergebnis veraltet davon nicht.
 import { abweichung } from './stoffe.js';
-import { el, haken, pfeil, zahl, zeile } from './teile.js';
+import { el, haken, kopf, mit, pfeil, teil, zahl, zeile } from './teile.js';
 
 const NS = 'http://www.w3.org/2000/svg', s = (t, a = {}, ...k) => { const e = document.createElementNS(NS, t); for (const [n, v] of Object.entries(a)) e.setAttribute(n, v); e.append(...k); return e; };
 export const euro = x => `${x < 100 ? Number(x).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : zahl(x, 0)} €`;
 const grob = x => `${zahl(+x.toPrecision(2), 2)} €`, stueck = n => `${zahl(n, 0)} Stück`, wochen = w => `${w[0]} bis ${w[1]} Wochen`;
-const MENGEN = [1, 10, 100, 1000, 10000], ART = { Material: 'Rohstoff samt Verschnitt', Fertigung: 'Herstellen des Rohteils', Nacharbeit: 'Putzen, Entgraten, Wärmebehandlung', Bearbeitung: 'Bohrungen und Anlageflächen', Rüsten: 'Einrichten, Programm, Auftrag', Werkzeug: 'Modell, Form oder Gesenk' };
+const MENGEN = [1, 10, 100, 1000, 10000];
 
 export class Kosten {
   // u: S, hol, melde, feld, klapp, geaendert, bald, speichern, tipp, sicher, sichern (Datei sichern), verweis (Adresse einer Datei), schritte (Kopfzeile neu malen)
@@ -30,40 +30,40 @@ export class Kosten {
 
   seite() {
     const { S, feld, klapp, geaendert, tipp } = this.u, k = this.k, d = this.d, r = this.r, neu = () => geaendert(true);
-    const kopf = [el('h2', null, 'Kosten'), el('p', null, d && !d.geschaetzt ? 'Gemessen am fertigen Teil.' : `Geschätzt mit ${zahl(100 * S.P.anteil, 0)} % des Bauraums. Nach der Rechnung zählt das fertige Teil.`), d && !d.geschaetzt && S.ergebnis?.veraltet && el('div.hinweis.fehler', null, el('span', null, 'Die Eingaben wurden seit der Rechnung geändert, das Teil noch nicht.'))];
-    const menge = [el('div.gruppe', null, zeile('Stückzahl', feld(k, 'menge', 'Stück', { min: 1, max: 1e7, name: 'Stückzahl', tausender: true, neu: true, nach: v => k.menge = Math.round(v) })), zeile(el('span', null, 'Verteilt auf', el('small', null, 'Jedes Los wird neu gerüstet')), feld(k, 'lose', 'Lose', { min: 1, max: 1e6, name: 'Lose', tausender: true, neu: true, nach: v => k.lose = Math.round(v) }))),
+    const oben = [kopf('Kosten', d && !d.geschaetzt ? 'Gemessen am fertigen Teil.' : `Vor der Rechnung geschätzt mit ${zahl(100 * S.P.anteil, 0)} % des Bauraums.`, 'Richtwerte ohne Steuer aus veröffentlichten Kostensätzen, Stand 2026. Ein Angebot ersetzen sie nicht. Im Kostenblatt steht jeder Rechenschritt mit Beleg.'), d && !d.geschaetzt && S.ergebnis?.veraltet && el('div.hinweis.fehler', null, el('span', null, 'Eingaben geändert, die Kosten gelten noch für das alte Teil.'))];
+    const menge = [el('div.gruppe', null, zeile('Stückzahl', feld(k, 'menge', '', { min: 1, max: 1e7, name: 'Stückzahl', tausender: true, neu: true, nach: v => k.menge = Math.round(v) }))),
       el('div.chips.mengen', { role: 'group', 'aria-label': 'Stückzahl wählen' }, MENGEN.map(n => el('button', { type: 'button', 'aria-pressed': String(k.menge == n), onclick: () => { tipp(); k.menge = n; neu(); } }, zahl(n, 0))))];
-    if (!r) return [...kopf, ...menge, this.fehler ? el('div.hinweis.fehler', null, el('span', null, this.fehler)) : d ? el('div.hinweis', null, el('span', null, 'Für diesen Werkstoff ist kein Verfahren hinterlegt. Bitte unter Werkstoff eine Gruppe oder ein übliches Verfahren wählen.')) : el('p.klein', { style: 'padding:14px' }, 'Wird gerechnet …')];
+    if (!r) return [...oben, ...menge, this.fehler ? el('div.hinweis.fehler', null, el('span', null, this.fehler)) : d ? el('div.hinweis', null, el('span', null, 'Für diesen Werkstoff ist kein Verfahren hinterlegt.')) : el('p.klein', { style: 'padding:14px' }, 'Wird gerechnet …')];
     const max = Math.max(...d.arten.map(a => this.art(r, a))), gewaehlt = S.P.aufgabe.fertigung?.verfahren || 'frei', E = k.eigen[r.verfahren] ??= {}, raeum = () => { for (const [n, e] of Object.entries(k.eigen)) if (!Object.keys(e).length) delete k.eigen[n]; };
     const [preis, einheit] = euro(r.stueck).split(/\s(?=€)/);
-    return [...kopf, ...menge,
-      el('div.masse.preis', null, el('strong', null, preis, el('em', null, einheit)), el('p', null, `je Stück im ${r.titel}${r.weg ? `, ${r.weg}` : ''}`.replace('je Stück im Fräsen', 'je Stück gefräst').replace('gefräst, 3 Achsen', 'gefräst mit 3 Achsen').replace('gefräst, 5 Achsen', 'gefräst mit 5 Achsen')),
-        el('p.klein', null, r.von < r.bis - .005 ? `Realistisch sind ${grob(r.von).slice(0, -2)} bis ${grob(r.bis)}. ` : '', `Der ganze Auftrag kostet ${euro(r.gesamt)}, Lieferzeit ${wochen(r.vorlauf)}.`)),
+    return [...oben, ...menge,
+      el('div.masse.preis', null, el('strong', null, preis, el('em', null, einheit)), el('p', null, `je Stück, ${r.titel}`)),
+      el('div.gruppe', null, r.von < r.bis - .005 && zeile('Spanne', el('b', null, `${grob(r.von).slice(0, -2)} bis ${grob(r.bis)}`)), zeile('Auftrag', el('b', null, euro(r.gesamt))), r.weg && zeile('Ausführung', el('b', null, r.weg)), zeile('Lieferzeit', el('b', null, wochen(r.vorlauf)))),
       r.nein.map(t => el('div.hinweis.fehler', null, el('span', null, `So nicht machbar: ${t}`))), r.hinweis.map(t => el('div.hinweis', null, el('span', null, t))),
-      el('h3', null, 'Woraus sich der Preis zusammensetzt'),
+      el('h3', null, 'Aufteilung'),
       el('div.gruppe', null, d.arten.map(a => { const x = this.art(r, a), P = r.posten.filter(p => p.art == a), n = `${r.verfahren} ${a}`; if (!P.length || x < .005) return null;
-        const D = el('details.art', { open: this.auf.has(n) }, el('summary', null, el('span', null, a, el('small', null, ART[a])), el('b', null, euro(x)), pfeil(), el('i', { style: `--w:${(100 * x / max).toFixed(1)}` })), P.filter(p => p.betrag >= .0005).map(p => el('div', null, el('span', null, p.name, el('small', null, p.text)), el('b', null, euro(p.betrag))))); D.ontoggle = () => D.open ? this.auf.add(n) : this.auf.delete(n); return D; })),
-      el('h3', null, `Verfahren im Vergleich bei ${stueck(d.menge)}`),
-      el('div.gruppe', null, d.verfahren.map(q => el('button.zeile.wahl' + (q === r ? '.an' : ''), { 'aria-pressed': String(q === r), onclick: () => { if (q !== r) tipp(); this.wahl = q.verfahren; this.u.bald(); } }, el('span', { style: 'flex:1;min-width:0' }, q.titel, el('small', null, q.nein[0] || [q.verfahren == gewaehlt && 'dafür ausgelegt', q.weg, wochen(q.vorlauf)].filter(Boolean).join(', '))), q === r && haken(), el('b' + (q.nein.length ? '.fraglich' : ''), null, euro(q.stueck))))),
-      r.verfahren != gewaehlt && !r.nein.length && el('p.klein', null, el('button.textknopf', { onclick: () => this.auslegen(r) }, `Teil auf ${r.titel} auslegen`)),
-      d.verfahren.filter(q => !q.nein.length).length > 0 && [el('h3', null, 'Preis je Stück über der Stückzahl'), this.kurve(r), el('p.klein', null, this.satz())],
-      klapp('eigene kosten', 'Eigene Preise eintragen', Object.keys(E).length > 0 || k.material != null, el('div.gruppe', null,
-        zeile('Material', feld(k, 'material', '€/kg', { ueber: 0, max: 1e6, leer: zahl(d.preis), name: 'Materialpreis', neu: true })),
-        zeile('Maschine und Bediener', feld(E, 'stunde', '€/h', { ueber: 0, max: 1e5, leer: 'Richtwert', name: 'Stundensatz', nach: raeum, neu: true })),
+        const D = el('details.art', { open: this.auf.has(n) }, el('summary', null, el('span', null, a), el('b', null, euro(x)), pfeil(), el('i', { style: `--w:${(100 * x / max).toFixed(1)}` })), P.filter(p => p.betrag >= .0005).map(p => el('div', null, el('span', null, mit(p.name, ['Beleg:', [...p.beleg].map(q => d.quellen[q]?.[0]).filter(Boolean).join(', ') + '.']), el('small', null, p.text)), el('b', null, euro(p.betrag))))); D.ontoggle = () => D.open ? this.auf.add(n) : this.auf.delete(n); return D; })),
+      el('h3', null, 'Vergleich'),
+      el('div.gruppe', null, d.verfahren.map(q => el('button.zeile.wahl' + (q === r ? '.an' : ''), { 'aria-pressed': String(q === r), onclick: () => { if (q !== r) tipp(); this.wahl = q.verfahren; this.u.bald(); } }, el('span', { style: 'flex:1;min-width:0' }, q.titel, el('small', null, q.nein[0] || wochen(q.vorlauf))), q === r && haken(), el('b' + (q.nein.length ? '.fraglich' : ''), null, euro(q.stueck))))),
+      r.verfahren != gewaehlt && !r.nein.length && el('button.textknopf.unter', { onclick: () => this.auslegen(r) }, `Teil auf ${r.titel} auslegen`),
+      d.verfahren.filter(q => !q.nein.length).length > 0 && [el('h3', null, 'Preis je Stückzahl'), this.kurve(r), this.satz() && el('p.klein', null, this.satz())],
+      klapp('eigene kosten', 'Eigene Preise', Object.keys(E).length > 0 || k.material != null || k.lose > 1, el('div.gruppe', null,
+        zeile(mit('Lose', 'In so viele Lose ist die Stückzahl aufgeteilt. Jedes Los wird neu gerüstet.'), feld(k, 'lose', '', { min: 1, max: 1e6, name: 'Lose', tausender: true, neu: true, nach: v => k.lose = Math.round(v) })),
+        zeile(mit('Material', `${zahl(d.preis)} €/kg${d.preisart ? `, ${d.preisart}` : ''}.`, 'Für alle Projekte lässt sich der Preis beim Werkstoff ändern.'), feld(k, 'material', '€/kg', { ueber: 0, max: 1e6, leer: zahl(d.preis), name: 'Materialpreis', neu: true })),
+        zeile(mit('Stundensatz', `Maschine und Bediener. Gilt wie Werkzeug und Angebot nur für ${r.titel}.`), feld(E, 'stunde', '€/h', { ueber: 0, max: 1e5, leer: 'Richtwert', name: 'Stundensatz', nach: raeum, neu: true })),
         !/fraesen|lpbf|sls|fdm/.test(r.verfahren) && zeile('Werkzeug', feld(E, 'werkzeug', '€', { ueber: 0, max: 1e8, leer: 'Richtwert', name: 'Werkzeugkosten', tausender: true, nach: raeum, neu: true })),
-        zeile('Angebot je Stück', feld(E, 'angebot', '€', { ueber: 0, max: 1e8, leer: 'freiwillig', name: 'Angebot je Stück', nach: raeum, neu: true }))),
-        el('p.klein', null, `Material: ${zahl(d.preis)} €/kg${d.preisart ? `, ${d.preisart}` : ''}. Der Preis steht beim Werkstoff und lässt sich dort für alle Projekte ändern. Stundensatz, Werkzeug und Angebot gelten nur für ${r.titel}.`)),
-      el('button.knopf.breit', { style: 'margin-top:16px', onclick: this.u.sicher(() => this.blatt()) }, 'Kostenblatt sichern'),
-      el('p.klein', null, 'Richtwerte ohne Steuer aus veröffentlichten Kostensätzen, Stand 2026. Zum Vergleichen und Auslegen gut genug, ein Angebot ersetzen sie nicht. Im Kostenblatt steht jeder Rechenschritt.')];
+        zeile('Angebot je Stück', feld(E, 'angebot', '€', { ueber: 0, max: 1e8, leer: 'freiwillig', name: 'Angebot je Stück', nach: raeum, neu: true })))),
+      klapp('belege', ['Belege', `${zahl(100 * r.belegt, 0)} % belegt`], false, el('div.gruppe', null, Object.entries(d.quellen).filter(([q]) => r.posten.some(p => p.beleg.includes(q))).map(([, [titel, ort, was]]) => zeile(mit(titel, was), ort && el('a.textknopf.klein', { href: ort, target: '_blank', rel: 'noopener noreferrer', title: ort }, 'Öffnen'))))),
+      el('button.knopf.breit', { style: 'margin-top:16px', onclick: this.u.sicher(() => this.blatt()) }, 'Kostenblatt sichern')];
   }
   art(r, a) { return r.posten.reduce((x, p) => x + (p.art == a ? p.betrag : 0), 0); }
   satz() {
-    const d = this.d, t = k => d.verfahren.find(r => r.verfahren == k).titel, B = d.bereiche; if (d.verfahren.length < 2) return ''; if (!B.length) return 'Diese Form lässt sich so mit keinem der Verfahren fertigen.'; if (B.length < 2) return `Am günstigsten ist hier bei jeder Stückzahl ${t(B[0].verfahren)}.`;
-    return `Am günstigsten ist erst ${t(B[0].verfahren)}, ` + B.slice(1).map(b => `ab rund ${stueck(b.ab)} ${t(b.verfahren)}`).join(', ') + '.';
+    const d = this.d, t = k => d.verfahren.find(r => r.verfahren == k).titel, B = d.bereiche; if (d.verfahren.length < 2) return ''; if (!B.length) return 'Diese Form lässt sich so mit keinem der Verfahren fertigen.'; if (B.length < 2) return '';
+    return `Am günstigsten: ${t(B[0].verfahren)}, ` + B.slice(1).map(b => `ab rund ${stueck(b.ab)} ${t(b.verfahren)}`).join(', ') + '.';
   }
   auslegen(r) {
     const a = this.S.P.aufgabe, alt = a.fertigung, setze = f => { a.fertigung = f; this.u.geaendert(true); }; setze({ verfahren: r.verfahren });
-    this.u.melde(`Ausgelegt wird jetzt auf ${r.titel}.${this.S.ergebnis ? ' Bitte neu berechnen.' : ''}`, { text: 'Rückgängig', tu: () => setze(alt) });
+    this.u.melde(`Ausgelegt auf ${r.titel}.${this.S.ergebnis ? ' Bitte neu berechnen.' : ''}`, { text: 'Rückgängig', tu: () => setze(alt) });
   }
   async blatt() { await this.u.speichern(); if (this.S.start.eigen) return this.u.sichern('kostenblatt.csv'); el('a', { href: this.u.verweis('kostenblatt.csv'), download: '' }).click(); }
 

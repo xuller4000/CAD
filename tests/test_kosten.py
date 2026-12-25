@@ -48,6 +48,31 @@ def test_sandguss_wie_giessereipreise(name, gruppe):
         assert 0.8 * lo < roh(r) / kg < 1.1 * hi, (kg, roh(r) / kg)
 
 
+@pytest.mark.parametrize("name,verfahren,art", [("EN-GJL-250", "sandguss", "gjl"), ("EN-GJS-450-18", "sandguss", "gjs"), ("GE240", "sandguss", "stahlguss"), ("EN AC-42100", "kokillenguss", "alguss"), ("42CrMo4 +QT", "schmieden", "schmieden")])
+def test_serie_wie_im_aussenhandel(name, verfahren, art):
+    """Fertige Guss- und Schmiedeteile werden 2025 zu diesen Preisen eingeführt (Eurostat, €/kg). In Serie mit 5 kg je Teil muss das Modell in derselben Größenordnung liegen."""
+    s = next(q for q in werkstoffe._mitgeliefert() if q["name"].startswith(name))
+    V = 5 / s["rho"]
+    a = (V / 0.35)**(1 / 3)
+    r = kosten.rechne(verfahren, teil((2 * a, a, a / 2), 0.35), s, 10000, 10)
+    x = (r["stueck"] - sum(p["betrag"] for p in r["posten"] if p["art"] == "Bearbeitung")) / 5
+    assert 0.8 * kosten.EINFUHR[art] < x < 1.6 * kosten.EINFUHR[art], x
+
+
+def test_belege():
+    """Fast alles ist belegt: höchstens jeder zehnte Werkstoffpreis geschätzt, jeder Posten nennt seine Quellen, jede Quelle hat eine Adresse."""
+    L = werkstoffe._mitgeliefert()
+    assert sum("Schätzung" in q["preisart"] for q in L) <= 0.1 * len(L)
+    assert all(u.startswith("https://") or k in "XVA" for k, (_, u, _) in kosten.QUELLEN.items()) and all(set(b) <= set(kosten.QUELLEN) for b in kosten.BELEGE.values())
+    s = w("EN-GJS-450-18")
+    v = kosten.vergleich(teil((200, 90, 60), 0.25), s, 100)
+    namen = {p["name"] for r in v["verfahren"] for p in r["posten"]}
+    assert namen <= set(kosten.BELEGE), namen - set(kosten.BELEGE)
+    assert all(p["beleg"] and set(p["beleg"]) <= set(v["quellen"]) for r in v["verfahren"] for p in r["posten"]) and all(0.3 < r["belegt"] <= 1 for r in v["verfahren"]), [(r["verfahren"], r["belegt"]) for r in v["verfahren"]]
+    e = kosten.vergleich(teil((200, 90, 60), 0.25), s, 100, eigen=dict(sandguss=dict(angebot=30)))
+    assert next(r for r in e["verfahren"] if r["verfahren"] == "sandguss")["belegt"] == 1
+
+
 def test_feinguss_wie_im_leitfaden():
     """Boothroyd Dewhurst: Laufrad aus 316L, 1,8 lb, 5000 Stück. Schale 3,50, Gießen 4,80, Verputzen 6,20, Wachs 0,94 $, zusammen mit Metall und Werkzeug 28,18 $."""
     s = w("GX5CrNiMo19-11-2 (1.4408)")

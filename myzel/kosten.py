@@ -6,19 +6,8 @@ vorab() schätzt dieselben Zahlen vor der Rechnung aus dem Bauraum. rechne() mac
 Jeder Satz ist ein Tripel (von, üblich, bis). Aus den Spannen der einzelnen Posten folgt die Spanne der Summe (Wurzel der Quadratsumme).
 Es sind Richtwerte zum Vergleichen und Auslegen. Ein Angebot ersetzen sie nicht. Alles netto, in Euro.
 
-Quellen (in Klammern hinter den Zahlen):
-  [D] Boothroyd Dewhurst, Kostenleitfäden Sandguss, Druckguss, Feinguss und Schmieden, dfma.com/resources, 2026, in $, umgerechnet mit 1,1225 $/€ (EZB, 2.10.2026)
-  [I] intrapex.at, Sandguss- und Aluminiumguss-Ratgeber: Rohgusspreise in €/kg, Stand Q2 2026, Modellkosten 400 bis 8000 €, Druckgussformen 30.000 bis 150.000 €
-  [B] Batesville Products, Metalcast Tooling: Werkzeugkosten, Standmengen und Lieferzeiten
-  [E] Extra Forge: Gesenksatz 5500 bis 9500 € für ein einfaches Teil von 1 bis 2 kg, Standmenge 30.000 in Stahl, 60.000 in Aluminium
-  [S] SSG MFG, Forging: Gesenke 5000 bis 60.000 $, Lieferzeiten
-  [C] clean-invoice.com, Feinwerkmechanik 2026: Fräsen 70 bis 120 €/h mit 3 Achsen, 100 bis 160 €/h mit 5 Achsen
-  [R] RFQdecoder und Altior, 2026: 65 bis 95 und 90 bis 150 €/h, Programmieren 70 bis 110 €/h, Rüsten 80 min, Gemeinkosten 20 %, Gewinn 5 %
-  [M] MachinistX: Zeitspanvolumen beim Schruppen, Aluminium 200 bis 500, Stahl 50 bis 150, Titan 10 bis 30 in³/h
-  [O] T. Simpson (Penn State) in OpenStax, Additive Manufacturing Essentials, Tabelle 8.1: Bauzeit und Kosten im Laser-Pulverbett
-  [K] MakerVerse 2025: Metalldruck 175 bis 345 €/h als Obergrenze, Pulverpreise
-  [F] Formlabs, Calculating SLS cost per part: Pulverbedarf aus Packungsdichte und Auffrischrate
-  [A] Annahme von Myzel, keine Quelle gefunden"""
+Hinter jeder Zahl steht in Klammern der Beleg, die Kürzel sind in QUELLEN aufgelöst. [A] ist eine Annahme von Myzel ohne eigene Quelle.
+BELEGE ordnet jedem Posten seine Quellen zu, so steht im Kostenblatt und in der App, was belegt ist und was nicht."""
 import math
 import re
 
@@ -27,6 +16,34 @@ from scipy import ndimage, spatial
 
 from . import fertigung
 
+QUELLEN = dict(                                                 # Kürzel: Titel, Adresse, was daraus stammt
+    D=("Boothroyd Dewhurst, Kostenleitfäden", "https://www.dfma.com/resources/dfma-guides.asp", "Sandguss, Druckguss, Feinguss und Schmieden, 2026: Taktzeiten, Werkzeuge, Schmelzepreise. In $, umgerechnet mit 1,1225 $/€ (EZB, 2.10.2026)"),
+    Z=("Eurostat, Außenhandel DS-045409", "https://ec.europa.eu/eurostat/databrowser/view/ds-045409/", "Mittlere Einfuhrpreise nach Deutschland 2025 aus Wert und Menge je Warennummer, für Halbzeug, Gussteile und Schmiedeteile"),
+    L=("Eurostat, Arbeitskosten lc_lci_lev", "https://ec.europa.eu/eurostat/databrowser/view/lc_lci_lev/", "49,50 € je Stunde im verarbeitenden Gewerbe in Deutschland, 2025"),
+    I=("intrapex, Ratgeber Sandguss und Aluminiumguss", "https://intrapex.at/blog/sandguss-verfahren-industrie-architektur", "Rohgusspreise in €/kg, Stand Q2 2026, Modellkosten 400 bis 8000 €, Druckgussformen 30.000 bis 150.000 €"),
+    B=("Batesville Products, Metalcast Tooling", "https://batesvilleproducts.com/resource/metal-cast-tooling-comparing-apples-to-apples/", "Werkzeugkosten, Standmengen und Lieferzeiten"),
+    E=("Extra Forge, Verfahren und Werkzeuge", "https://www.extra-forge.com/de/post/stahl-aluminium-schmieden-verfahren-werkzeuge-toleranzen", "Gesenksatz 5500 bis 9500 € für ein einfaches Teil von 1 bis 2 kg, Standmenge 30.000 in Stahl, 60.000 in Aluminium"),
+    S=("SSG MFG, Forging", "https://ssgmfg.com/processes/forging", "Gesenke 5000 bis 60.000 $, Lieferzeiten"),
+    C=("clean-invoice, Feinwerkmechanik 2026", "https://www.clean-invoice.com/feinwerkmechanik/kosten-und-kalkulation-feinwerkmechanik", "Fräsen 70 bis 120 €/h mit 3 Achsen, 100 bis 160 €/h mit 5 Achsen"),
+    R=("RFQdecoder und Altior, 2026", "https://rfqdecoder.com/", "65 bis 95 und 90 bis 150 €/h, Programmieren 70 bis 110 €/h, Rüsten 80 min, Gemeinkosten 20 %, Gewinn 5 %"),
+    Y=("Symestic, Maschinenstundensatz", "https://www.symestic.com/de-de/tools/maschinenstundensatz-rechner", "21,84 €/h für ein 5-Achs-Zentrum ohne Personal, 2026"),
+    M=("MachinistX, Material Removal Rates", "https://machinistx.com/articles/material-removal-rates-guidelines-by-material-type", "Schruppen: Aluminium 200 bis 500, Stahl 50 bis 150, Titan 10 bis 30 in³/h"),
+    N=("ISCAR, Material Groups nach VDI 3323", "https://www.iscar.com/lms/wp-content/uploads/2021/04/Materials-group.pdf", "Spezifische Schnittkraft je Werkstoffgruppe. Bei gleicher Leistung folgt daraus das Zeitspanvolumen für Guss, Temperguss und Kupfer aus dem von Stahl"),
+    O=("T. Simpson in OpenStax, Additive Manufacturing Essentials", "https://openstax.org/books/additive-manufacturing-essentials/pages/8-3-the-business-case-definitions-and-considerations", "Tabelle 8.1: Bauzeit und Kosten im Laser-Pulverbett"),
+    K=("MakerVerse, Metal powder costs, 2025", "https://www.makerverse.com/resources/3d-printing/metal-powder-costs-3d-printing/", "Metalldruck 175 bis 345 €/h als Obergrenze, Pulverpreise"),
+    F=("Formlabs, Calculating SLS cost per part", "https://formlabs.com/eu/white-papers/calculating-sls-cost-per-part/", "Pulverbedarf aus Packungsdichte und Auffrischrate"),
+    U=("Baumers u. a., Selective heat sintering versus laser sintering, SFF 2015", "https://utw10945.utweb.utexas.edu/sites/default/files/2015/2015-9-Baumers.pdf", "Lasersintern: 7,95 $/h Maschine und 17,16 $/h Betrieb"),
+    P=("EOS, Datenblatt P 396", "https://www.eos.info/en/industrial-3d-printer/plastic/eos-p-396", "Bis 3 Liter Kammer je Stunde bei 5 % Packungsdichte"),
+    W=("Wevolver und GRATZ Engineering, 2023", "https://www.wevolver.com/article/how-classic-foundries-remain-competitive-advantages", "Gedruckte Sandform im Mittel 9 € je Liter"),
+    X=("Deine Eingabe", "", "Von dir eingetragener Preis"),
+    V=("Angaben zum Werkstoff", "", "Beleg für den Preis steht beim Werkstoff"),
+    A=("Annahme von Myzel", "", "Keine Quelle gefunden. Eigene Preise und Angebote ersetzen sie"))
+BELEGE = {"Metall": "VD", "Rohling": "VD", "Rohblock": "V", "Pulver": "V", "Filament": "V", "Formen und Gießen": "DL", "Gedruckte Sandform": "WL", "Kerne": "A", "Sandkerne": "A", "Formanlage rüsten": "A", "Putzen und Strahlen": "D", "Wärmebehandlung": "D",
+          "Gießen": "DL", "Kokille einbauen und heizen": "LA", "Form einbauen": "DA", "Abgraten und Trowalisieren": "D", "Keramikschale": "D", "Schmelzen, Gießen, Ausschlagen": "D", "Wachsmodell spritzen und Traube bauen": "D", "Gedrucktes Modell": "A", "Abtrennen und Verputzen": "D",
+          "Erwärmen und Schmieden": "D", "Gesenk einbauen und heizen": "DA", "Strahlen und Prüfen": "A", "Schruppen": "CRMN", "Schlichten": "CRA", "Bohrungen und Anlagen": "CRA", "Spannen und Nebenzeit": "CRA", "Entgraten und Prüfen": "LA", "Maschine rüsten": "CR", "Programmieren": "R", "Programm": "R", "Programm und Vorrichtung": "RA",
+          "Anschlüsse bearbeiten": "CRA", "Belichten": "OK", "Beschichten": "O", "Vorbereiten, Abtrennen, Stützen entfernen": "O", "Sintern": "PU", "Auspacken und Strahlen": "LA", "Drucken": "A", "Stützen entfernen": "LA", "Auftrag vorbereiten": "LA", "Auftrag abwickeln": "A", "Gemeinkosten und Gewinn": "R", "Ausschuss": "DA",
+          "Modell aus Holz oder Kunststoff": "IB", "Modell aus Aluminium": "BD", "Modell aus Stahl": "BD", "Kokille": "B", "Druckgussform": "DI", "Wachsspritzform": "D", "Gesenk mit Abgratwerkzeug": "ES"}
+
 USD = 1 / 1.1225                                                # € je $
 LB = 2.2046 * USD                                               # aus $/lb wird €/kg
 MENGEN = sorted({int(q * z) for z in (1, 10, 100, 1000, 10000) for q in (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8) if q * z == int(q * z)}) + [100000]      # runde Stückzahlen für die Kurven
@@ -34,14 +51,16 @@ MENGEN = sorted({int(q * z) for z in (1, 10, 100, 1000, 10000) for q in (1, 1.2,
 # --- Sätze ---------------------------------------------------------------------------------------------------------------------------
 H = dict(                                                       # €/h
     fraesen3=(65, 85, 120), fraesen5=(90, 125, 160), programm=(70, 90, 110),                        # [C] [R]
-    hand=(34, 45, 60), werkbank=(45, 60, 80), formanlage=(55, 75, 110), kokille=(55, 75, 95),                              # Putzen 37,5 $/h [D], sonst [A]
-    lpbf=(25, 45, 100), sls=(12, 25, 45), fdm=(1.5, 4, 9))                                          # ein Laser 10 bis 30 $/h, mehrere 75 bis 100 [O]; Dienstleister darüber [K]; SLS und FDM [A]
+    hand=(37, 49.5, 62), werkbank=(52, 67, 85),                 # Arbeitskosten [L], Putzen ab 37,5 $/h [D]. Werkbank: dazu 18 €/h für eine einfache Maschine, etwas weniger als [Y]
+    formanlage=(55, 75, 110), kokille=(55, 75, 95),                              # ein Bediener [L] und 25 €/h Anlage wie [Y], geeicht an [I] und gegengeprüft mit [Z]
+    lpbf=(25, 45, 100), sls=(12, 22.5, 45), fdm=(1.5, 4, 9))                                        # ein Laser 10 bis 30 $/h, mehrere 75 bis 100 [O]; Dienstleister darüber [K]; SLS 25,1 $/h [U]; FDM [A]
 ZUSCHLAG = (0.15, 0.25, 0.40)                                   # Gemeinkosten und Gewinn der Gießerei oder Schmiede [R]
 ZUSCHLAG_SAND = (0.20, 0.35, 0.50)                              # Sandgießereien tragen Sandaufbereitung und Schmelzbetrieb mit, geeicht an den Rohgusspreisen aus [I]
+EINFUHR = dict(gjl=2.48, gjs=2.78, stahlguss=4.64, alguss=8.70, schmieden=5.15)      # €/kg, mittlerer Einfuhrpreis fertiger Guss- und Schmiedeteile 2025, KN 7325 10 00, 7325 99 10, 7325 99 90, 7616 99 10, 7326 19 90 [Z]
 ROHGUSS = dict(gjl=(2.8, 4.2), gjs=(3.5, 5.8), stahlguss=(5.5, 9.5), alguss=(5.0, 8.5))             # €/kg, zum Gegenprüfen [I]
 AUSBRINGEN = dict(gjl=0.65, gjs=0.60, gjm=0.50, stahlguss=0.50, alguss=0.55, mg=0.55, cu=0.60)      # Anteil des Abgusses, der Teil wird, 0,4 bis 0,7 [D], Aufteilung [A]
-SCHRUPPEN = dict(alguss=(55, 95, 137), al=(55, 95, 137), mg=(55, 110, 160), stahl=(14, 27, 41), stahlguss=(12, 24, 38), gjs=(18, 32, 50), gjl=(22, 40, 60), gjm=(18, 32, 50),
-                 rostfrei=(8, 15, 25), metalldruck=(8, 15, 25), alsi_druck=(55, 95, 137), titan=(2.7, 5.5, 8.2), cu=(30, 50, 80), pa12=(60, 110, 160), kunststoff=(60, 110, 160))    # cm³/min, Al, Stahl, Titan [M], sonst [A]
+SCHRUPPEN = dict(alguss=(55, 95, 137), al=(55, 95, 137), mg=(55, 110, 160), stahl=(14, 27, 41), stahlguss=(12, 26, 40), gjs=(18, 35, 53), gjl=(19, 37, 56), gjm=(18, 35, 53),
+                 rostfrei=(8, 15, 25), metalldruck=(8, 15, 25), alsi_druck=(55, 95, 137), titan=(2.7, 5.5, 8.2), cu=(33, 66, 99), pa12=(60, 110, 160), kunststoff=(60, 110, 160))    # cm³/min. Al, Stahl, Titan [M]. Eisenguss und Kupfer: Stahl mal Verhältnis der Schnittkräfte (1700 zu 1300 bis 1350 und 700 N/mm²) [N]. Rostfrei nach Schnittkraft 21, wegen der Standzeit ein Drittel weniger. Kunststoff wie Aluminium
 SCHLICHTEN = dict(alguss=(14, 24, 40), al=(14, 24, 40), mg=(14, 26, 45), stahl=(6, 11, 18), stahlguss=(6, 10, 17), gjs=(7, 12, 20), gjl=(8, 14, 22), gjm=(7, 12, 20),
                   rostfrei=(4, 7, 12), metalldruck=(4, 7, 12), alsi_druck=(14, 24, 40), titan=(3, 5, 9), cu=(8, 14, 24), pa12=(16, 28, 45), kunststoff=(16, 28, 45))    # cm²/min mit dem Kugelfräser, Zeilenbreite 0,4 mm [A]
 PULVER = dict(al=85.0, alguss=85.0, alsi_druck=85.0, stahl=85.0, rostfrei=85.0, metalldruck=85.0, titan=330.0)                          # €/kg [K] [O]
@@ -170,6 +189,7 @@ class Rechnung:
 
     def __init__(self, name, F, werkstoff, menge, lose, eigen, w=1):
         self.name, self.F, self.stoff, self.N, self.lose, self.eigen, self.w = name, F, werkstoff, menge, min(lose, menge), eigen, w
+        self.eigen_preis = bool(werkstoff.get("preis_fest"))
         self.g = werkstoff.get("gruppe") or "sonst"
         self.los = menge / self.lose
         self.m = F["V"] * float(werkstoff["rho"])               # kg
@@ -185,7 +205,12 @@ class Rechnung:
         return float(self.eigen.get("stunde") or self(H[k]))
 
     def dazu(self, art, name, betrag, text=""):
-        self.posten.append(dict(art=art, name=name, betrag=float(betrag), text=text))
+        beleg = BELEGE.get(name, "A")
+        if art == "Material":
+            beleg = "X" if self.eigen_preis else "A" if "Schätzung" in (self.stoff.get("preisart") or "") else beleg
+        elif art == "Werkzeug" and self.eigen.get("werkzeug"):
+            beleg = "X"
+        self.posten.append(dict(art=art, name=name, betrag=float(betrag), text=text, beleg=beleg))
 
     def summe(self):
         return sum(p["betrag"] for p in self.posten)
@@ -449,7 +474,7 @@ class Rechnung:
         p = self.preis("pulver")
         self.dazu("Material", "Pulver", self.m * p * faktor, f"{de(self.m, 3)} kg zu {de(p, 0)} €/kg, mal {de(faktor, 1)}, weil loses Pulver nur zum Teil wieder verwendbar ist")
         liter = F["V"] / 1e6 / dicht
-        t = liter / 0.9                                         # 0,9 l Kammer je Stunde [A]
+        t = liter / 0.9                                         # 0,9 l Kammer je Stunde über alles: bis 3 l/h beim Bauen [P], dazu Heizen, Abkühlen und Leerlauf
         self.dazu("Fertigung", "Sintern", t * self.satz("sls"), f"{de(liter, 1)} Liter Kammer in {de(t, 1)} h zu {de(self.satz('sls'), 0)} €/h")
         self.dazu("Nacharbeit", "Auspacken und Strahlen", (4 + 4 * self.K) / 60 * self(H["hand"]), _zeit(4 + 4 * self.K))
         self.dazu("Rüsten", "Auftrag vorbereiten", 30 / 60 * self(H["hand"]) / self.los, "30 min je Los")
@@ -489,7 +514,7 @@ def rechne(name, F, werkstoff, menge, lose=1, eigen=None, spanne=True):
         werkstoff = {**werkstoff, "preis": uebliches(werkstoff)}
     if eigen.get("angebot"):                                    # ein echtes Angebot schlägt jede Schätzung
         x, wz = float(eigen["angebot"]), float(eigen.get("werkzeug") or 0)
-        P = [dict(art="Fertigung", name="Angebot", betrag=x, text="dein eingetragener Stückpreis")] + ([dict(art="Werkzeug", name="Werkzeug", betrag=wz / menge, text=f"{de(wz, 0)} €, verteilt auf {de(menge, 0)} Stück")] if wz else [])
+        P = [dict(art="Fertigung", name="Angebot", betrag=x, text="dein eingetragener Stückpreis", beleg="X")] + ([dict(art="Werkzeug", name="Werkzeug", betrag=wz / menge, text=f"{de(wz, 0)} €, verteilt auf {de(menge, 0)} Stück", beleg="X")] if wz else [])
         s = x + wz / menge
         return dict(verfahren=name, stueck=s, von=s, bis=s, gesamt=s * menge, einmalig=wz, posten=P, nein=[], hinweis=[], weg="Angebot")
     alle = [q for v in VARIANTEN.get(name, (None,)) if not (eigen.get("werkzeug") and v in WERKZEUGFREI) and (q := (v, _eine(name, F, werkstoff, menge, lose, eigen, 1, v)))[1]]
@@ -529,6 +554,7 @@ def vergleich(F, werkstoff, menge, lose=1, eigen=None, gewaehlt="frei"):
     for k in namen:
         r = rechne(k, F, werkstoff, menge, lose, eigen.get(k))
         r.update(titel=fertigung.VERFAHREN[k]["titel"], vorlauf=VORLAUF[k], kurve=[round(rechne(k, F, werkstoff, q, lose, eigen.get(k), False)["stueck"], 4) for q in MENGEN])
+        r["belegt"] = sum(p["betrag"] for p in r["posten"] if "A" not in p["beleg"]) / (r["stueck"] or 1.0)
         aus.append(r)
     geht = [r for r in aus if not r["nein"]]
     bereiche = []
@@ -539,19 +565,20 @@ def vergleich(F, werkstoff, menge, lose=1, eigen=None, gewaehlt="frei"):
                 bereiche.append(dict(ab=q, verfahren=b))
     aus.sort(key=lambda r: (bool(r["nein"]), r["stueck"]))
     m = F["V"] * float(werkstoff["rho"])
-    return dict(menge=int(menge), lose=int(lose), mengen=MENGEN, verfahren=aus, bereiche=bereiche, masse=m, geschaetzt=F["geschaetzt"], preis=float(werkstoff["preis"]), arten=KOSTENARTEN)
+    return dict(menge=int(menge), lose=int(lose), mengen=MENGEN, verfahren=aus, bereiche=bereiche, masse=m, geschaetzt=F["geschaetzt"], preis=float(werkstoff["preis"]), arten=KOSTENARTEN, quellen={k: q for k, q in QUELLEN.items() if any(k in p["beleg"] for r in aus for p in r["posten"])})
 
 
 def tabelle(v, werkstoff, titel):
     """Kostenblatt als CSV mit Strichpunkt, wie es ein deutsches Excel öffnet."""
     z = [["Kostenblatt", titel], ["Werkstoff", werkstoff.get("name", "")], ["Materialpreis in €/kg", de(v["preis"])], ["Masse in kg", de(v["masse"], 4)], ["Stückzahl", str(v["menge"])], ["Lose", str(v["lose"])], [],
-         ["Verfahren", "Kostenart", "Posten", "€ je Stück", "Wie gerechnet"]]
+         ["Verfahren", "Kostenart", "Posten", "€ je Stück", "Wie gerechnet", "Beleg"]]
     for r in v["verfahren"]:
         for p in r["posten"]:
-            z.append([r["titel"], p["art"], p["name"], de(p["betrag"], 3), p["text"]])
-        z.append([r["titel"], "Summe", " ".join(r["nein"]) or r["weg"], de(r["stueck"]), f"Spanne {de(r['von'])} bis {de(r['bis'])} €, Auftrag {de(r['gesamt'], 0)} €"])
+            z.append([r["titel"], p["art"], p["name"], de(p["betrag"], 3), p["text"], ", ".join(p["beleg"])])
+        z.append([r["titel"], "Summe", " ".join(r["nein"]) or r["weg"], de(r["stueck"]), f"Spanne {de(r['von'])} bis {de(r['bis'])} €, Auftrag {de(r['gesamt'], 0)} €", f"{de(100 * r['belegt'], 0)} % belegt"])
         z.append([])
     z.append(["Stückzahl", *[r["titel"] for r in v["verfahren"]]])
     z += [[str(q), *[de(r["kurve"][i]) for r in v["verfahren"]]] for i, q in enumerate(v["mengen"])]
+    z += [[], ["Belege"]] + [[k, *q] for k, q in v["quellen"].items()]
     z += [[], ["Richtwerte ohne Steuer. Ein Angebot ersetzen sie nicht."]]
     return "\ufeff" + "\r\n".join(";".join('"' + str(x).replace('"', '""') + '"' if re.search(r'[;"\n]', str(x)) else str(x) for x in q) for q in z) + "\r\n"

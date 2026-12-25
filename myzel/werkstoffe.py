@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 from . import ermuedung, fertigung
-from .werkstoffdaten import PREISE, SAETZE
+from .werkstoffdaten import PREISBELEG, PREISE, SAETZE
 
 DATEI = "werkstoffe.json"
 GRENZEN = {                                                     # Feld: Name, Einheit, kleinster, größter Wert, Pflicht
@@ -57,6 +57,7 @@ def _mitgeliefert():
             w["verfahren"] = list(w["verfahren"])
             w.setdefault("werte", "mindest")
             w["preis"], w["preisart"] = next(q[1:] for q in PREISE if re.search(q[0], f"{w['gruppe']} {name} ({w['art']})"))
+            w["quelle"] += [u for k, u in PREISBELEG.items() if k in w["preisart"] and u not in w["quelle"]]
             aus.append({k: v for k, v in w.items() if v != ""})
     return aus
 

@@ -344,23 +344,34 @@ SAETZE = [
 ]
 
 # Einkaufspreise in €/kg ohne Steuer, Stand 2026: (Muster auf "Gruppe Name (Art)", Preis, Lieferform und Beleg). Der erste Treffer gilt.
-# Belege: DFMA = Kostenleitfäden von Boothroyd Dewhurst (dfma.com/resources, in $/lb, umgerechnet mit 1,1225 $/€), übrige Quellen in kosten.py.
-# "Schätzung" heißt: keine Quelle mit genau diesem Werkstoff gefunden, Preis zwischen belegte Nachbarn gelegt. Vor einer Bestellung ersetzt ihn das Angebot.
+# DFMA = Kostenleitfäden von Boothroyd Dewhurst (dfma.com/resources, in $/lb, umgerechnet mit 1,1225 $/€), übrige Quellen in kosten.py.
+# "Eurostat mal 1,4" = mittlerer Einfuhrpreis nach Deutschland 2025 (Datensatz DS-045409, Wert durch Menge je Warennummer), dazu 40 % für Lager, Zuschnitt und kleine Mengen.
+# Der Aufschlag folgt aus den Sorten, bei denen beide Preise bekannt sind: EN AW-6082 5,40 gegen 3,92 €/kg, 42CrMo4 2,10 gegen 1,05 (gewalzt) bis 1,62 (blank).
+# Warennummern: 7604 29 10 Aluminium 3,92; 7214 99, 7208 51 Baustahl 0,75 bis 0,84; 7225 40 40 legiertes Blech 1,16; 7222 rostfreie Stäbe 3,0 (unter 2,5 % Ni), 3,9 bis 4,2 (darüber), geschmiedet 5,04;
+#   8104 90 Magnesium 10,61; 7407 21 10 Messing 5,69; 7407 29 Bronze 14,37; 3916 90 10 Stäbe aus PA, POM, PET, PC 8,35; 3916 10 PE 5,57; 3916 20 PVC 3,40; 3920 20 80 PP 3,36; 3920 51 PMMA 4,82; 3904 61 PTFE 12,42; 3904 69 80 PVDF 23,05.
+# Legierungszuschläge für Stahl: Swiss Steel, Juli 2026, €/t: 42CrMo4 185, 34CrNiMo6 556, 18CrNiMo7-6 485, 31CrMoV9 236, 51CrV4 67, 20MnCr5 50.
+# "Schätzung" heißt: keine Quelle gefunden, Preis zwischen belegte Nachbarn gelegt. Vor einer Bestellung ersetzt ihn das Angebot.
 SCHMELZE, STAB, PULVER, FILAMENT = "Schmelze", "Stab und Platte", "Pulver", "Filament"
+PREISBELEG = {"Eurostat": "https://ec.europa.eu/eurostat/databrowser/view/ds-045409/", "Boothroyd": "https://www.dfma.com/resources/dfma-guides.asp", "RFQdecoder": "https://rfqdecoder.com/", "Speedy": "https://www.speedymetals.com/t-jun26newsletter.aspx",
+              "Legierungszuschlag": "https://swisssteel-group.com/content-media/documents/Steeltec/Secure-area-Steeltec/July/Zuschlaege_Surcharges-07_2026.pdf", "HonTitan": "https://hontitan.com/titanium-price-2026-market/",
+              "Simpson": "https://openstax.org/books/additive-manufacturing-essentials/pages/8-3-the-business-case-definitions-and-considerations", "MakerVerse": "https://www.makerverse.com/resources/3d-printing/metal-powder-costs-3d-printing/",
+              "Formlabs": "https://formlabs.com/eu/white-papers/calculating-sls-cost-per-part/", "3DMag": "https://www.3dmag.com/de/3d-drucker/was-kostet-filament-fuer-3d-drucker/", "JLC3DP": "https://jlc3dp.com/blog/peek-price-per-kg", "Curbell": "https://www.curbellplastics.com/product/w02-01462/"}
+HANDEL, ZUSCHLAG = "Eurostat mal 1,4", "42CrMo4 plus Unterschied im Legierungszuschlag"
 PREISE = [
     (r"gjs .*ADI", 2.4, f"{SCHMELZE}, Schätzung"), (r"^gjs", 1.8, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^gjl", 1.2, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^gjm", 1.6, f"{SCHMELZE}, Schätzung"),
     (r"stahlguss .*1\.4(470|469|517)", 13.0, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*1\.4(408|409|581)", 8.0, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*Nichtrostend", 6.5, f"{SCHMELZE}, Boothroyd Dewhurst"),
     (r"stahlguss GX", 5.5, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*Ni", 3.8, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"stahlguss .*(Cr|Feinguss)", 3.2, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^stahlguss", 2.7, f"{SCHMELZE}, Boothroyd Dewhurst"),
-    (r"alguss .*Druckguss", 2.6, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^alguss", 3.3, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"mg .*Druckguss", 3.5, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^mg", 20.0, f"{STAB}, Schätzung"),
-    (r"stahl (42CrMo4|34CrMo4|25CrMo4)", 2.1, f"{STAB}, Händlerpreise 1,70 bis 2,63"), (r"stahl S690", 2.2, f"{STAB}, Schätzung"), (r"stahl (S\d|C45)", 1.4, f"{STAB}, Schätzung"),
-    (r"stahl (34CrNiMo6|30CrNiMo8|31CrMoV9|18CrNiMo7)", 3.0, f"{STAB}, Schätzung"), (r"^stahl", 2.2, f"{STAB}, Schätzung"),
-    (r"rostfrei 1\.4539", 13.0, f"{STAB}, Schätzung"), (r"rostfrei 1\.4(401|404|571)", 5.5, f"{STAB}, Legierungszuschlag 4,10 plus Grundpreis"), (r"rostfrei 1\.4(462|542)", 7.0, f"{STAB}, Schätzung"),
-    (r"rostfrei 1\.4(313|418)", 5.5, f"{STAB}, Schätzung"), (r"rostfrei 1\.40", 3.0, f"{STAB}, Schätzung"), (r"^rostfrei", 3.8, f"{STAB}, Legierungszuschlag 2,30 plus Grundpreis"),
-    (r"al .*-7", 8.0, f"{STAB}, Schätzung"), (r"al .*-2", 8.0, f"{STAB}, Schätzung"), (r"al .*-6082", 5.4, f"{STAB}, RFQdecoder"), (r"^al ", 5.2, f"{STAB}, Schätzung"),
-    (r"titan .*L-PBF", 330.0, f"{PULVER}, Simpson, 250 bis 500 $"), (r"titan Ti-6", 45.0, f"{STAB}, HonTitan, 15 bis 66 $"), (r"^titan", 25.0, f"{STAB}, HonTitan, ab 18 $"),
-    (r"cu CuZn", 8.0, f"{STAB}, Schätzung"), (r"^cu", 14.0, f"{STAB}, Schätzung"),
+    (r"alguss .*Druckguss", 2.6, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^alguss", 3.3, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"mg .*Druckguss", 3.5, f"{SCHMELZE}, Boothroyd Dewhurst"), (r"^mg", 15.0, f"{STAB}, {HANDEL}"),
+    (r"stahl (42CrMo4|34CrMo4|25CrMo4)", 2.1, f"{STAB}, Händlerpreise 1,70 bis 2,63"), (r"stahl S690", 1.6, f"{STAB}, {HANDEL}"), (r"stahl (S\d|C45)", 1.2, f"{STAB}, {HANDEL}"),
+    (r"stahl (34CrNiMo6|30CrNiMo8)", 2.6, f"{STAB}, {ZUSCHLAG}"), (r"stahl 18CrNiMo7", 2.5, f"{STAB}, {ZUSCHLAG}"), (r"stahl 31CrMoV9", 2.2, f"{STAB}, {ZUSCHLAG}"), (r"^stahl", 1.9, f"{STAB}, {ZUSCHLAG}"),
+    (r"rostfrei 1\.4539", 12.0, f"{STAB}, 1.4404 plus Nickel und Molybdän nach Eurostat"), (r"rostfrei 1\.4(401|404|571)", 7.7, f"{STAB}, Legierungszuschlag 4,10 und Grundpreis, mal 1,4"), (r"rostfrei 1\.4(462|542)", 7.0, f"{STAB}, {HANDEL}, geschmiedet"),
+    (r"rostfrei 1\.4(313|418)", 5.5, f"{STAB}, {HANDEL}"), (r"rostfrei 1\.40", 4.2, f"{STAB}, {HANDEL}"), (r"^rostfrei", 5.3, f"{STAB}, Legierungszuschlag 2,30 und Grundpreis, mal 1,4"),
+    (r"al .*-7(075|022)", 6.6, f"{STAB}, Speedy Metals, 2,96 bis 3,93 $/lb"), (r"al .*-20", 6.7, f"{STAB}, Speedy Metals, 3,06 bis 3,93 $/lb"), (r"al .*-6082", 5.4, f"{STAB}, RFQdecoder"), (r"^al ", 5.5, f"{STAB}, {HANDEL}"),
+    (r"titan .*L-PBF", 330.0, f"{PULVER}, Simpson, 250 bis 500 $"), (r"titan Ti-6", 45.0, f"{STAB}, HonTitan, 15 bis 66 $, Eurostat 41,5"), (r"^titan", 25.0, f"{STAB}, HonTitan, ab 18 $"),
+    (r"cu CuZn", 8.0, f"{STAB}, {HANDEL}"), (r"^cu", 20.0, f"{STAB}, {HANDEL}"),
     (r"^alsi_druck", 85.0, f"{PULVER}, MakerVerse, 60 bis 115"), (r"metalldruck IN718", 450.0, f"{PULVER}, MakerVerse, 350 bis 700"), (r"^metalldruck", 85.0, f"{PULVER}, MakerVerse, 60 bis 115"),
-    (r"(pa12|kunststoff) .*SLS", 75.0, f"{PULVER}, Formlabs, 45 bis 100 $"), (r"kunststoff PA .*FDM", 55.0, f"{FILAMENT}, Schätzung"), (r"kunststoff .*FDM", 25.0, f"{FILAMENT}, Schätzung"),
-    (r"kunststoff PEEK-CF", 170.0, f"{STAB}, Schätzung"), (r"kunststoff PEEK-GF", 130.0, f"{STAB}, Schätzung"), (r"kunststoff PEEK", 110.0, f"{STAB}, Schätzung"), (r"kunststoff PEI", 45.0, f"{STAB}, Schätzung"),
-    (r"kunststoff (PPS|PSU|PVDF)", 37.0, f"{STAB}, Schätzung"), (r"kunststoff PTFE", 22.0, f"{STAB}, Schätzung"), (r"kunststoff .*-GF", 12.0, f"{STAB}, Schätzung"), (r"kunststoff (PVC|PP|PE-HD)", 5.0, f"{STAB}, Schätzung"),
-    (r"^kunststoff", 8.0, f"{STAB}, Schätzung")]
+    (r"(pa12|kunststoff) .*SLS", 75.0, f"{PULVER}, Formlabs, 45 bis 100 $"), (r"kunststoff PA .*FDM", 90.0, f"{FILAMENT}, 3DMag, rund 100 $"), (r"kunststoff .*FDM", 25.0, f"{FILAMENT}, 3DMag, 20 bis 52 $"),
+    (r"kunststoff PEEK-CF", 210.0, f"{STAB}, PEEK plus 20 bis 40 %, JLC3DP"), (r"kunststoff PEEK", 165.0, f"{STAB}, Granulat 80 bis 150 $ (JLC3DP), Stab 296 $ (Curbell)"), (r"kunststoff PEI", 45.0, f"{STAB}, Schätzung"),
+    (r"kunststoff PVDF", 40.0, f"{STAB}, {HANDEL}, Granulat plus Umformen"), (r"kunststoff (PPS|PSU)", 37.0, f"{STAB}, Schätzung"), (r"kunststoff PTFE", 25.0, f"{STAB}, {HANDEL}, Granulat plus Umformen"),
+    (r"kunststoff PMMA", 6.7, f"{STAB}, {HANDEL}"), (r"kunststoff PE-", 7.8, f"{STAB}, {HANDEL}"), (r"kunststoff (PVC|PP)", 4.8, f"{STAB}, {HANDEL}"), (r"kunststoff ABS", 8.0, f"{STAB}, Schätzung"),
+    (r"^kunststoff", 12.0, f"{STAB}, {HANDEL}")]

@@ -11,12 +11,12 @@
 <body class="leer">
 <canvas id="bild" aria-label="3D-Ansicht: ziehen dreht, Umschalt oder rechte Taste verschiebt, Mausrad oder zwei Finger spreizen zoomt"></canvas>
 <div id="schilder" aria-hidden="true"></div>
-<p id="ohnebild" role="status" hidden>Die 3D-Ansicht startet auf diesem Rechner nicht. Alles andere funktioniert, das Ergebnis lässt sich als STEP und STL sichern.</p>
+<p id="ohnebild" role="status" hidden>Die 3D-Ansicht startet auf diesem Rechner nicht. Alles andere funktioniert.</p>
 
 <header>
   <button id="heim" class="marke" title="Projekte"><img src="zeichen.svg" alt=""><span>Myzel</span></button>
   <nav id="schritte" role="tablist" aria-label="Schritte"></nav>
-  <button id="los" class="knopf blau">Berechnen</button>
+  <button id="los" class="knopf">Berechnen</button>
 </header>
 
 <main id="tafel" aria-live="polite"></main>
@@ -29,11 +29,10 @@
   <div class="karte">
     <img src="zeichen.svg" alt="" class="gross">
     <h1>Leicht wachsen lassen</h1>
-    <p>Du sagst, wo das Teil gehalten wird und welche Kraft wirkt. Myzel findet die leichteste Form, die hält.</p>
+    <p>Die leichteste Form, die hält.</p>
     <label id="ablage" tabindex="0"><input type="file" id="datei" accept=".step,.stp,.stl">
       <svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 4.5l11 6.2v12.6l-11 6.2-11-6.2V10.7z"/><path d="M6.3 10.9L17 17l10.7-6.1M17 17v12"/></svg>
-      <strong>STEP oder STL hierher ziehen</strong><span>oder klicken und auswählen</span></label>
-    <p class="tipp">Die Datei zeigt den vollen Platz fürs Bauteil, am besten schon mit den Bohrungen. Zum Ausprobieren gibt es ein fertiges Beispiel.</p>
+      <strong>Bauraum hierher ziehen</strong><span>STEP oder STL</span></label>
     <button id="beispiel" class="knopf">Beispiel öffnen</button> <button id="stoffauf" class="knopf">Werkstoffe</button>
     <div id="projekte"></div>
   </div>
