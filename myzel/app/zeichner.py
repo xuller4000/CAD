@@ -109,7 +109,7 @@ class Zeichner:
         from .. import flaeche
         if not (f < 0).any() or not (f > 0).any():
             return
-        V, F = flaeche.dreiecke(f, o, h, groesste=False)
+        V, F = flaeche.dreiecke(f, o, h, groesste=False, ausweichen=False)
         bild, m, dm = (f, o, h), getattr(auf, "m", 1.0), 2 * h
         voll, plus, minus = unterschied(bild, self.alt and self.alt[0])
         aus = dict(dm=dm * m)

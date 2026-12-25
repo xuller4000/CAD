@@ -41,9 +41,14 @@ def bohrfeld(g, h):
     return a + 0.9 * (a - nd.gaussian_filter(a, s, truncate=3))
 
 
-def dreiecke(f, o, h, groesste=True):
+def dreiecke(f, o, h, groesste=True, ausweichen=True):
     from skimage.measure import marching_cubes
-    V, F = marching_cubes(np.pad(np.asarray(f, np.float32), 1, constant_values=5 * h), 0.0)[:2]
+    # Flächen genau auf Gitterpunkten geben Dreiecke ohne Fläche, und an scharfen Kanten verknotet sich das neue Netz daran.
+    # Fast-Null weicht deshalb um 2 % der Gitterweite aus; das Neuvernetzen zieht die Punkte wieder auf die wahre Fläche
+    f = np.asarray(f, np.float32)
+    if ausweichen:
+        f = np.where(np.abs(f) < 0.02 * h, np.where(f < 0, -0.02 * h, 0.02 * h), f).astype(np.float32)
+    V, F = marching_cubes(np.pad(f, 1, constant_values=5 * h), 0.0)[:2]
     F = F[:, ::-1] if _volumen(V, F) < 0 else F
     if groesste:
         from scipy.sparse.csgraph import connected_components

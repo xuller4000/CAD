@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from myzel import anlage, direkt, kern, nachweis
+from myzel import anlage, direkt, flaeche, kern, nachweis
 from myzel.aufgabe import Aufgabe
 from myzel.kern import mises, nd
 
@@ -68,6 +68,18 @@ def test_auflage_mit_runder_kante(rund):
     X = np.stack(np.meshgrid(*[G.o[i] + np.arange(G.n[i]) for i in range(3)], indexing="ij"), -1)
     g = a.prisma(G, 4.0, rund=a.kante)
     assert np.abs(g - a.prisma(X, 4.0, rund=a.kante))[(g < 6) & (X[..., 0] < 29.5)].max() < 0.05
+
+
+@pytest.mark.parametrize("rauschen", [0, 1e-7, 1e-4])
+def test_startnetz_ohne_entartete_dreiecke(rauschen):
+    """Flächen genau auf Gitterpunkten: Je nach Compiler stand dort 0 oder ein Hauch daneben, und das Rechennetz verknotete sich an den Kanten."""
+    X = np.stack(np.meshgrid(*[np.arange(-14.0, 15)] * 3, indexing="ij"), -1)
+    f = np.abs(X).max(-1) - 10 + rauschen * np.random.default_rng(1).standard_normal(X.shape[:3])
+    V, F = flaeche.dreiecke(f.astype(np.float32), (-14.0,) * 3, 1.0)
+    a, b, c = (V[F[:, i]] for i in range(3))
+    assert np.linalg.norm(np.cross(b - a, c - a), axis=1).min() > 1e-4 and flaeche.euler(F) == 2
+    flach = np.sort(np.abs(V), 1)[:, 1] < 8.5                   # an den Kanten schneidet das Gitter ohnehin eine Fase
+    assert np.abs(np.abs(V[flach]).max(1) - 10).max() < 0.03
 
 
 def test_auflage_gilt_als_angebunden(tmp_path):
