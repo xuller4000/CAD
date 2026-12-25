@@ -121,9 +121,11 @@ def knotenflaeche(X, T, k):
 
 class System:
     """Zerlegtes Gleichungssystem eines Netzes. Alle Lastfälle greifen an denselben Flächen (an) und am selben Punkt p an.
-    Anschluss.sitz = Steifigkeit der Sitzschicht in N/mm³, None = starr."""
+    Anschluss.sitz = Steifigkeit der Sitzschicht in N/mm³, None = starr.
+    verteilt: Die Last geht nach Fläche gewichtet auf die Knoten, ohne sie zu versteifen (RBE3). Gerechnet wird das als sehr weiche Schicht
+    zwischen Lastpunkt und Fläche: Gegen ihren Weg verschwindet jede Verformung des Teils, die Verteilung hängt nur noch an der Geometrie."""
 
-    def __init__(self, X, T, satz, auf, an, p):
+    def __init__(self, X, T, satz, auf, an, p, verteilt=False):
         self.X, self.T = X, T = kern.feld(X, np.float64), kern.feld(T, np.int64)
         lager = [a for a in auf.anschluesse if a.typ == "lager"]
         dreht = [a for a in lager if getattr(a, "dreht", True)]
@@ -148,13 +150,24 @@ class System:
                 r[:, :, 6 + dreht.index(a)] = _hebel(X[k] - a.p) @ a.a
             dazu(k, r, getattr(a, "sitz", None), a.p, a.a, 6 + dreht.index(a) if a in dreht else None)
         nach = {a.name: getattr(a, "sitz", None) or 0 for a in auf.anschluesse if hasattr(a, "name")}
+        self.mittel = None
+        if verteilt:
+            k = np.unique(np.concatenate([satz[n] for n in an]))
+            A = knotenflaeche(X, T, k)
+            if not A.sum() > 0:
+                raise RuntimeError(f"Lastfläche {an}: keine Netzknoten gefunden")
+            k, A = k[A > 0], A[A > 0]
+            weich_ = 1e-5 * auf.werkstoff["E"] / np.sqrt(A.sum())
+            nach = {n: weich_ for n in an}
+            B = np.concatenate([np.tile(np.eye(3), (len(k), 1, 1)), _hebel(X[k] - p)], 2)
+            self.mittel = k, np.linalg.solve(np.einsum("n,nci,ncj->ij", A, B, B), np.einsum("n,nci->inc", A, B).reshape(6, -1))[:3]
         for q in sorted({nach.get(n, 0) for n in an}):
             k = np.unique(np.concatenate([satz[n] for n in an if nach.get(n, 0) == q]))
             if not len(k):
                 raise RuntimeError(f"Lastfläche {an}: keine Netzknoten gefunden")
             r = np.zeros((len(k), 3, m))
             r[:, :, :3], r[:, :, 3:6] = np.eye(3), _hebel(X[k] - p)
-            dazu(k, r, q, p, None, 3)
+            dazu(k, r, q, p, None, None if verteilt else 3)      # verteilte Knotenkräfte behalten beim Knicken Größe und Richtung
         nr, R, vergeben, z = np.zeros(len(X), np.int64), [np.zeros((0, 3, m))], np.zeros(len(X), bool), 0
         for k, r in starr:
             neu = ~vergeben[k]
@@ -212,7 +225,8 @@ class System:
     def verschiebung(self, last):
         """(Knotenverschiebungen, Bewegung des Lastpunkts)."""
         q = np.linalg.solve(self.S, np.r_[last["F"], last["M"], np.zeros(self.m - 6)])
-        return self._voll(self.Y @ q, q), q[:3]
+        u = self._voll(self.Y @ q, q)
+        return u, q[:3] if self.mittel is None else self.mittel[1] @ u[self.mittel[0]].ravel()      # mittlere Bewegung der Lastfläche
 
     def antwort(self, f):
         """Verschiebungen unter beliebigen Knotenkräften f (n, 3), für die adjungierte Rechnung."""
@@ -249,9 +263,9 @@ def loese(X, T, satz, auf, lasten, dabei=None):
     dabei(i, y): weitere Auswertung des Lastfalls i, solange das zerlegte System y noch steht."""
     gruppen, aus = {}, [None] * len(lasten)
     for i, l in enumerate(lasten):
-        gruppen.setdefault((tuple(sorted(l["an"])), tuple(np.round(l["p"], 9))), []).append(i)
+        gruppen.setdefault((tuple(sorted(l["an"])), tuple(np.round(l["p"], 9)), bool(l.get("verteilt"))), []).append(i)
     for nr in gruppen.values():
-        y = System(X, T, satz, auf, lasten[nr[0]]["an"], lasten[nr[0]]["p"])
+        y = System(X, T, satz, auf, lasten[nr[0]]["an"], lasten[nr[0]]["p"], bool(lasten[nr[0]].get("verteilt")))
         try:
             for i in nr:
                 u, uq = y.verschiebung(lasten[i])

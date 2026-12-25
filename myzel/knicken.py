@@ -129,10 +129,10 @@ def faktoren(X, T, satz, auf, lasten, anzahl=3, bogen=True):
     aus, y, vor = [], None, None
     try:
         for l in lasten:
-            if y is None or sorted(l["an"]) != sorted(vor["an"]) or not np.allclose(l["p"], vor["p"]):
+            if y is None or sorted(l["an"]) != sorted(vor["an"]) or not np.allclose(l["p"], vor["p"]) or bool(l.get("verteilt")) != bool(vor.get("verteilt")):
                 if y:
                     y.zu()
-                y, vor = System(X, T, satz, auf, l["an"], l["p"]), l
+                y, vor = System(X, T, satz, auf, l["an"], l["p"], bool(l.get("verteilt"))), l
             aus.append(kleinster(Knicken(y, l, bogen), l, anzahl))
     finally:
         if y:

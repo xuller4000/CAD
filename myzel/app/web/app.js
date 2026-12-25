@@ -76,6 +76,24 @@ const auf = () => S.P.aufgabe;
 function passt(a, b) { const d = a.mitte.map((x, k) => x - b.mitte[k]), z = d.reduce((s, x, k) => s + x * b.achse[k], 0), quer = Math.sqrt(Math.max(0, d.reduce((s, x) => s + x * x, 0) - z * z)); return quer < .5 * b.radius && Math.abs(z) < .5 * b.laenge && Math.abs(a.radius / b.radius - 1) < .1; }
 const anschlussZu = b => { const nr = S.P.bohrungen.indexOf(b); return auf().anschluesse.find(a => a.bohrung === nr); };
 const bohrungZu = a => S.P.bohrungen.find(b => anschlussZu(b) === a);
+// Flächen des Bauraums: ganz oder als Kreis um den angeklickten Punkt. S.fw ist die gerade gewählte, als { a } schon gesetzt, sonst { neu }
+const flaechen = () => auf().anschluesse.filter(a => a.form == 'flaeche'), gebietVon = a => S.flaechen[a.flaeche];
+const wohin = n => { const k = n.map(Math.abs), i = k.indexOf(Math.max(...k)); return k[i] > .999 ? `zeigt nach ${n[i] > 0 ? '+' : '−'}${'XYZ'[i]}` : 'schräg'; };
+const cm2 = x => x < 100 ? `${zahl(x, 0)} mm²` : `${zahl(x / 100, x < 1e4 ? 1 : 0)} cm²`, flaechentext = g => `${g.eben ? 'Ebene Fläche, ' + wohin(g.achse) : 'Gewölbte Fläche'}, ${cm2(g.flaeche)}`;
+function flaecheGewaehlt(t) {
+  const drin = flaechen().filter(a => a.flaeche == t.id && (!a.radius || Math.hypot(...a.mitte.map((x, k) => x - t.p[k])) < a.radius)).sort((a, b) => (a.radius || 1e9) - (b.radius || 1e9))[0];
+  S.wahl = null; S.fw = drin ? { a: drin } : { neu: t }; frisch = true;
+}
+function flaecheAnlegen(t, typ) {
+  const g = S.flaechen[t.id], n = x => +x.toFixed(4), kante = Math.sqrt(g.flaeche);
+  const a = { name: freierName(typ == 'lager' ? 'Lager' : 'Last'), typ, form: 'flaeche', flaeche: t.id, mitte: t.p.map(n), achse: t.n.map(x => +x.toFixed(6)), schwerpunkt: g.mitte, radius: null, wand: Math.max(2, Math.min(5, Math.round(kante / 12))) };
+  auf().anschluesse.push(a); S.fw = { a }; if (typ == 'last') lastDazu(a); lastpunkte(); geaendert(true);
+}
+function flaecheTyp(a, typ) {
+  if (typ == 'aus') S.fw = { neu: { id: a.flaeche, p: a.mitte, n: a.achse } };
+  typSetzen(null, a, typ);
+}
+const kreisVor = a => Math.max(1, Math.round(Math.min(.3 * Math.sqrt(gebietVon(a)?.flaeche || 1e4), .12 * A.g)));
 function freierName(b) { const n = auf().anschluesse.map(a => a.name); let i = 1; while (n.includes(`${b} ${i}`)) i++; return `${b} ${i}`; }
 const wandVon = b => Math.max(1, Math.round(Math.min(6, .4 * b.radius + 1.5) * 2) / 2);
 function anlegen(b, typ) {
@@ -93,13 +111,25 @@ function typSetzen(b, a, typ) {
     if (vor == 'last' && typ != 'last') auf().lasten.forEach(l => l.an = l.an.filter(n => n != a.name));
     if (typ == 'frei') { delete a.sitz; a.wand = 0; } else if (vor == 'frei') { a.sitz = 50000; a.wand ||= wandVon(b); }
   }
-  if (typ == 'last') { if (!auf().lasten.length) neueLast(); else for (const l of auf().lasten) if (l.auto && !l.an.includes(a.name)) l.an.push(a.name); }
+  if (typ == 'last') lastDazu(a);
   lastpunkte(); geaendert(true);
 }
+function lastDazu(a) {
+  if (!auf().lasten.length) neueLast(); else for (const l of auf().lasten) if (l.auto && !l.an.includes(a.name)) l.an.push(a.name);
+  for (const l of auf().lasten) if (l.an.includes(a.name)) koppeln(l);
+}
+// Hängt eine Last nur an Flächen, verteilt sie sich dort, bis jemand etwas anderes wählt
+const anFlaeche = l => lastBohrungen().some(a => a.form == 'flaeche' && l.an.includes(a.name));
+function koppeln(l) { if (!l.kopplung && l.an.length && lastBohrungen().filter(a => l.an.includes(a.name)).every(a => a.form == 'flaeche')) l.kopplung = 'verteilt'; }
+const KOPPLUNG = { sitz: 'Die Kraft geht über den Sitz der Bohrung ins Teil, so wie er bei den Anschlüssen eingestellt ist.', verteilt: 'Verteilte Kopplung: Die Kraft verteilt sich gleichmäßig, die Stelle darf sich verformen. Passt für Druck, Auflagen und weiche Gegenstücke.', starr: 'Kinematische Kopplung: Die Stelle bleibt in sich starr und folgt dem Angriffspunkt. Passt, wenn ein steifes Teil fest angeschraubt ist.' };
+function kopplung(l) {
+  const F = anFlaeche(l), wahl = [...(F ? [] : [['sitz', 'Über den Sitz']]), ['verteilt', 'Verteilt'], ['starr', 'Kinematisch']], k = l.kopplung || (F ? 'starr' : 'sitz');
+  return [el('h3', null, 'Kopplung'), wahlfeld(wahl, k, v => { if (v == 'sitz') delete l.kopplung; else l.kopplung = v; geaendert(true); }, 'Kopplung der Last'), el('p.klein', null, KOPPLUNG[k])];
+}
 const lastBohrungen = () => auf().anschluesse.filter(a => a.typ == 'last');
-function mitteVon(namen) { const q = lastBohrungen().filter(a => namen.includes(a.name)); return q.length ? [0, 1, 2].map(k => +(q.reduce((s, a) => s + a.mitte[k], 0) / q.length).toFixed(4)) : null; }
+function mitteVon(namen) { const q = lastBohrungen().filter(a => namen.includes(a.name)); return q.length ? [0, 1, 2].map(k => +(q.reduce((s, a) => s + (a.form == 'flaeche' && !a.radius ? a.schwerpunkt || a.mitte : a.mitte)[k], 0) / q.length).toFixed(4)) : null; }
 function lastpunkte() { for (const l of auf().lasten) if (l.auto) l.punkt = mitteVon(l.an) || l.punkt; }
-function neueLast() { const an = lastBohrungen().map(a => a.name); let i = 1; while (auf().lasten.some(l => l.name == `Lastfall ${i}`)) i++; auf().lasten.push({ name: `Lastfall ${i}`, punkt: mitteVon(an) || [0, 0, 0], auto: true, kraft: [0, 0, 0], moment: [0, 0, 0], an, gewicht: 1, nachweis: true }); }
+function neueLast() { const an = lastBohrungen().map(a => a.name); let i = 1; while (auf().lasten.some(l => l.name == `Lastfall ${i}`)) i++; auf().lasten.push({ name: `Lastfall ${i}`, punkt: mitteVon(an) || [0, 0, 0], auto: true, kraft: [0, 0, 0], moment: [0, 0, 0], an, gewicht: 1, nachweis: true }); koppeln(auf().lasten.at(-1)); }
 
 /* ---------- Speichern ---------- */
 let uhr, schreibt = Promise.resolve();
@@ -131,40 +161,48 @@ function kraftfeld(l) {
 const SEITEN = {
   bauraum() {
     const b = A.box, d = [0, 1, 2].map(k => b[1][k] - b[0][k]);
-    return [el('h2', null, 'Bauraum'), el('p', null, 'In diesem Raum darf das Bauteil wachsen. Die Bohrungen für Lager und Schrauben sind schon drin.'),
+    return [el('h2', null, 'Bauraum'), el('p', null, 'In diesem Raum darf das Bauteil wachsen. Lager und Lasten setzt du gleich an seine Bohrungen und Flächen.'),
       el('div.gruppe', null, zeile('Größe', el('b', null, d.map(x => zahl(x, 1)).join(' × ') + ' mm')), zeile('Volumen', el('b', null, zahl(S.volumen / 1000, S.volumen < 1e4 ? 3 : 1) + ' cm³')), zeile('Voll aus ' + auf().werkstoff.name, el('b', null, gewicht(S.volumen * auf().werkstoff.rho))), zeile('Gefundene Bohrungen', el('b', null, String(S.P.bohrungen.length)))),
-      !S.P.bohrungen.length && el('div.hinweis.fehler', null, 'In diesem Körper habe ich keine runde Bohrung gefunden. Ohne Bohrungen lassen sich keine Lager und Lasten setzen.'),
+      !S.P.bohrungen.length && el('p.klein', null, 'Hier ist keine runde Bohrung drin. Lager und Lasten gehen genauso an Flächen.'),
       weiter('anschluesse')];
   },
   anschluesse() {
-    const L = S.P.bohrungen.map((b, i) => ({ b, i, a: anschlussZu(b) })), fremd = auf().anschluesse.filter(a => !bohrungZu(a));
+    const L = S.P.bohrungen.map((b, i) => ({ b, i, a: anschlussZu(b) })), fremd = auf().anschluesse.filter(a => !bohrungZu(a) && a.form != 'flaeche');
     const reihe = ({ b, i, a }) => {
-      const an = S.wahl == i, form = { bohrung: 'Bohrung', langloch: 'Langloch', nut: 'Offene Nut' }[b.form], teil = [el('button.zeile.wahl' + (an ? '.an' : ''), { 'aria-expanded': String(an), onclick: () => { S.wahl = an ? null : i; frisch = !an; male(); szene(); } },
+      const an = S.wahl == i, form = { bohrung: 'Bohrung', langloch: 'Langloch', nut: 'Offene Nut' }[b.form], teil = [el('button.zeile.wahl' + (an ? '.an' : ''), { 'aria-expanded': String(an), onclick: () => { S.wahl = an ? null : i; S.fw = null; frisch = !an; male(); szene(); } },
         el('span.punkt.' + (a ? a.typ : 'aus')), el('span', { style: 'flex:1;min-width:0' }, a ? a.name : form, el('small', null, `${a ? form + ', ' : ''}Ø ${zahl(2 * b.radius, 2)} × ${zahl(b.laenge, 1)} mm`)), L.length > 6 && el('span.klein', null, a ? { lager: 'Lager', last: 'Last', frei: 'frei halten' }[a.typ] : 'nicht benutzt'), pfeil())];
       const kurz = L.length <= 6;      // bei wenigen Bohrungen steht die Wahl gleich da, ein Klick genügt
       if (an || kurz) teil.push(el('div.mehr' + (frisch && an && !kurz ? '.neu' : ''), null, wahlfeld([['aus', 'Aus'], ['lager', 'Lager'], ['last', 'Last'], ['frei', 'Frei']], a ? a.typ : 'aus', t => typSetzen(b, a, t), 'Aufgabe der Bohrung'), an && a && einzelheiten(a)));
       return teil;
     };
-    return [el('h2', null, 'Anschlüsse'), el('p', null, 'Was passiert an jeder Bohrung? Klick im Bild auf eine Bohrung, dann siehst du, welche es ist.'),
+    return [el('h2', null, 'Anschlüsse'), el('p', null, 'Wo wird das Teil gehalten, wo greift die Kraft an? Klick im Bild auf eine Bohrung oder eine beliebige Fläche.'),
       el('div.erklaert', null, [['lager', 'Lager', 'hier wird das Teil festgehalten'], ['last', 'Last', 'hier greift die Kraft an'], ['frei', 'Frei', 'bleibt nur offen, etwa für eine Schraube']].map(([k, t, x]) => el('div', null, el('span.punkt.' + k), el('span', null, el('b', null, t), ' ', x)))),
-      el('div.gruppe', null, L.length ? L.map(reihe) : zeile('Keine Bohrungen gefunden')),
+      (flaechen().length > 0 || S.fw) && [el('h3', null, 'Flächen'), el('div.gruppe', null, flaechen().map(a => {
+        const an = S.fw?.a === a, g = gebietVon(a);
+        return [el('button.zeile.wahl' + (an ? '.an' : ''), { 'aria-expanded': String(an), onclick: () => { S.fw = an ? null : { a }; S.wahl = null; frisch = !an; male(); szene(); } }, el('span.punkt.' + a.typ), el('span', { style: 'flex:1;min-width:0' }, a.name, el('small', null, a.radius ? `Kreis Ø ${zahl(2 * a.radius, 1)} mm${g ? ', ' + (g.eben ? wohin(a.achse) : 'gewölbt') : ''}` : g ? flaechentext(g) : 'ganze Fläche')), pfeil()),
+          an && el('div.mehr' + (frisch ? '.neu' : ''), null, wahlfeld([['aus', 'Aus'], ['lager', 'Lager'], ['last', 'Last']], a.typ, t => flaecheTyp(a, t), 'Aufgabe der Fläche'), flaechendetails(a))];
+      }), S.fw?.neu && [el('div.zeile.wahl.an', null, el('span.punkt.aus'), el('span', { style: 'flex:1;min-width:0' }, 'Gewählte Fläche', el('small', null, flaechentext(S.flaechen[S.fw.neu.id])))),
+        el('div.mehr' + (frisch ? '.neu' : ''), null, wahlfeld([['aus', 'Aus'], ['lager', 'Lager'], ['last', 'Last']], 'aus', t => { if (t != 'aus') flaecheAnlegen(S.fw.neu, t); }, 'Aufgabe der Fläche'))])],
+      L.length > 0 && [(flaechen().length > 0 || S.fw) && el('h3', null, 'Bohrungen'), el('div.gruppe', null, L.map(reihe))],
+      klapp('flaechenliste', 'Fläche aus der Liste wählen', !L.length && !flaechen().length && !S.fw, el('div.gruppe', null, S.flaechen.map((g, id) => ({ g, id })).filter(q => !q.g.bohrung).slice(0, 14).map(({ g, id }) => el('button.zeile.wahl', { onclick: () => { flaecheGewaehlt({ id, p: g.punkt, n: g.achse }); male(); szene(); $('#tafel').scrollTo({ top: 0 }); } }, el('span', { style: 'flex:1;min-width:0' }, g.eben ? `Eben, ${wohin(g.achse)}` : 'Gewölbt'), el('b', null, cm2(g.flaeche)))))),
       fremd.length > 0 && el('div.hinweis', null, `Dazu kommen ${fremd.length} Anschlüsse aus der Aufgabendatei: ${fremd.map(a => a.name).join(', ')}`), hinweisbox, weiter('lasten')];
   },
   lasten() {
-    if (!lastBohrungen().length && !auf().lasten.length) return [el('h2', null, 'Lasten'), el('p', null, 'Bevor du eine Kraft eintragen kannst, muss Myzel wissen, an welcher Bohrung sie angreift.'), el('button.knopf.blau.breit.weiter', { onclick: () => geh('anschluesse') }, 'Bohrung für die Last wählen')];
+    if (!lastBohrungen().length && !auf().lasten.length) return [el('h2', null, 'Lasten'), el('p', null, 'Bevor du eine Kraft eintragen kannst, muss Myzel wissen, wo sie angreift. Das kann eine Bohrung sein oder eine beliebige Fläche.'), el('button.knopf.blau.breit.weiter', { onclick: () => geh('anschluesse') }, 'Stelle für die Last wählen')];
     return [el('h2', null, 'Lasten'), el('p', null, auf().lasten.length > 1 ? 'Die Lastfälle wirken nacheinander, nicht gleichzeitig. Das Teil muss jeden einzeln aushalten.' : 'Welche Kraft zieht oder drückt am Teil?'),
       auf().lasten.map((l, i) => el('div.gruppe', null,
         el('div.zeile', null, el('span', null, el('input.text.titel', { value: l.name, 'aria-label': 'Name des Lastfalls', onchange: e => { l.name = e.target.value.trim() || `Lastfall ${i + 1}`; geaendert(true); } })), auf().lasten.length > 1 && el('button.textknopf.klein', { onclick: () => { auf().lasten.splice(i, 1); geaendert(true); } }, 'Entfernen')),
-        kraftfeld(l),
+        kraftfeld(l), anFlaeche(l) && el('div.mehr', null, kopplung(l)),
         el('div.mehr', null, klapp(`last${i}`, 'Schräge Kraft, Moment, schwingende Last', l.kraft.filter(x => x).length > 1 || (l.moment || []).some(x => x) || (l.R ?? 1) < 1 || l.eigenR || !l.auto || lastBohrungen().length > 1 || !l.an.length,
           el('h3', { style: 'margin-top:8px' }, 'Kraft in N'), vektor(l.kraft, ['X', 'Y', 'Z'], { name: 'Kraft', neu: true }),
           el('h3', null, 'Moment in Nmm'), vektor(l.moment ??= [0, 0, 0], ['X', 'Y', 'Z'], { name: 'Moment' }),
           el('h3', null, 'Verlauf'), wahlfeld([[1, 'Ruhend'], [0, 'Schwellend'], [-1, 'Wechselnd'], ['x', 'Eigen']], l.eigenR ? 'x' : [1, 0, -1].includes(l.R ?? 1) ? l.R ?? 1 : 'x', k => { if (k == 'x') { l.eigenR = true; l.R ??= .1; } else { delete l.eigenR; if (k == 1) { delete l.R; delete l.spiele; } else l.R = k; } geaendert(true); }, 'Verlauf der Last'),
           (l.R ?? 1) < 1 || l.eigenR ? el('div.gruppe', { style: 'margin:8px 0 4px' }, l.eigenR && zeile('Lastverhältnis R', feld(l, 'R', '', { min: -1, max: 1, name: 'Lastverhältnis', neu: true })), zeile('Lastwechsel', feld(l, 'spiele', '', { min: 1000, leer: 'dauerfest', name: 'Lastwechsel', neu: true, tausender: true }))) : null,
           el('p.klein', null, verlaufText(l)),
-          el('h3', null, 'Greift an über'), lastBohrungen().length ? el('div.chips', null, lastBohrungen().map(a => el('button', { 'aria-pressed': String(l.an.includes(a.name)), onclick: () => { l.an = l.an.includes(a.name) ? l.an.filter(n => n != a.name) : [...l.an, a.name]; lastpunkte(); geaendert(true); } }, a.name))) : el('p.klein', null, 'Noch keine Bohrung als Last markiert.'),
+          !anFlaeche(l) && kopplung(l),
+          el('h3', null, 'Greift an über'), lastBohrungen().length ? el('div.chips', null, lastBohrungen().map(a => el('button', { 'aria-pressed': String(l.an.includes(a.name)), onclick: () => { l.an = l.an.includes(a.name) ? l.an.filter(n => n != a.name) : [...l.an, a.name]; koppeln(l); lastpunkte(); geaendert(true); } }, a.name))) : el('p.klein', null, 'Noch keine Stelle als Last markiert.'),
         zeile('Angriffspunkt in der Mitte', schalter(!!l.auto, v => { l.auto = v; lastpunkte(); geaendert(true); }, 'Angriffspunkt automatisch')),
-        !l.auto && el('div.mehr', null, vektor(l.punkt, ['X', 'Y', 'Z'], { name: 'Angriffspunkt' }), el('p.klein', { style: 'margin-top:6px' }, 'Liegt der Punkt neben den Bohrungen, wirkt die Kraft über einen starren Hebel.')))))),
+        !l.auto && el('div.mehr', null, vektor(l.punkt, ['X', 'Y', 'Z'], { name: 'Angriffspunkt' }), el('p.klein', { style: 'margin-top:6px' }, 'Der Punkt darf überall liegen, auch neben dem Teil. Dann wirkt die Kraft wie über einen Hebel, mit dem passenden Moment.')))))),
       el('button.knopf', { style: 'margin-top:12px', onclick: () => { neueLast(); geaendert(true); } }, 'Weiteren Lastfall hinzufügen'), hinweisbox, weiter('werkstoff')];
   },
   werkstoff() {
@@ -216,7 +254,7 @@ const SEITEN = {
     const wert = x => el('b', null, erm > 0 ? `${prozent(x / e.grenze)} ausgelastet` : `${zahl(x, 0)} MPa`);      // bei schwingender Last ist x eine Auslastung mal Grenze, keine Spannung
     const last = [{ t: 'Festigkeit', x: mises / e.grenze, s: `Höchste Vergleichsspannung ${genau(mises)} von ${genau(e.grenze)} MPa` }, erm > 0 && { t: 'Ermüdung', x: erm, s: 'Anteil dessen, was der Werkstoff bei schwingender Last aushält' }, kn && { t: 'Knicken', x: kn.faktor ? kn.soll / kn.faktor : 0, s: kn.faktor ? `Knickt beim ${zahl(kn.faktor, kn.faktor < 10 ? 2 : 0)}-fachen der Last, gefordert ist das ${zahl(kn.soll, 2)}-fache` : 'Nichts steht unter Druck' }].filter(Boolean);
     const top = [...last].sort((a, b) => b.x - a.x)[0], [w, u] = kilo(e.masse), voll = S.volumen * auf().werkstoff.rho, offen = ft?.punkte.filter(p => p.gut === false).length || 0;
-    const rat = e.bestanden ? (last.length > 1 ? `Am stärksten ausgelastet ist ${{ 'Festigkeit': 'die Festigkeit', 'Ermüdung': 'die Ermüdung', 'Knicken': 'das Knicken' }[top.t]}.` : '') : e.voll ? `Selbst der volle Bauraum käme ${e.voll.stelle ? `an der Bohrung ${e.voll.stelle} ` : ''}auf ${zahl(e.voll.max, 0)} von ${genau(e.grenze)} MPa. ${e.voll.haelt ? 'Dort ist fast kein Spielraum, sicher hält es erst mit' : 'Halten wird es nur mit'} mehr Platz an dieser Stelle, einer längeren oder größeren Bohrung, einem festeren Werkstoff oder weniger Last.` : e.stufe == 'entwurf' ? 'Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : e.stelle ? `Die Spitze sitzt an der Bohrung ${e.stelle}. Dort hilft eine längere oder dickere Bohrung mehr als zusätzliche Masse.` : 'Mehr Startmasse oder ein größerer Bauraum helfen.';
+    const rat = e.bestanden ? (last.length > 1 ? `Am stärksten ausgelastet ist ${{ 'Festigkeit': 'die Festigkeit', 'Ermüdung': 'die Ermüdung', 'Knicken': 'das Knicken' }[top.t]}.` : '') : e.voll ? `Selbst der volle Bauraum käme ${e.voll.stelle ? `bei ${e.voll.stelle} ` : ''}auf ${zahl(e.voll.max, 0)} von ${genau(e.grenze)} MPa. ${e.voll.haelt ? 'Dort ist fast kein Spielraum, sicher hält es erst mit' : 'Halten wird es nur mit'} mehr Platz an dieser Stelle, einer längeren oder größeren Bohrung, einem festeren Werkstoff oder weniger Last.` : e.stufe == 'entwurf' ? 'Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : e.stelle ? `Die Spitze sitzt an der Bohrung ${e.stelle}. Dort hilft eine längere oder dickere Bohrung mehr als zusätzliche Masse.` : 'Mehr Startmasse oder ein größerer Bauraum helfen.';
     const datei = (f, t, haupt) => el('a.knopf' + (haupt ? '.blau' : ''), { href: `/api/datei?name=${encodeURIComponent(f.name)}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}${f.name.endsWith('.html') ? '&zeigen=1' : ''}`, ...(f.name.endsWith('.html') ? { target: '_blank' } : { download: '' }), onclick: e => { if (S.start.eigen) { e.preventDefault(); f.name.endsWith('.html') ? sicher(hol)('zeigen', { name: f.name }) : sichern(f.name); } } }, t);
     const heisst = f => ({ step: f.name.includes('_rohteil') ? 'STEP als Rohteil' : 'STEP sichern', stl: 'STL', html: '3D-Bericht', inp: f.name == 'bauteil.inp' ? 'INP für CalculiX' : `INP ${f.name.match(/_(\d+)\.inp/)?.[1] || ''}` })[f.name.split('.').pop()], haupt = e.dateien.find(f => f.name == 'bauteil.step');
     return [e.veraltet && el('div.hinweis.fehler', { style: 'margin-top:0' }, el('span', null, 'Die Eingaben wurden seit dieser Rechnung geändert. ', el('button.textknopf', { onclick: () => geh('rechnen') }, 'Neu berechnen'))),
@@ -251,12 +289,20 @@ function ermuedungText(n) {
 }
 const weiter = s => el('button.knopf.blau.breit.weiter', { onclick: () => geh(s) }, 'Weiter');
 let frisch = false;
+function flaechendetails(a) {
+  const ganz = () => { a.radius = null; lastpunkte(); geaendert(true); }, kreis = () => { a.radius = kreisVor(a); lastpunkte(); geaendert(true); };
+  return el('div', null, el('h3', null, 'Bereich'), wahlfeld([['ganz', 'Ganze Fläche'], ['kreis', 'Kreis']], a.radius ? 'kreis' : 'ganz', v => v == 'ganz' ? ganz() : kreis(), 'Bereich'),
+    a.radius ? [el('h3', null, 'Mitte des Kreises'), vektor(a.mitte, ['X', 'Y', 'Z'], { name: 'Mitte', nach: () => { const q = gebietVon(a) && A.lot(a.flaeche, a.mitte); if (q) { a.mitte.splice(0, 3, ...q.p.map(x => +x.toFixed(4))); a.achse = q.n.map(x => +x.toFixed(6)); } lastpunkte(); }, neu: true }), el('p.klein', { style: 'margin-top:6px' }, 'Der Kreis sitzt dort, wo du geklickt hast. Eingetippte Werte rasten auf der Fläche ein.')] : null,
+    a.typ == 'lager' && el('p.klein', null, 'Die Fläche ist fest eingespannt, sie hält Verschiebungen und Drehungen.'),
+    el('div.gruppe', { style: 'margin-top:10px' }, a.radius && zeile('Radius', feld(a, 'radius', 'mm', { ueber: 0, name: 'Radius', neu: true })), zeile('Name', namensfeld(a)), zeile('Dicke der Auflage', feld(a, 'wand', 'mm', { min: .5, name: 'Dicke der Auflage' }))),
+    el('p.klein', null, a.radius ? 'So viel Material bleibt unter der Fläche mindestens stehen.' : 'So viel Material bleibt unter der ganzen Fläche stehen. Reicht dir ein Teil davon, wird das Bauteil mit einem Kreis leichter.'));
+}
+const namensfeld = a => el('input.text', { value: a.name, 'aria-label': 'Name', onchange: e => { const alt = a.name, n = e.target.value.trim(); if (!n || auf().anschluesse.some(x => x !== a && x.name == n)) { e.target.value = alt; return melde('Der Name ist leer oder schon vergeben.'); } a.name = n; auf().lasten.forEach(l => l.an = l.an.map(x => x == alt ? n : x)); geaendert(true); } });
 function einzelheiten(a) {
   const st = a.sitz == null ? 'starr' : a.sitz == 50000 ? 'buchse' : 'eigen', teil = [];
-  const name = el('input.text', { value: a.name, 'aria-label': 'Name', onchange: e => { const alt = a.name, n = e.target.value.trim(); if (!n || auf().anschluesse.some(x => x !== a && x.name == n)) { e.target.value = alt; return melde('Der Name ist leer oder schon vergeben.'); } a.name = n; auf().lasten.forEach(l => l.an = l.an.map(x => x == alt ? n : x)); geaendert(true); } });
   if (a.typ == 'lager') teil.push(wahlfeld([[true, 'Drehbar'], [false, 'Fest eingespannt']], a.dreht !== false, v => { a.dreht = v; geaendert(true); }, 'Lagerart'), el('p.klein', null, a.dreht !== false ? 'Hält alle Verschiebungen, dreht frei um die Bohrungsachse.' : 'Hält Verschiebungen und Drehungen.'));
   if (a.typ != 'frei') teil.push(el('h3', null, 'Sitz'), wahlfeld([['starr', 'Starr'], ['buchse', 'Stahlbuchse'], ['eigen', 'Eigene Härte']], st, v => { if (v == 'starr') delete a.sitz; else a.sitz = v == 'buchse' ? 50000 : 10000; geaendert(true); }, 'Sitz'));
-  return el('div', null, teil, el('div.gruppe', { style: 'margin-top:10px' }, zeile('Name', name), a.typ != 'frei' && st == 'eigen' && zeile('Bettung', feld(a, 'sitz', 'N/mm³', { ueber: 0, name: 'Bettung' })), zeile('Mindestwand ums Loch', feld(a, 'wand', 'mm', { min: 0, name: 'Mindestwand' })), zeile('Radius', feld(a, 'radius', 'mm', { ueber: 0, name: 'Radius' })), zeile('Länge', feld(a, 'laenge', 'mm', { ueber: 0, name: 'Länge' })), zeile('Fase', feld(a, 'fase', 'mm', { min: 0, leer: 'auto', name: 'Fase' }))));
+  return el('div', null, teil, el('div.gruppe', { style: 'margin-top:10px' }, zeile('Name', namensfeld(a)), a.typ != 'frei' && st == 'eigen' && zeile('Bettung', feld(a, 'sitz', 'N/mm³', { ueber: 0, name: 'Bettung' })), zeile('Mindestwand ums Loch', feld(a, 'wand', 'mm', { min: 0, name: 'Mindestwand' })), zeile('Radius', feld(a, 'radius', 'mm', { ueber: 0, name: 'Radius' })), zeile('Länge', feld(a, 'laenge', 'mm', { ueber: 0, name: 'Länge' })), zeile('Fase', feld(a, 'fase', 'mm', { min: 0, leer: 'auto', name: 'Fase' }))));
 }
 const dauer = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${zahl(s / 3600, 1)} h`;
 
@@ -304,7 +350,9 @@ function szene() {
   A.zeige('raum', !form); A.zeige('hauch', form && S.zeig.bauraum && (!fertigTeil || leiste)); A.zeige('kanten', S.zeig.bauraum && (!fertigTeil || leiste));
   const knickt = fertigTeil && !leiste && !!S.zeig.knick && A.teile.has('knick'); A.zeige('knick', knickt); A.zeige('form', fertigTeil && !leiste && !knickt && !S.zeig.spannung); A.zeige('spannung', fertigTeil && !leiste && !knickt && S.zeig.spannung);
   const an = auf().anschluesse, zyl = a => Ansicht.zylinder(a.mitte, einheit(a.achse), a.radius * .985, a.laenge * 1.02, a.halblaenge ? { l: a.halblaenge, d: a.richtung } : null), z = S.zeig.lasten && !fertigTeil;
-  A.koerper('lager', z ? an.filter(a => a.typ == 'lager').map(zyl) : [], BLAU(), .92); A.koerper('last', z ? an.filter(a => a.typ == 'last').map(zyl) : [], ORANGE, .92);
+  const flach = a => a.radius ? Ansicht.zylinder(a.mitte, einheit(a.achse), a.radius, (gebietVon(a)?.eben ?? true ? .008 : .03) * A.g) : A.gebiet(a.flaeche, .003 * A.g), form3 = a => a.form == 'flaeche' ? flach(a) : zyl(a);
+  A.koerper('lager', z ? an.filter(a => a.typ == 'lager').map(form3) : [], BLAU(), .92); A.koerper('last', z ? an.filter(a => a.typ == 'last').map(form3) : [], ORANGE, .92);
+  A.koerper('neuflaeche', in3 == 'anschluesse' && S.fw?.neu ? [A.gebiet(S.fw.neu.id, .003 * A.g)] : [], dunkel.matches ? [.55, .74, 1] : [.10, .42, .92], .75);
   const offen = in3 == 'anschluesse' ? S.P.bohrungen.filter(b => !anschlussZu(b) || anschlussZu(b).typ == 'frei') : [];
   A.koerper('offen', offen.map(b => zyl({ ...b, radius: b.radius * 1.005 })), GRAU, .55);
   const w = in3 == 'anschluesse' && S.wahl != null ? S.P.bohrungen[S.wahl] : null; A.koerper('gewaehlt', w ? [-1, 1].map(r => Ansicht.reif(w.mitte.map((x, k) => x + r * w.achse[k] * w.laenge * .51), w.achse, w.radius + .012 * A.g, .005 * A.g, w.halblaenge ? { l: w.halblaenge, d: w.richtung } : null)) : [], dunkel.matches ? [.55, .74, 1] : [.10, .42, .92]);
@@ -320,10 +368,10 @@ function szene() {
   const zug = ft?.zug || (in3 == 'fertigung' && S.start.verfahren.find(v => v.key == auf().fertigung?.verfahren)?.zug ? { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[auf().fertigung.zug] || (Array.isArray(auf().fertigung.zug) && Math.hypot(...auf().fertigung.zug) > 0 ? einheit(auf().fertigung.zug) : null) : null);
   const o = ft?.teilung?.ort || A.box[0].map((x, k) => (x + A.box[1][k]) / 2); A.koerper('zug', zug ? [1, -1].map(r => Ansicht.pfeil(o.map((x, k) => x + r * .22 * g * zug[k]), o.map((x, k) => x + r * .42 * g * zug[k]), .006 * g)) : [], [.45, .35, .85]);
   A.koerper('teilung', zug && (ft?.teilung?.eben ?? true) ? [Ansicht.zylinder(o, zug, .42 * g, .002 * g)] : [], [.45, .35, .85], .16);
-  if (z && (in3 == 'anschluesse' || in3 == 'lasten')) an.filter(a => a.typ != 'frei').forEach(a => schild.push({ p: a.mitte.map((x, k) => x + a.achse[k] * (a.laenge / 2 + .02 * g)), text: a.name, art: a.typ }));
+  if (z && (in3 == 'anschluesse' || in3 == 'lasten')) an.filter(a => a.typ != 'frei').forEach(a => schild.push({ p: (a.form == 'flaeche' && !a.radius && a.schwerpunkt || a.mitte).map((x, k) => x + a.achse[k] * ((a.laenge || 0) / 2 + .02 * g)), text: a.name, art: a.typ }));
   if (!fertigTeil) { const [lo, hi] = A.box, o = lo.map((x, k) => x - .06 * g), farb = [[.90, .25, .22], [.20, .65, .30], [.10, .45, .90]]; [0, 1, 2].forEach(k => { const e = [0, 0, 0]; e[k] = 1; A.koerper('achse' + k, [Ansicht.pfeil(o, o.map((x, i) => x + .11 * g * e[i]), .0028 * g)], farb[k]); schild.push({ p: o.map((x, i) => x + .135 * g * e[i]), text: 'XYZ'[k], art: 'achse' }); }); } else [0, 1, 2].forEach(k => A.setze('achse' + k, null));
   A.beschrifte(schild);
-  A.waehlbar = in3 == 'anschluesse' ? S.P.bohrungen : [];
+  A.waehlbar = in3 == 'anschluesse' ? S.P.bohrungen : []; A.flaechig = in3 == 'anschluesse' || in3 == 'lasten';
   $('#skala').hidden = !(fertigTeil && !leiste && S.zeig.spannung && !knickt); if (fertigTeil) $('#skala').replaceChildren(el('i'), el('div', null, ...[1, .75, .5, .25, 0].map(q => el('span', null, S.ergebnis.nachweis.some(x => x.ermuedung) ? `${100 * q} %` : `${zahl(q * S.ergebnis.grenze, 0)}${q == 1 ? ' MPa' : ''}`))));
   blickMalen(leiste);
 }
@@ -377,11 +425,12 @@ function geh(s) {
 
 function aufmachen(d) {
   $('#meldung').hidden = true;
-  S.name = d.name; S.P = d.projekt; S.meldungen = d.meldungen; S.werte = d.werte; S.ergebnis = d.ergebnis; S.wahl = null; S.zeig = { bauraum: true, lasten: true };
-  for (const a of auf().anschluesse) if (a.bohrung == null) { const i = S.P.bohrungen.findIndex((b, i) => passt(a, b) && !auf().anschluesse.some(x => x.bohrung === i)); if (i >= 0) a.bohrung = i; }
+  S.name = d.name; S.P = d.projekt; S.meldungen = d.meldungen; S.werte = d.werte; S.ergebnis = d.ergebnis; S.wahl = S.fw = null; S.flaechen = d.netz.flaechen; S.zeig = { bauraum: true, lasten: true };
+  for (const a of auf().anschluesse) if (a.bohrung == null && a.form != 'flaeche') { const i = S.P.bohrungen.findIndex((b, i) => passt(a, b) && !auf().anschluesse.some(x => x.bohrung === i)); if (i >= 0) a.bohrung = i; }
   document.body.classList.remove('leer'); $('.marke span').textContent = d.name; document.title = `${d.name} | Myzel`;
   for (const k of [...A.teile.keys()]) A.setze(k, null);
-  const V = zerlege(d.netz.p, Float32Array), I = zerlege(d.netz.i, Uint32Array), h = kantig(V, I);
+  const V = zerlege(d.netz.p, Float32Array), I = zerlege(d.netz.i, Uint32Array), h = kantig(V, I); A.gebiete = { V, I, F: zerlege(d.netz.f, Uint32Array) };
+  for (const b of S.P.bohrungen) S.flaechen.forEach(g => { if (g.eben) return; const q = g.punkt.map((x, k) => x - b.mitte[k]), l = q.reduce((s, x, k) => s + x * b.achse[k], 0), r = Math.sqrt(Math.max(0, q.reduce((s, x) => s + x * x, 0) - l * l)); if (Math.abs(l) <= b.laenge / 2 && Math.abs(r - b.radius) < .03 * b.radius + .02) g.bohrung = true; });
   let v = 0; for (let i = 0; i < I.length; i += 3) { const [a, b, c] = [I[i] * 3, I[i + 1] * 3, I[i + 2] * 3]; v += V[a] * (V[b + 1] * V[c + 2] - V[b + 2] * V[c + 1]) - V[a + 1] * (V[b] * V[c + 2] - V[b + 2] * V[c]) + V[a + 2] * (V[b] * V[c + 1] - V[b + 1] * V[c]); }
   S.volumen = Math.abs(v) / 6;
   A.setze('raum', { P: h.P, Q: h.Q, farbe: [.80, .84, .90], deckt: .30 }); A.setze('hauch', { P: h.P, Q: h.Q, farbe: [.72, .75, .80], deckt: .10 }); A.setze('kanten', { P: h.L, Q: h.L, farbe: [.45, .48, .54], deckt: .55, linien: true });
@@ -407,7 +456,10 @@ const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) r
   B = new Aufbau($('#aufbau'), A, nr => hol(`bild?nr=${nr}`), () => 0);
   W = new Stoffe({ S, hol, melde, dialog, tipp, sicher, verweis: a => `/api/${a}?t=${encodeURIComponent(schluessel)}`, nimm: (v, dicke) => { uebernimm(auf().werkstoff, v, dicke); geaendert(true); }, nach: () => { if (S.P) bald(); } });
   addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !W.k.open && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
-  A.klick = i => { if (i < 0 || S.schritt != 'anschluesse') return; S.wahl = i; male(); szene(); $('.zeile.an')?.scrollIntoView({ block: 'nearest' }); };
+  A.klick = (i, wo) => {
+    const t = i < 0 && ['anschluesse', 'lasten'].includes(S.schritt) ? wo() : null; if (i < 0 && !t) return;
+    if (t) { flaecheGewaehlt(t); if (S.schritt == 'lasten') geh('anschluesse'); } else { S.wahl = i; S.fw = null; }
+    male(); szene(); $('.zeile.an')?.scrollIntoView({ block: 'nearest' }); };
   $('#heim').onclick = sicher(heim); $('#stoffauf').onclick = () => W.zeige(); $('#beispiel').onclick = sicher(async () => aufmachen(await hol('beispiel', {})));
   $('#datei').onclick = e => { if (S.start?.eigen) { e.preventDefault(); waehlen(); } };
   $('#datei').onchange = e => { laden(e.target.files[0]); e.target.value = ''; };

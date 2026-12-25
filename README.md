@@ -30,9 +30,9 @@ python -m myzel
 
 ## Bedienung
 
-1. **Bauraum** als STEP oder STL laden. Er muss die Bohrungen für Lager und Schrauben schon enthalten.
-2. **Anschlüsse**: Je Bohrung antippen, ob dort ein Lager sitzt (hier wird das Teil festgehalten), die Last angreift oder nur frei bleiben muss. Ein Klick auf die Zeile zeigt Einzelheiten wie Wandstärke und feste Einspannung.
-3. **Lasten**: Größe der Kraft eintragen und die Richtung antippen. Schräge Kräfte, Momente und schwingende Lasten liegen zugeklappt darunter. Mehrere Lastfälle wirken nacheinander, das Teil muss jeden aushalten.
+1. **Bauraum** als STEP oder STL laden. Bohrungen für Lager und Schrauben gehören schon hinein, nötig sind sie nicht.
+2. **Anschlüsse**: Im Bild eine Bohrung oder eine beliebige Fläche antippen und sagen, ob dort ein Lager sitzt (hier wird das Teil festgehalten) oder die Last angreift. Bei Flächen zählt die ganze Fläche oder ein Kreis um den angeklickten Punkt. Bohrungen können auch nur frei bleiben. Ein Klick auf die Zeile zeigt Einzelheiten wie Wandstärke und feste Einspannung.
+3. **Lasten**: Größe der Kraft eintragen und die Richtung antippen. An Flächen verteilt sich die Kraft nach Fläche (verteilte Kopplung) oder die Stelle folgt dem Angriffspunkt als starrer Körper (kinematische Kopplung); der Angriffspunkt darf auch neben dem Teil liegen. Schräge Kräfte, Momente und schwingende Lasten liegen zugeklappt darunter. Mehrere Lastfälle wirken nacheinander, das Teil muss jeden aushalten.
 4. **Werkstoff** aus der Datenbank nehmen oder eigene Werte eingeben, dazu die zulässige Spannung und die geforderte Knicksicherheit.
 5. **Fertigung**: Verfahren wählen. Mindestwand, Radien und Formschräge sind vorbelegt und lassen sich überschreiben.
 6. **Rechnen**: Entwurf, Standard oder Fein. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“.
@@ -55,7 +55,9 @@ Die Daten stehen in [myzel/werkstoffdaten.py](myzel/werkstoffdaten.py). Sie sind
 | Knicken | lineare Beulrechnung, der kleinste Faktor zählt | ohne Vorverformung, darum ist 3 als Sicherheit voreingestellt |
 | Fertigung | Sandguss, Kokillenguss, Druckguss, Feinguss, Gesenkschmieden, Fräsen mit 3 oder 5 Achsen, Metalldruck, SLS, FDM | geometrische Regeln, keine Füll- oder Erstarrungssimulation |
 
-Das Verfahren redet schon beim Wachsen mit: Bei geteilten Formen entstehen keine Hinterschnitte, die Schräge ist eingebaut, dünne Stege werden dicker. Schafft selbst der volle Bauraum die Last nicht, sagt Myzel das und nennt die Bohrung, an der es klemmt.
+Das Verfahren redet schon beim Wachsen mit: Bei geteilten Formen entstehen keine Hinterschnitte, die Schräge ist eingebaut, dünne Stege werden dicker. Schafft selbst der volle Bauraum die Last nicht, sagt Myzel das und nennt die Stelle, an der es klemmt.
+
+Ebene Anlageflächen bekommen Aufmaß und werden im STEP exakt plan geschnitten, ihr Rand ist mit knapp 1 mm gerundet. Gewölbte Anlageflächen folgen dem Bauraum als Freiform, im Probeteil auf 0,15 mm genau. Ein Lager an einer Fläche ist immer fest eingespannt.
 
 Den Nachweis für ein echtes Bauteil muss trotzdem jemand mit Fachkenntnis prüfen und unterschreiben.
 

@@ -214,6 +214,39 @@ export class Ansicht {
     });
     return best;
   }
+  // Vorderste Bauraumfläche unter dem Zeiger: { t: Dreieck, id: Nummer der Fläche, p: Punkt, n: Normale nach außen }
+  flaeche(x, y) {
+    const N = this.gebiete; if (!N) return null; const { p, d } = this.strahl(x, y), { V, I, F } = N; let best = -1, tb = 1e18;
+    for (let i = 0; i < I.length; i += 3) {
+      const a = 3 * I[i], b = 3 * I[i + 1], c = 3 * I[i + 2], ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
+      const hx = d[1] * vz - d[2] * vy, hy = d[2] * vx - d[0] * vz, hz = d[0] * vy - d[1] * vx, det = ux * hx + uy * hy + uz * hz; if (det < 1e-12) continue;      // nur Dreiecke, die zum Betrachter zeigen
+      const sx = p[0] - V[a], sy = p[1] - V[a + 1], sz = p[2] - V[a + 2], u = (sx * hx + sy * hy + sz * hz) / det; if (u < 0 || u > 1) continue;
+      const qx = sy * uz - sz * uy, qy = sz * ux - sx * uz, qz = sx * uy - sy * ux, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) continue;
+      const t = (vx * qx + vy * qy + vz * qz) / det; if (t < tb) { tb = t; best = i; }
+    }
+    if (best < 0) return null; const e = [0, 1, 2].map(k => 3 * I[best + k]), u = [0, 1, 2].map(k => V[e[1] + k] - V[e[0] + k]), v = [0, 1, 2].map(k => V[e[2] + k] - V[e[0] + k]), n = kreuz(u, v), l = Math.hypot(...n);
+    return { t: best / 3, id: F[best / 3], p: p.map((q, k) => q + tb * d[k]), n: n.map(q => q / l) };
+  }
+  // Nächster Punkt auf der Fläche id: { p, n }
+  lot(id, X) {
+    const { V, I, F } = this.gebiete, ab = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], mal = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; let best = null, db = 1e18;
+    for (let t = 0; t < F.length; t++) if (F[t] == id) {
+      const E = [0, 1, 2].map(k => { const q = 3 * I[3 * t + k]; return [V[q], V[q + 1], V[q + 2]]; }), n = kreuz(ab(E[1], E[0]), ab(E[2], E[0])), l = Math.hypot(...n); if (l < 1e-12) continue;
+      const w = mal(ab(X, E[0]), n) / l, q = X.map((x, k) => x - w * n[k] / l), nimm = p => { const d = mal(ab(X, p), ab(X, p)); if (d < db - 1e-12) { db = d; best = { p, n: n.map(x => x / l) }; } };
+      if ([0, 1, 2].every(k => mal(kreuz(ab(E[(k + 1) % 3], E[k]), ab(q, E[k])), n) >= 0)) nimm(q);
+      else for (let k = 0; k < 3; k++) { const a = E[k], r = ab(E[(k + 1) % 3], a), u = Math.max(0, Math.min(1, mal(ab(X, a), r) / (mal(r, r) || 1))); nimm(a.map((x, j) => x + u * r[j])); }
+    }
+    return best;
+  }
+  // Dreiecke einer Fläche, um s nach außen gerückt, damit sie vor dem Bauraum liegt
+  gebiet(id, s) {
+    const { V, I, F } = this.gebiete, P = [], J = [];
+    for (let t = 0; t < F.length; t++) if (F[t] == id) {
+      const e = [0, 1, 2].map(k => 3 * I[3 * t + k]), u = [0, 1, 2].map(k => V[e[1] + k] - V[e[0] + k]), v = [0, 1, 2].map(k => V[e[2] + k] - V[e[0] + k]), n = kreuz(u, v), l = Math.hypot(...n) || 1;
+      for (const a of e) { J.push(J.length); P.push(...[0, 1, 2].map(k => V[a + k] + s * n[k] / l)); }
+    }
+    return { V: P, I: J };
+  }
   neu() { if (!this.soll) { this.soll = true; requestAnimationFrame(() => this.bild()); } }
   bild() { this.soll = false; if (this.gl) this.zeichne(); const da = [];
     this.namen.forEach(n => {
@@ -238,10 +271,10 @@ export class Ansicht {
     const c = this.c, z = new Map(); let ab = 0, weg = 0, tempo = [0, 0, 0];
     c.onpointerdown = e => { c.setPointerCapture(e.pointerId); this.halt(); z.set(e.pointerId, [e.clientX, e.clientY]); ab = 0; weg = 0; tempo = [0, 0, 0]; };
     const los = e => { z.delete(e.pointerId); ab = 0; };
-    c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && !z.size && weg > 8 && e.timeStamp - tempo[2] < 45 && Math.hypot(tempo[0], tempo[1]) > 3e-4) this.schwinge(tempo[0], tempo[1]); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY)); };
+    c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && !z.size && weg > 8 && e.timeStamp - tempo[2] < 45 && Math.hypot(tempo[0], tempo[1]) > 3e-4) this.schwinge(tempo[0], tempo[1]); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY), () => this.flaeche(e.clientX, e.clientY)); };
     c.onpointercancel = los;
     c.onpointermove = e => {
-      const a = z.get(e.pointerId); if (!a) { c.classList.toggle('zeigt', this.treffer(e.clientX, e.clientY) >= 0); return; }
+      const a = z.get(e.pointerId); if (!a) { c.classList.toggle('zeigt', this.treffer(e.clientX, e.clientY) >= 0 || (this.flaechig && this.gebiete?.F.length < 4e4 && !!this.flaeche(e.clientX, e.clientY))); return; }
       const dx = e.clientX - a[0], dy = e.clientY - a[1]; weg += Math.abs(dx) + Math.abs(dy); z.set(e.pointerId, [e.clientX, e.clientY]); const m = this.masse().k / 2;
       if (z.size == 2) { const [q, r] = [...z.values()], l = Math.hypot(q[0] - r[0], q[1] - r[1]); if (ab) this.zoom *= l / ab; ab = l; this.s[0] += dx / 2 / m; this.s[1] -= dy / 2 / m; this.neu(); }
       else if (e.buttons == 2 || e.buttons == 4 || e.shiftKey) { this.s[0] += dx / m; this.s[1] -= dy / m; this.neu(); }

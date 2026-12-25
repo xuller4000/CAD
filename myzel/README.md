@@ -30,6 +30,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 | Umlagern | `umlage.py` | Tetraedernetz und adjungierte Rechnung: Material wandert dorthin, wo es die Spitze am stärksten senkt, bis jeder Knoten hält, auch am Bohrungsrand |
 | Spitzen (älter) | `spitzen.py` | Ein adjungierter Gradient zeigt, wo Material die letzten Spitzen senkt oder erhöht. Mulden an der Bauraumgrenze werden gestreckt |
 | CAD | `flaeche.py` | Bézier-Patches, exakte Zylinderbohrungen, STEP |
+| Anlageflächen | `anlage.py` | Lager und Lasten an Flächen, Aufmaß und planer Schnitt |
 | Nachweis | `nachweis.py` | C3D10-Netz vom CAD-Körper, mehrere Netzweiten |
 | Ermüdung | `ermuedung.py` | Ertragbarer Ausschlag je Knoten, angelehnt an den örtlichen FKM-Nachweis. Geht als umgerechnete Spannung in Formen und Umlagern ein |
 | Knicken | `knicken.py` | Lineare Beulrechnung am selben Netz. Der kleinste Faktor formt mit, sobald er unter die Vorgabe rutscht |
@@ -47,7 +48,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 
 ## Aufgabe beschreiben
 
-Vorlage ist `aufgaben/kragarm.json`. Einheiten: mm, N, MPa, kg/mm³. Der Bauraum kommt als STEP oder geschlossene STL und muss die Bohrungen schon enthalten. `anschluesse` kennt die Typen `lager` (alle Verschiebungen fest, Drehung um die Bohrungsachse frei), `last` und `frei`. `"dreht": false` spannt ein Lager fest ein. `sitz` ist die Bettung zwischen Bohrung und Lager in N/mm³: 50000 entspricht etwa einem 5 mm dicken Stahlring, ohne Angabe ist der Sitz starr. `fase` 0 lässt die Kante scharf, `stirn` hält den Raum über der Ringfläche frei: `[Rand, Radius, Steigung]`. Mit `wand` legst du die Mindestwanddicke des Auges fest. Unter `sperrzonen_loeschen` lassen sich Durchgangslöcher im Bauraum schließen, die nicht frei bleiben müssen.
+Vorlage ist `aufgaben/kragarm.json`. Einheiten: mm, N, MPa, kg/mm³. Der Bauraum kommt als STEP oder geschlossene STL und enthält die Bohrungen schon. `anschluesse` kennt die Typen `lager` (alle Verschiebungen fest, Drehung um die Bohrungsachse frei), `last` und `frei`. `"dreht": false` spannt ein Lager fest ein. `sitz` ist die Bettung zwischen Bohrung und Lager in N/mm³: 50000 entspricht etwa einem 5 mm dicken Stahlring, ohne Angabe ist der Sitz starr. `fase` 0 lässt die Kante scharf, `stirn` hält den Raum über der Ringfläche frei: `[Rand, Radius, Steigung]`. Mit `wand` legst du die Mindestwanddicke des Auges fest. Mit `"form": "flaeche"` sitzt ein Lager oder eine Last an einer Fläche des Bauraums: `mitte` ist ein Punkt darauf, `achse` die Normale nach außen, `radius` begrenzt auf einen Kreis (`null` = ganze Fläche), `wand` ist die Dicke der Auflage, `laenge` entfällt. Solche Lager sind fest eingespannt. Im Lastfall wählt `kopplung`, wie die Kraft hineingeht: `"starr"` (kinematisch), `"verteilt"` (nach Fläche gewichtet, wie RBE3) oder ohne Angabe über `sitz`. Unter `sperrzonen_loeschen` lassen sich Durchgangslöcher im Bauraum schließen, die nicht frei bleiben müssen.
 
 Stellschrauben stehen in `lauf.VOREINSTELLUNG` und `feinform.FEIN`, auf der Kommandozeile gehen sie als JSON hinein: `--fein '{"kerbziel": 200}'`.
 

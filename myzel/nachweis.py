@@ -107,6 +107,9 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8, hohl=0.7):
 
     def einrasten(V):                                           # Bohrungsknoten exakt auf den Zylinder
         for a in auf.anschluesse:
+            if a.flaeche:
+                a.einrasten(V)
+                continue
             s, t, z = a.koord(V)
             r = np.hypot(s, t)
             k = (np.abs(r - a.R) < 0.05 * min(h, 4)) & (np.abs(z) < a.L / 2 + 5)
@@ -220,6 +223,9 @@ def saetze(X, rk, h, auf):
     """Je Anschluss die Randknoten auf seiner Mantelfläche."""
     satz = {}
     for a in auf.anschluesse:
+        if a.flaeche:
+            satz[a.name] = rk[a.abstand(X[rk], 2.0) < 0.12 + 0.03 * h]
+            continue
         r, z = a.radial(X[rk])
         satz[a.name] = rk[(np.abs(r - a.R) < 0.02 + 0.6 * h * h / 8 / a.R) & (np.abs(z) < a.L / 2 + 0.3)]
     return satz
@@ -237,6 +243,22 @@ def kennungen(auf):
     """Namen der Bohrungen, wie sie in einer INP stehen dürfen: nur A-Z, 0-9, eindeutig, nie gleich einer eigenen Menge."""
     ascii_ = lambda s: re.sub(r"[^A-Z0-9]", "", unicodedata.normalize("NFKD", s.upper()))[:20]  # noqa: E731
     return {a.name: f"{i + 1}_{ascii_(a.name)}" for i, a in enumerate(auf.anschluesse)}
+
+
+def _starrbewegung(X, p):
+    from .direkt import _hebel
+    return np.concatenate([np.tile(np.eye(3), (len(X), 1, 1)), _hebel(X - p)], 2)
+
+
+def knotenkraefte(X, T, satz, last):
+    """Verteilte Kopplung: (Knoten, Kräfte (n, 3)) mit genau der Kraft und dem Moment des Lastfalls um den Lastpunkt, nach Fläche gewichtet."""
+    from .direkt import knotenflaeche
+    k = np.unique(np.concatenate([satz[n] for n in last["an"]]))
+    A = knotenflaeche(X, T, k)
+    k, A = k[A > 0], A[A > 0]
+    B = _starrbewegung(X[k], last["p"])
+    c = np.linalg.solve(np.einsum("n,nci,ncj->ij", A, B, B), np.r_[last["F"], last["M"]])
+    return k, A[:, None] * (B @ c)
 
 
 def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
@@ -258,7 +280,8 @@ def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
     refs, i0, e0 = {}, N, len(T)
     sitz, kenn = {a.name: a.sitz for a in auf.anschluesse}, kennungen(auf)
     gruppen = [(kenn[a.name], satz[a.name], a.p, a, a.sitz) for a in auf.anschluesse if a.typ == "lager"]
-    for j, q in enumerate(sorted({sitz[n] or 0 for n in last["an"]})):
+    verteilt = knotenkraefte(X, T, satz, last) if last.get("verteilt") else None
+    for j, q in enumerate(sorted({sitz[n] or 0 for n in last["an"]}) if verteilt is None else ()):
         gruppen.append(("LAST" + "B" * j, np.unique(np.concatenate([satz[n] for n in last["an"] if (sitz[n] or 0) == q])), last["p"], None, q))
     for name, k, p, a, steif in sorted(gruppen, key=lambda g: bool(g[4])):      # starre Sitze zuerst, sie haben Vorrang
         if steif:
@@ -306,8 +329,11 @@ def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
         z += ["*STEP", "*BUCKLE", f"{knicken},1e-4", "*CLOAD"]
     else:
         z += ["*STEP", "*STATIC, SOLVER=ITERATIVE CHOLESKY" if N > 420000 else "*STATIC, SOLVER=SPOOLES", "*CLOAD"]
-    z += [f"{refs['LAST']},{d + 1},{last['F'][d]:.9g}" for d in range(3)]
-    z += [f"{refs['LAST'] + 1},{d + 1},{last['M'][d]:.9g}" for d in range(3) if last["M"][d]]
+    if verteilt is not None:                                    # verteilte Kopplung: die Last steht schon fertig an den Knoten der Fläche
+        z += ["%d,%d,%.9g" % (n + 1, d + 1, f[d]) for n, f in zip(*verteilt) for d in range(3) if f[d]]
+    else:
+        z += [f"{refs['LAST']},{d + 1},{last['F'][d]:.9g}" for d in range(3)]
+        z += [f"{refs['LAST'] + 1},{d + 1},{last['M'][d]:.9g}" for d in range(3) if last["M"][d]]
     if knicken:
         z += ["*NODE FILE", "U", "*END STEP"]
         Path(pfad).write_text("\n".join(z) + "\n", encoding="utf-8")
@@ -316,7 +342,8 @@ def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
     for a in auf.anschluesse:
         if a.typ == "lager":
             z += [f"*NODE PRINT, NSET=R{kenn[a.name]}", "RF"]
-    z += ["*NODE PRINT, NSET=RLAST", "U", "*END STEP"]
+    z += ["*NODE PRINT, NSET=RLAST", "U"] if verteilt is None else []
+    z.append("*END STEP")
     Path(pfad).write_text("\n".join(z) + "\n", encoding="utf-8")
     return refs
 
@@ -367,6 +394,15 @@ def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
     fehler = float(np.linalg.norm(sum(RF.values()) + last["F"]) / bezug)
     if fehler > 1e-3:
         raise RuntimeError(f"CalculiX {name}: Lagerkräfte weichen {fehler * 100:.2f} % von der Last ab, Ergebnis verworfen")
+    if last.get("verteilt"):                                    # mittlere Bewegung der Lastfläche
+        from .direkt import knotenflaeche
+        U = lies_frd(ordner / f"{name}.frd", "DISP", 3)
+        u = np.zeros((len(X), 3))
+        n = U[:, 0].astype(int) - 1
+        u[n[n < len(X)]] = U[n < len(X), 1:]
+        k = np.unique(np.concatenate([satz[n] for n in last["an"]]))
+        B, A = _starrbewegung(X[k], last["p"]), knotenflaeche(X, T, k)
+        return s, np.linalg.solve(np.einsum("n,nci,ncj->ij", A, B, B), np.einsum("n,nci,nc->i", A, B, u[k]))[:3], RF, fehler
     return s, np.array(zahl[len(lager)][1:4]), RF, fehler
 
 
@@ -393,7 +429,7 @@ def auswerten(X, T, vol, auf, vm, abstand=3.0):
     g = np.bincount(T.ravel(), np.repeat(vol / 10, 10), len(X))      # Volumengewicht: das Quantil hängt nicht vom Netz ab
     fern = np.ones(len(X), bool)
     for a in auf.anschluesse:
-        if a.sitz:
+        if a.sitz or a.verteilt:
             continue
         r, z = a.radial(X)
         fern &= ~((r < a.R + abstand) & (np.abs(z) < a.L / 2 + abstand))

@@ -228,15 +228,16 @@ class Verfahren:
             teilung_ = dict(ort=auf.global_(q).tolist(), eben=bool(eben), sprung=0.0 if eben else sprung)
             if v.get("guss") or self.name == "schmieden":
                 sag("Teilungsebene", "eben" if eben else f"gekröpft, {de(sprung, 0)} mm Höhenunterschied", "", None, "")
-        quer = [a for a in auf.anschluesse if self.zwang == "zug" and abs(a.a[self.achse]) < 0.99]
+        loecher = [a for a in auf.anschluesse if not a.flaeche]
+        quer = [a for a in loecher if self.zwang == "zug" and abs(a.a[self.achse]) < 0.99]
         if self.zwang == "zug" and self.name != "fraesen3":
-            klein = [a.name for a in auf.anschluesse if 2 * a.R * m < KERN_AB or a in quer]
+            klein = [a.name for a in loecher if 2 * a.R * m < KERN_AB or a in quer]
             if klein:
-                sag("Bohrungen", f"{len(klein)} von {len(auf.anschluesse)} spanend", "", None, f"Voll gegossen und danach gebohrt: {', '.join(klein)}." if v.get("guss") else f"Nachträglich gebohrt: {', '.join(klein)}.")
+                sag("Bohrungen", f"{len(klein)} von {len(loecher)} spanend", "", None, f"Voll gegossen und danach gebohrt: {', '.join(klein)}." if v.get("guss") else f"Nachträglich gebohrt: {', '.join(klein)}.")
         elif quer:
             sag("Bohrungen", f"{len(quer)} quer", "", None, f"Eigene Aufspannung nötig für {', '.join(a.name for a in quer)}.")
         if v.get("guss"):
-            gegossen = [a for a in auf.anschluesse if 2 * a.R * m >= KERN_AB and a not in quer]
+            gegossen = [a for a in loecher if 2 * a.R * m >= KERN_AB and a not in quer]
             roh = np.maximum(g, -_bohrungen(auf, g.shape, o, h, gegossen)) if gegossen else g
             knoten = waermeknoten(roh, h, max(0.75 * self.wand / m, 2.5 * h))      # bis zur anderthalbfachen Mindestwand läuft es von selbst voll (Annahme)
             for k in knoten:

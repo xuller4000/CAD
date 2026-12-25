@@ -78,6 +78,23 @@ def test_eingabepruefung():
         assert fehler(d), wo
 
 
+def test_flaechen_in_der_pruefung():
+    d = copy.deepcopy(KRAGARM)
+    wand = dict(name="Wand", typ="lager", form="flaeche", flaeche=3, mitte=[-20, 0, 0], achse=[-1, 0, 0], radius=None, wand=4)
+    d["anschluesse"] = [wand, dict(wand, name="Deckel", typ="last", flaeche=1, mitte=[150, 0, 15], achse=[0, 0, 1], radius=8)]
+    d["lasten"][0].update(an=["Deckel"], kopplung="verteilt")
+    assert not fehler(d)                                        # ein einziges Flächenlager hält schon alles
+    hinweise = lambda: " ".join(m["text"] for m in pruefung.pruefe(d))  # noqa: E731
+    assert "Starr angebunden: Wand." in hinweise()
+    d["lasten"][0]["kopplung"] = "starr"
+    assert "Starr angebunden: Wand, Deckel." in hinweise()
+    d["anschluesse"].append(dict(wand, name="Doppelt"))
+    assert "derselben ganzen Fläche" in fehler(d)[0]["text"]
+    d["anschluesse"].pop()
+    d["anschluesse"][1]["radius"] = -1
+    assert fehler(d)
+
+
 @pytest.fixture
 def dienst(tmp_path):
     s = server.mach_server(tmp_path / "Prüf Ördner")

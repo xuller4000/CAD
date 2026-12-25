@@ -148,17 +148,22 @@ def _nachstraken(auf, z, staerke, melde):
     return auf.verfahren.formen(haut.mindestdicke(v, h, auf.verfahren.dicke(2.4)), h, bau, fest), loch, bau, o, h
 
 
-def freiform_im_bauraum(g, bau, o, h, kante, melde=print):
+def freiform_im_bauraum(g, bau, o, h, kante, melde=print, aufmass=None):
     """Freiformflächen über die Form legen. An scharfen Ecken des Bauraums schwingen sie über. Dann werden dessen Kanten gerundet, und wo
-    danach noch etwas übersteht, rückt die Wand örtlich um genau dieses Maß nach innen."""
+    danach noch etwas übersteht, rückt die Wand örtlich um genau dieses Maß nach innen.
+    aufmass: Zugabe über ebenen Anlagen (Feld). Sie bleibt von alldem unberührt, der Schnitt danach nimmt sie wieder weg."""
     from . import flaeche
     beste, vor = None, np.zeros(g.shape, np.float32)
     for rund in (0, 2.0, 2.0, 3.0, 3.0):
-        G = flaeche.bohrfeld(kern.abstand(np.maximum(g, haut.oeffnen(bau, h, rund) + vor).astype(np.float32), h) if rund else g, h)
+        G = np.maximum(g, haut.oeffnen(bau, h, rund) + vor) if rund else g
+        G = G if aufmass is None else np.minimum(G, aufmass)
+        G = flaeche.bohrfeld(G if G is g else kern.abstand(G.astype(np.float32), h), h)
         V, F = flaeche.dreiecke(G, o, h)
         B, Q, bericht = flaeche.freiform(V, F, flaeche.Feld(G, o, h), kante, melde=melde)
         p = (flaeche.auswerten(B, 4)[0].reshape(-1, 3) - o) / h
         u = ndimage.map_coordinates(bau, p.T, order=1, mode="nearest")
+        if aufmass is not None:
+            u[ndimage.map_coordinates(aufmass, p.T, order=1, mode="nearest") < 0.7] = 0
         ueber = float(u.max())
         if beste is None or (bericht["selbstschnitte"], ueber) < beste[0]:
             beste = (bericht["selbstschnitte"], ueber), (B, Q, bericht, G)
@@ -179,7 +184,11 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     ordner = Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
     g, loch, bau, o, h = z
-    B, Q, bericht, G = freiform_im_bauraum(g, bau, o, h, P["kante"], melde)
+    zu = [a.aufmass(nd.Gitter(o, h, g.shape)) for a in auf.anschluesse if a.flaeche and a.eben]
+    zu = np.min(zu, 0) if zu else None                          # Zugabe über ebenen Anlagen, der Schnitt danach macht sie exakt plan
+    B, Q, bericht, G = freiform_im_bauraum(g, bau, o, h, P["kante"], melde, zu)
+    if zu is not None:
+        bau = np.minimum(bau, zu)
     roh = flaeche.koerper(B, Q)
     K = flaeche.bohre(roh, auf, flaeche.Feld(G, o, h), melde)
     k = flaeche.pruefe_koerper(K)

@@ -21,9 +21,12 @@ def pruefe(d):
         sag("fehler", "bauraum", "Es ist noch kein Bauraum geladen.")
         return aus
     if len({a["name"] for a in an}) < len(an) or any(not a["name"].strip() for a in an):
-        sag("fehler", "anschluesse", "Jede Bohrung braucht einen eigenen Namen.")
+        sag("fehler", "anschluesse", "Jeder Anschluss braucht einen eigenen Namen.")
     for a in an:
+        flaeche = a.get("form") == "flaeche"
         for k, t in (("radius", "Radius"), ("laenge", "Länge")):
+            if flaeche and (k == "laenge" or a.get(k) is None):  # ohne Radius ist die ganze Fläche gemeint
+                continue
             if not float(a.get(k) or 0) > 0:
                 sag("fehler", "anschluesse", f"{a['name']}: {t} muss größer als 0 sein.")
         if not float(a.get("wand", 6) or 0) >= 0:
@@ -45,11 +48,17 @@ def pruefe(d):
             L = max(L, np.linalg.norm(p))
             H = np.array([[0, p[2], -p[1]], [-p[2], 0, p[0]], [p[1], -p[0], 0]])
             Z += list(np.c_[np.eye(3), H])
-            quer = np.eye(3) - (np.outer(v, v) if a.get("dreht", True) else 0)
+            quer = np.eye(3) - (np.outer(v, v) if a.get("dreht", True) and a.get("form") != "flaeche" else 0)
             Z += list(np.c_[np.zeros((3, 3)), quer * 100])
         if np.linalg.matrix_rank(np.array(Z), tol=1e-3 * L) < 6:
             sag("fehler", "anschluesse", "Das Bauteil kann sich noch drehen: Alle Lager liegen auf einer Achse. Ein zweites Lager auf einer anderen "
                 "Achse hilft, oder eines auf „fest eingespannt“ stellen.")
+    ganz = {}
+    for a in lager + last:
+        if a.get("form") == "flaeche" and not a.get("radius") and a.get("flaeche") is not None:
+            if a["flaeche"] in ganz:
+                sag("fehler", "anschluesse", f"{ganz[a['flaeche']]} und {a['name']} liegen auf derselben ganzen Fläche. Bitte eines davon entfernen oder auf einen Kreis begrenzen.")
+            ganz[a["flaeche"]] = a["name"]
     faelle = d.get("lasten", [])
     if not faelle:
         sag("fehler", "lasten", "Es fehlt noch eine Kraft.")
@@ -58,7 +67,7 @@ def pruefe(d):
         if not np.linalg.norm(l.get("kraft", [0, 0, 0])) + np.linalg.norm(l.get("moment", [0, 0, 0])) > 0:
             sag("fehler", "lasten", f"{l['name']}: Kraft und Moment sind null.")
         if not l.get("an") or not set(l["an"]) <= namen:
-            sag("fehler", "lasten", f"{l['name']}: Bitte mindestens eine Lastbohrung auswählen.")
+            sag("fehler", "lasten", f"{l['name']}: Bitte mindestens eine Stelle auswählen, an der die Last angreift.")
     w = d.get("werkstoff", {})
     for k, t in (("E", "E-Modul"), ("rho", "Dichte"), ("sigma_zul", "zulässige Spannung")):
         if not float(w.get(k) or 0) > 0:
@@ -110,8 +119,9 @@ def pruefe(d):
                 sag("fehler", "fertigung", f"{t}: Bitte einen Wert bis {bis} eintragen.")
     if g == "gjl" and w.get("Rm") and w.get("sigma_zul") and w["sigma_zul"] > w["Rm"] / 2:
         sag("hinweis", "werkstoff", "Grauguss bricht spröde. Die zulässige Spannung sollte höchstens die halbe Zugfestigkeit sein.")
-    starr = [a["name"] for a in lager + last if not a.get("sitz")]
+    verteilt = {n for n in namen if all(l.get("kopplung") == "verteilt" for l in faelle if n in l["an"])}
+    starr = [a["name"] for a in lager + last if a["name"] not in verteilt and (not a.get("sitz") or any(a["name"] in l["an"] and l.get("kopplung") == "starr" for l in faelle))]
     if starr and not any(m["art"] == "fehler" for m in aus):
-        sag("hinweis", "anschluesse", f"Starrer Sitz bei {', '.join(starr)}: Direkt am Bohrungsrand ist die Spannung dort nicht auswertbar, "
+        sag("hinweis", "anschluesse", f"Starr angebunden: {', '.join(starr)}. Direkt am Rand ist die Spannung nicht auswertbar, "
             "der Nachweis zählt ab 3 mm Abstand.")
     return aus

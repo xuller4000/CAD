@@ -445,6 +445,8 @@ def _bohre(K, auf, feld, naht, unscharf):
         return gp_Ax2(gp_Pnt(*p), gp_Dir(*(v * a.a)), gp_Dir(*(np.cos(naht) * a.s + np.sin(naht) * a.t)))
     teil.Append(K)
     for a in auf.anschluesse:
+        if a.flaeche and a.eben:                                 # Anlage plan schneiden
+            werkzeug.Append(a.koerper())
         if a.rund:
             L = a.L + 2 * FREI
             if a.typ == "frei" and feld is not None:             # freizuhaltendes Loch: vielleicht steht dort gar kein Material
@@ -468,6 +470,8 @@ def _bohre(K, auf, feld, naht, unscharf):
                     continue
                 p, t = a.p + v * a.a * (a.L / 2 - fase), 4 * fase
                 werkzeug.Append(BRepPrimAPI_MakeCone(lage(p, a, v), a.R, a.R + t, t).Shape())
+    if werkzeug.IsEmpty():                                      # nur Anlageflächen, keine Bohrung
+        return K
     s = BRepAlgoAPI_Cut()
     s.SetArguments(teil)
     s.SetTools(werkzeug)

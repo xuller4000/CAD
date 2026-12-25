@@ -94,6 +94,8 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
         for faktor, gewicht in sitze:
             zaehlt = np.ones(len(X), bool)
             for a, q in zip(auf.anschluesse, alt):
+                if a.verteilt:                                  # nichts versteift den Rand, dort zählt jeder Knoten
+                    continue
                 k = faktor.get(a.name, 1.0) if isinstance(faktor, dict) else faktor
                 a.sitz = q * k if q and k else None
                 r, zz = a.radial(X)                             # die Lochkante selbst löst erst der CAD-Nachweis auf, die Wand zählt beim weichen Sitz mit
@@ -105,10 +107,10 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
                 gew *= gewicht[T].mean(1)**p
             huelle, umax = Huelle(auf), 0.0
             for last in auf.nachweise:
-                if y is None or last["an"] != zuletzt["an"] or not np.allclose(last["p"], zuletzt["p"]):
+                if y is None or last["an"] != zuletzt["an"] or not np.allclose(last["p"], zuletzt["p"]) or last["verteilt"] != zuletzt["verteilt"]:
                     if y:
                         y.zu()
-                    y, zuletzt = direkt.System(X, T, satz, auf, last["an"], last["p"]), last
+                    y, zuletzt = direkt.System(X, T, satz, auf, last["an"], last["p"], last["verteilt"]), last
                 u, uq = y.verschiebung(last)
                 sp = y.spannung(u)
                 vm = mises(sp)

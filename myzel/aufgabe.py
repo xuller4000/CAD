@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import fertigung, kern
+from . import anlage, fertigung, kern
 from .ermuedung import Ermuedung
 from .kern import nd
 from scipy import ndimage
@@ -67,6 +67,7 @@ def kehl_max(a, b, r, h):
 
 class Anschluss:
     """Bohrung oder Langloch: Prisma um eine Strecke (Halblänge l entlang s), Achse a, Radius R, Länge L."""
+    flaeche = verteilt = False                                   # verteilt: siehe Aufgabe.kopplung
 
     def __init__(self, d, zu_lokal, drehe, m=1.0):
         self.name, self.typ = d["name"], d["typ"]          # lager | last | frei
@@ -152,12 +153,14 @@ class Aufgabe:
         self.tri = (lade_netz(self.pfad.parent / d["bauraum"], 0.05 * m) - self.o) @ self.Q.T / m
         for l in d.get("sperrzonen_loeschen", []):             # Angaben im lokalen KOS
             self.tri = loch_schliessen(self.tri, np.array(l["mitte_lokal"], float) / m, einheit(l["achse_lokal"]), float(l["radius"]) / m)
-        self.anschluesse = [Anschluss(a, self.lokal, lambda v: self.Q @ np.asarray(v, float), m) for a in d["anschluesse"]]
+        drehe = lambda v: self.Q @ np.asarray(v, float)  # noqa: E731
+        netz = anlage.verschweisst(self.tri) if any(a.get("form") == "flaeche" for a in d["anschluesse"]) else None
+        self.anschluesse = [anlage.Anlage(a, netz, self.lokal, drehe, m) if a.get("form") == "flaeche" else Anschluss(a, self.lokal, drehe, m) for a in d["anschluesse"]]
         # Bauraum ohne die Anschlussbohrungen: die Endform bekommt sie als exakte Zylinder
         self.tri_zu = self.tri
         for a in self.anschluesse:
             a.rund = False
-            if not a.l:
+            if not a.l and not a.flaeche:
                 try:
                     self.tri_zu, a.rund = loch_schliessen(self.tri_zu, a.p, a.a, a.R), True
                 except (ValueError, KeyError, RuntimeError):      # offene Nut: bleibt Teil des Bauraums
@@ -166,13 +169,30 @@ class Aufgabe:
         self.lasten = [dict(name=l["name"], p=self.lokal(l["punkt"]), F=dreh @ np.array(l["kraft"], float) / m**2,
                             M=dreh @ np.array(l.get("moment", [0, 0, 0]), float) / m**3, an=l["an"],
                             gewicht=float(l.get("gewicht", 1)), nachweis=bool(l.get("nachweis", len(d["lasten"]) == 1)),
-                            R=float(1 if l.get("R") is None else l["R"]), spiele=float(l["spiele"]) if l.get("spiele") else None)
+                            R=float(1 if l.get("R") is None else l["R"]), spiele=float(l["spiele"]) if l.get("spiele") else None,
+                            verteilt=l.get("kopplung") == "verteilt")
                        for l in d["lasten"]]
         self.nachweise = [l for l in self.lasten if l["nachweis"]] or self.lasten[:1]
+        self.kopplung()
         self.verfahren = fertigung.lies(d.get("fertigung"), self.werkstoff, m, self.tri)._richten(self.Q)
         self.ermuedung = Ermuedung(self.werkstoff, d.get("ermuedung"), self.verfahren.rz) if any(l["R"] < 1 for l in self.nachweise) else None
         self.knicken = float(d.get("knicken") or 0)             # geforderter Abstand zur Knicklast, 0 = nicht rechnen
         self.gitter(h)
+
+    def kopplung(self):
+        """Wie eine Last in die Knoten ihrer Fläche geht, steht im Lastfall: "sitz" = über die Sitzschicht des Anschlusses (Vorgabe),
+        "starr" = kinematisch, alle Knoten folgen dem Lastpunkt wie ein starrer Körper, "verteilt" = die Kraft verteilt sich nach Fläche auf
+        die Knoten, das Teil bleibt dort so weich, wie es ist."""
+        art = {}
+        for l in self.d["lasten"]:
+            for n in l["an"]:
+                art.setdefault(n, set()).add(l.get("kopplung") or "sitz")
+        for a in self.anschluesse:
+            q = art.get(a.name, set())
+            if a.typ == "last":
+                a.verteilt = q == {"verteilt"}
+                if "starr" in q:
+                    a.sitz = None
 
     def lokal(self, p):
         return self.Q @ (np.asarray(p, float) - self.o) / self.m
@@ -213,9 +233,12 @@ class Aufgabe:
         # Starre Dorne: Bolzen in Lagern, Lasteinleitungskörper
         self.dorn = np.zeros(self.n, bool)
         for a in self.anschluesse:
-            if a.typ != "frei":
+            if a.flaeche:                                        # starre Schicht außen auf der Fläche, bei verteilter Last keine
+                if not a.verteilt:
+                    self.dorn |= (a.prisma(G, 1.8 * h) < 0) & (self.f_bau > 0)
+            elif a.typ != "frei":
                 self.dorn |= a.prisma(G, max(0.0, 0.9 * h - a.R)) < 0
-        last = [a for a in self.anschluesse if a.typ == "last"]
+        last = [a for a in self.anschluesse if a.typ == "last" and not a.flaeche]
         if len(last) > 1:   # alle Lastanschlüsse starr verbinden: Platte über der Fläche, außerhalb des Bauraums
             r = np.min([a.radial(X)[0] - a.R for a in last], 0)
             z = last[0].koord(X)[2]
@@ -246,6 +269,11 @@ class Aufgabe:
         for a in self.anschluesse:
             if a.typ != "lager":
                 continue
+            if a.flaeche:
+                n = np.nonzero((a.prisma(nd.Gitter(self.g0, self.h, self.nk), 1.1 * self.h) < 0).ravel() & (self._dornzellen() >= 4).ravel())[0]
+                kn.append(n)
+                k.append(np.full((len(n), 3), 10.0 * self.werkstoff["E"] * self.h))
+                continue
             r, z = a.radial(X)
             if not a.dreht:                                      # eingespannt: der ganze Dorn hält
                 # kleine Bohrung im groben Gitter: notfalls alle Knoten, die noch Dornzellen berühren
@@ -268,22 +296,29 @@ class Aufgabe:
             k.append(np.full((len(n), 3), 1e3 * self.werkstoff["E"] * self.h))
         return np.concatenate(kn), np.concatenate(k)
 
+    def _dornzellen(self, d=None):
+        """Zahl der Zellen aus d (Vorgabe: Dorn) rings um jeden Knoten."""
+        d = np.pad(self.dorn if d is None else d, 1)
+        v = np.zeros(self.nk, np.int8)
+        for s in np.ndindex(2, 2, 2):
+            v += d[tuple(slice(q, q + e) for q, e in zip(s, self.nk))]
+        return v
+
     def lastvektoren(self):
         """Je Lastfall ein Knotenfeld mit exakter Resultierender und exaktem Moment um den Angriffspunkt."""
         X = self.punkte()
         out = []
         for l in self.lasten:
-            d = np.pad(self.dorn, 1)
-            v = np.zeros(self.nk, np.int8)                       # Dornzellen rings um jeden Knoten
-            for s in np.ndindex(2, 2, 2):
-                v += d[tuple(slice(q, q + e) for q, e in zip(s, self.nk))]
+            v, teil = self._dornzellen(), self._dornzellen(self.innen)
             an = [a for a in self.anschluesse if a.name in l["an"]]
             for tief, zellen in ((1.5, 8), (0.5, 8), (0.0, 4), (-1.0, 1)):   # kleine Bohrung im groben Gitter: Rand mitnehmen
                 m = np.zeros(self.nk, bool)
                 for a in an:
+                    if a.flaeche:                                # Knoten an der Fläche: verteilt am Bauteil selbst, sonst an der starren Schicht
+                        m |= (a.prisma(nd.Gitter(self.g0, self.h, self.nk), 1.1 * self.h) < 0) & ((teil if a.verteilt else v) >= min(zellen, 4))
+                        continue
                     r, z = a.radial(X)
-                    m |= (r < a.R - tief * self.h) & (np.abs(z) < a.L / 2 - min(0.5, tief) * self.h)
-                m &= v >= zellen
+                    m |= (r < a.R - tief * self.h) & (np.abs(z) < a.L / 2 - min(0.5, tief) * self.h) & (v >= zellen)
                 P = X[m] - l["p"]
                 B = np.zeros((len(P), 6, 3))
                 B[:, :3] = np.eye(3)
@@ -295,7 +330,7 @@ class Aufgabe:
                 if len(P) > 2 and np.linalg.cond(A / np.outer(skala, skala)) < 1e5:
                     break
             else:
-                raise ValueError(f"Lastbohrung {', '.join(l['an'])}: für das Rechengitter zu klein. Bohrung gröber ansetzen oder Stufe „Fein“ wählen.")
+                raise ValueError(f"Last an {', '.join(l['an'])}: für das Rechengitter zu klein. Bohrung oder Fläche größer ansetzen oder Stufe „Fein“ wählen.")
             c = np.linalg.solve(A, np.r_[l["F"], l["M"]])
             f = np.zeros(self.nk + (3,))
             f[m] = np.einsum("nij,i->nj", B, c)

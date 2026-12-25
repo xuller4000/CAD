@@ -160,13 +160,15 @@ class Werkstatt:
         return sorted(aus, key=lambda d: -d["zeit"])
 
     def _netz(self, p):
+        from .. import anlage
         from . import erkennen
-        from .rechner import netz_json
+        from .rechner import b64, netz_json
         q = p.stat()
         marke = p, q.st_mtime_ns, q.st_size
         if self.netz.get("marke") != marke:
             V, F, b = erkennen.lies(p)
-            self.netz = dict(marke=marke, b=b, json=netz_json(V, F), tri=np.asarray(V, float)[np.asarray(F)])
+            nr, L = anlage.liste(V, F)
+            self.netz = dict(marke=marke, b=b, json=dict(netz_json(V, F), f=b64(nr, "<u4"), flaechen=L), tri=np.asarray(V, float)[np.asarray(F)])
         return self.netz
 
     def _werte(self, o, a):
