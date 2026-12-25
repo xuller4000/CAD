@@ -58,7 +58,7 @@ export class Kosten {
   }
   art(r, a) { return r.posten.reduce((x, p) => x + (p.art == a ? p.betrag : 0), 0); }
   satz() {
-    const d = this.d, t = k => d.verfahren.find(r => r.verfahren == k).titel, B = d.bereiche; if (B.length < 2) return `Am günstigsten ist hier bei jeder Stückzahl ${t(B[0].verfahren)}.`;
+    const d = this.d, t = k => d.verfahren.find(r => r.verfahren == k).titel, B = d.bereiche; if (d.verfahren.length < 2) return ''; if (!B.length) return 'Diese Form lässt sich so mit keinem der Verfahren fertigen.'; if (B.length < 2) return `Am günstigsten ist hier bei jeder Stückzahl ${t(B[0].verfahren)}.`;
     return `Am günstigsten ist erst ${t(B[0].verfahren)}, ` + B.slice(1).map(b => `ab rund ${stueck(b.ab)} ${t(b.verfahren)}`).join(', ') + '.';
   }
   auslegen(r) {

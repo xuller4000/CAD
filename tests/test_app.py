@@ -447,12 +447,13 @@ from myzel.app import rechner
 def rechne(*a, phase, **k):
     phase("Keimung", 0.06)
     if sys.argv[2] == "fremd": np.linalg.inv(np.zeros((2, 2)))
+    if sys.argv[2] == "voll": raise OSError(28, "No space left on device")
     from myzel.aufgabe import loch_schliessen
     import trimesh
     loch_schliessen(trimesh.creation.box((1, 1, 1)).triangles, np.zeros(3), np.array([0, 0, 1.0]), 0.1)
 ablauf.rechne = rechne
 sys.exit(rechner.main("x.json", sys.argv[1], "bauteil", "entwurf", 0.2))"""
-    for art, erwartet in (("fremd", "Im Schritt „Keimung“"), ("eigen", "Kein Loch mit Radius 0.1")):
+    for art, erwartet in (("fremd", "Im Schritt „Keimung“"), ("eigen", "Kein Loch mit Radius 0.1"), ("voll", "Die Festplatte ist voll")):
         assert subprocess.run([sys.executable, "-c", skript, str(tmp_path / art), art], cwd=Path(__file__).parents[1]).returncode == 2
         fehler = json.loads((tmp_path / art / "fortschritt.jsonl").read_text(encoding="utf-8").splitlines()[-1])["fehler"]
         assert fehler.startswith(erwartet), fehler

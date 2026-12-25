@@ -236,3 +236,20 @@ def test_server_rechnet_kosten(tmp_path):
     p["aufgabe"]["werkstoff"].update(name="Unbekannt")
     v, _ = W.kosten(p, n)
     assert v["menge"] == 100 and v["lose"] == 1 and "Gruppe" in v["preisart"]
+
+
+def test_auch_unuebliche_paarungen():
+    """Wer Stahl druckgießen oder eine unbekannte Gruppe fräsen will, bekommt eine Zahl und keinen Absturz."""
+    from myzel.ermuedung import GRUPPEN
+    for g in (*GRUPPEN, None):
+        s = dict(name="Mein Stoff", gruppe=g, rho=5e-6)
+        for k in fertigung.VERFAHREN:
+            if k == "frei":
+                continue
+            for n in (1, 5000):
+                r = kosten.rechne(k, teil(), s, n)
+                assert 0 < r["von"] < r["stueck"] < r["bis"] < 1e6, (g, k)
+        assert kosten.vergleich(teil(), s, 10, gewaehlt="druckguss")["verfahren"]
+    for schlecht in (None, 0, "x"):
+        with pytest.raises(ValueError, match="Dichte"):
+            kosten.vergleich(teil(), dict(name="x", gruppe="al", rho=schlecht), 10)

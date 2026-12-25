@@ -522,6 +522,8 @@ def vergleich(F, werkstoff, menge, lose=1, eigen=None, gewaehlt="frei"):
     """Alle Verfahren, die zum Werkstoff passen (das gewählte immer), mit Kurven über der Stückzahl und den Bereichen, in denen je eines gewinnt."""
     eigen = {k: v for k, v in eigen.items() if isinstance(v, dict)} if isinstance(eigen, dict) else {}
     werkstoff = werkstoff if werkstoff.get("preis") else {**werkstoff, "preis": uebliches(werkstoff)}
+    if not isinstance(werkstoff.get("rho"), (int, float)) or not werkstoff["rho"] > 0:
+        raise ValueError("Beim Werkstoff fehlt die Dichte.")
     namen = [k for k in fertigung.VERFAHREN if k != "frei" and (k == gewaehlt or fertigung.passt(k, werkstoff))]
     aus = []
     for k in namen:

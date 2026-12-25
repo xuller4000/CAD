@@ -1,4 +1,5 @@
 """Der Rechenlauf als eigener Prozess: schreibt Fortschritt als JSON-Zeilen nach fortschritt.jsonl und die Bilder vom Wachsen nach verlauf/."""
+import errno
 import json
 import os
 import subprocess
@@ -111,6 +112,9 @@ def main(pfad, ordner, name, stufe, anteil):
         return 2
     except Exception as e:
         traceback.print_exc()
+        if isinstance(e, OSError) and e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            sag(fehler="Die Festplatte ist voll. Etwas Platz schaffen, dann neu berechnen.")
+            return 2
         # Eigene Meldungen sind schon verständlich, alles andere bekommt den Schritt und einen Rat dazu
         eigen = isinstance(e, (ValueError, RuntimeError)) and "myzel" in Path(traceback.extract_tb(e.__traceback__)[-1].filename).parts and str(e)
         sag(fehler=str(e) if eigen else f"Im Schritt „{schritt[0]}“ ging die Rechnung nicht auf. Oft hilft eine feinere Stufe, mehr Bauraum oder eine dickere "
