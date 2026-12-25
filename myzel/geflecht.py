@@ -251,7 +251,7 @@ def keimen(auf, statik, n_keime=130, abstand=9.0, ds=3.0, saat=0, r0=3.0, rmax=4
 
 def _wurzeln(auf, netz):
     """Je Anschluss die Knoten, die in seinem Pflichtmaterial sitzen."""
-    return {a.name: np.nonzero(a.prisma(netz.P, a.wand) < 0.5)[0] for a in auf.anschluesse if a.wand > 0}
+    return {a.name: np.nonzero(a.prisma(netz.P, a.wand, rund=a.kante if a.flaeche else 0.0) < 0.5)[0] for a in auf.anschluesse if a.wand > 0}
 
 
 def verbunden(auf, netz, W=None):
@@ -277,7 +277,7 @@ def leitwege(auf, netz, dg, r0, je=3):
     frei = auf.innen & (auf.f_bau < -r0)
     kosten = np.where(frei | auf.fest, 1 / (0.04 + dg), np.inf)
     zahl = auf.punkte(True)
-    kerne = {a.name: auf.innen & (a.prisma(zahl, a.wand) < 0) for a in auf.anschluesse}
+    kerne = {a.name: auf.innen & (a.prisma(zahl, a.wand, rund=a.kante if a.flaeche else 0.0) < 0) for a in auf.anschluesse}
     lager = [a.name for a in auf.anschluesse if a.typ == "lager"]
     ziel = np.any([kerne[a.name] for a in auf.anschluesse if a.typ == "last"], 0)
     for a in lager:

@@ -52,6 +52,43 @@ def test_kreis_und_abstand():
         anlage.Anlage(dict(name="F", typ="last", mitte=[10, 5, 40], achse=[0, 0, 1]), m, np.asarray, np.asarray)
 
 
+@pytest.mark.parametrize("rund", [False, True])
+def test_auflage_mit_runder_kante(rund):
+    """Die Auflage steht 1,5 mm über, ihre Kante ist gerundet, in der Mitte ist sie genau wand dick. Auf dem Gitter und an Punkten gleich."""
+    if rund:
+        m, p, n = trimesh.creation.cylinder(30, 80, sections=96), [30, 0, 5], [1, 0, 0]
+    else:
+        m, p, n = trimesh.creation.box((60, 60, 60)), [30, 0, 5], [1, 0, 0]
+    a = anlage.Anlage(dict(name="F", typ="last", mitte=p, achse=n, radius=8, wand=4), anlage.verschweisst(m.triangles), np.asarray, np.asarray)
+    assert a.eben != rund
+    Q = np.array([[30, 0, 5], [26, 0, 5], [28, 0, 14.5], [29.99, 0, 13.0], [29.9, 0, 14.4], [24, 0, 5]], float)
+    f = a.prisma(Q, 4.0, rund=a.kante)
+    assert np.allclose(f[:3], 0, atol=0.12) and abs(f[3]) < 0.15 and f[4] > 0.3 and f[5] == pytest.approx(2, abs=0.1)
+    G = nd.Gitter([18.0, -14, -10], 1.0, (16, 29, 31))
+    X = np.stack(np.meshgrid(*[G.o[i] + np.arange(G.n[i]) for i in range(3)], indexing="ij"), -1)
+    g = a.prisma(G, 4.0, rund=a.kante)
+    assert np.abs(g - a.prisma(X, 4.0, rund=a.kante))[(g < 6) & (X[..., 0] < 29.5)].max() < 0.05
+
+
+def test_auflage_gilt_als_angebunden(tmp_path):
+    """Ein Teller am Strang hängt fest, auch bei dicker Auflage: Neben seiner runden Kante ist planmäßig kein Material. Sonst steht das Umlagern still."""
+    from myzel import umlage
+    trimesh.creation.box((60, 60, 60)).export(tmp_path / "raum.stl")
+    flaeche = lambda n, t, z, w: dict(name=n, typ=t, form="flaeche", mitte=[0, 0, z], achse=[0, 0, z], radius=9, wand=w)  # noqa: E731
+    (tmp_path / "a.json").write_text(json.dumps(dict(bauraum="raum.stl", werkstoff=STAHL, anschluesse=[flaeche("U", "lager", -30, 6), flaeche("O", "last", 30, 6)],
+                                                     lasten=[dict(name="F", punkt=[0, 0, 30], kraft=[0, 0, -100], an=["O"])])))
+    A = Aufgabe(tmp_path / "a.json", 3.0)
+    G = nd.Gitter([-34.0, -34, -34], 1.0, (69, 69, 69))
+    X = np.stack(np.meshgrid(*[G.o[i] + np.arange(G.n[i]) for i in range(3)], indexing="ij"), -1)
+    bau = (np.abs(X).max(-1) - 30).astype(np.float32)
+    teller = np.minimum(*[np.maximum(a.prisma(G, a.wand, rund=a.kante), bau) for a in A.anschluesse])
+    strang = np.maximum(np.hypot(X[..., 0], X[..., 1]) - 6, bau)
+    voxel = umlage.augen(A, G.n, G.o, 1.0, bau, np.full(G.n, 1e3))
+    lose = lambda g: umlage.lose_augen(A, g.astype(np.float32), G.o, 1.0, bau, voxel)[0]  # noqa: E731
+    assert set(voxel) == {"U", "O"} and not lose(np.minimum(teller, strang))
+    assert len(lose(np.minimum(teller, np.where(X[..., 2] > 10, 5, strang)))) == 1      # abgerissen fällt es weiter auf
+
+
 def test_plan_geschnitten():
     """Eine leicht wellige, zurückliegende Fläche bekommt Aufmaß und ist nach dem Schnitt am CAD exakt eben. Löcher in der Fläche bleiben."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
@@ -66,7 +103,7 @@ def test_plan_geschnitten():
     f = a.aufmass(G)
     X = np.stack(np.meshgrid(*[G.o[i] + 0.5 * np.arange(G.n[i]) for i in range(3)], indexing="ij"), -1)[f < 0]
     r = np.hypot(X[:, 0], X[:, 1])
-    assert X[:, 2].max() == pytest.approx(11.5, abs=0.51) and r[X[:, 2] >= 10].max() < 11.4 and r[X[:, 2] >= 10].min() > 4.6
+    assert X[:, 2].max() == pytest.approx(11.5, abs=0.51) and r[X[:, 2] >= 10].max() < 10.6 and r[X[:, 2] >= 10].min() > 5.4
     V = np.array([[8, 0, 9.7], [8, 0, 9.0], [2, 0, 9.7]])
     a.einrasten(V)
     assert np.allclose(V, [[8, 0, 10], [8, 0, 9], [2, 0, 9.7]])
@@ -94,7 +131,7 @@ def test_plan_trotz_gerundetem_bauraum(tmp_path):
     B, Q, bericht, f = feinform.freiform_im_bauraum(g, bau, G.o, 1.0, 5.0, meldungen.append, zu)
     assert any("gerundet" in m for m in meldungen)
     m = nachweis.cad_netz(flaeche.bohre(flaeche.koerper(B, Q), auf))
-    for a, soll in zip(auf.anschluesse, (22 * 22, np.pi * 7**2)):
+    for a, soll in zip(auf.anschluesse, (21 * 21, np.pi * 7**2)):
         t = m.triangles[(m.face_normals @ a.a > 0.9999) & (np.abs((m.triangles_center - a.p) @ a.a) < 1e-3)]
         assert np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum() / 2 > 0.9 * soll
         assert ((m.vertices - a.p) @ a.a).max() < 0.3

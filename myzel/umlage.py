@@ -162,10 +162,10 @@ def glaetten(g, weite, h):
 
 
 def augen(auf, form, o, h, bau, loch):
-    """Je Lager- und Lastbohrung die Voxel ihres Auges."""
+    """Je Lager- und Lastbohrung die Voxel ihres Auges, bei Flächen die der Auflage in ihrer gerundeten Form."""
     raum, aus = nd.Gitter(o, h, form), {}
     for a in auf.anschluesse:
-        m = (a.prisma(raum, max(a.wand, 1.5 * h)) < -0.4 * h) & (loch > 0.4 * h) & (bau < -0.4 * h)
+        m = (a.prisma(raum, max(a.wand, 1.5 * h), rund=a.kante if a.flaeche else 0.0) < -0.4 * h) & (loch > 0.4 * h) & (bau < -0.4 * h)
         if a.typ != "frei" and m.any():
             aus[a.name] = tuple(np.argwhere(m).T)
     return aus

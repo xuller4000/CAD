@@ -57,7 +57,7 @@ Die Daten stehen in [myzel/werkstoffdaten.py](myzel/werkstoffdaten.py). Sie sind
 
 Das Verfahren redet schon beim Wachsen mit: Bei geteilten Formen entstehen keine Hinterschnitte, die Schräge ist eingebaut, dünne Stege werden dicker. Schafft selbst der volle Bauraum die Last nicht, sagt Myzel das und nennt die Stelle, an der es klemmt.
 
-Ebene Anlageflächen bekommen Aufmaß und werden im STEP exakt plan geschnitten, ihr Rand ist mit knapp 1 mm gerundet. Gewölbte Anlageflächen folgen dem Bauraum als Freiform, im Probeteil auf 0,15 mm genau. Ein Lager an einer Fläche ist immer fest eingespannt.
+Ebene Anlageflächen bekommen Aufmaß und werden im STEP exakt plan geschnitten, ihre Kanten sind mit 1,5 mm gerundet. Gewölbte Anlageflächen folgen dem Bauraum als Freiform, im Probeteil auf 0,3 mm genau. Ein Lager an einer Fläche ist immer fest eingespannt.
 
 Den Nachweis für ein echtes Bauteil muss trotzdem jemand mit Fachkenntnis prüfen und unterschreiben.
 

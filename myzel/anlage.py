@@ -117,7 +117,7 @@ class Anlage:
     """Verhält sich gegenüber dem Rechenkern wie ein Anschluss mit starrem Dorn, nur sitzt der Dorn außen auf der Fläche statt in einem Loch.
     radial() liefert den Abstand zur Fläche, auf R aufgesetzt: Alles, was Umgebungen über Radius und Länge abfragt, passt damit von selbst."""
     flaeche, l, rund, fase, stirn, L = True, 0.0, False, 0.0, None, 0.0
-    EINZUG, AUFMASS = 0.8, 1.5                                   # mm: Rundung am Rand der Anlage, Zugabe zum Planschneiden
+    AUFMASS = 1.5                                                # mm Zugabe zum Planschneiden
     verteilt = False
 
     def __init__(self, d, m_, zu_lokal, drehe, m=1.0):
@@ -153,12 +153,17 @@ class Anlage:
             N.append(np.full(len(b), j))
         self._P, self._N = np.concatenate(P), np.concatenate(N)
         self._baum = cKDTree(self._P)
-        self.umriss, self._karte = [], None
+        self.umriss, self._karte, self._kreis = [], None, float(d["radius"]) / m if d.get("radius") else None
         if (self.n @ self.a).min() > 0.99999 and np.ptp(self.T.reshape(-1, 3) @ self.a) < 0.01:
             try:                                                 # eben: Die Anlage wird am CAD exakt plan geschnitten
                 self.umriss = umrisse(self.T)
             except ValueError:
                 pass
+        if self.eben or self._kreis:                            # Außenkante der Auflage, siehe teller()
+            self.kante = min(1.5, 0.45 * self.wand)
+        # Ein Kreis darf überstehen, damit er innen voll trägt. Eine ganze Fläche endet meist an der Kante des Bauraums, dort liegt die Rundung innen
+        self.steht = self.kante if self._kreis else 0.0
+        self.einzug = 0.8 if self._kreis else self.kante + 0.1
 
     def abstand(self, X, bis=np.inf):
         """Abstand beliebiger Punkte zur Fläche, ab bis nur noch ungefähr."""
@@ -209,7 +214,7 @@ class Anlage:
         if (hi > lo).all():
             X = np.stack(np.meshgrid(*[G.o[i] + G.h * np.arange(lo[i], hi[i]) for i in range(3)], indexing="ij"), -1)
             s, t, z = self.koord(X)
-            f = np.maximum(np.maximum((self.innen(s, t) + self.EINZUG + z) / np.sqrt(2), z - self.AUFMASS), -z - 0.6 * self.wand)
+            f = np.maximum(np.maximum((self.innen(s, t) + self.einzug + z) / np.sqrt(2), z - self.AUFMASS), -z - 0.6 * self.wand)
             out[tuple(slice(a, b) for a, b in zip(lo, hi))] = np.where(f < 4 * G.h, f, 1e3)
         return out
 
@@ -218,7 +223,7 @@ class Anlage:
         if self.eben:
             s, t, z = self.koord(V)
             k = np.abs(z) < 0.8
-            k[k] = self.innen(s[k], t[k]) < -self.EINZUG - np.abs(z[k])
+            k[k] = self.innen(s[k], t[k]) < -self.einzug - np.abs(z[k])
             V[k] -= z[k, None] * self.a
 
     def koerper(self):
@@ -247,9 +252,24 @@ class Anlage:
         d = self.abstand(X, 12.0)
         return self.R + d, np.zeros(d.shape)
 
+    def teller(self, X, dR, d):
+        """Auflage mit Dicke dR als Scheibe, die ringsum steht mm übersteht und deren Kanten mit dem Radius kante gerundet sind. d: Abstand zur Fläche.
+        Ohne die Rundung liefe die Lage am Rand spitz in die Oberfläche des Bauraums, und die Freiform franst dort aus."""
+        r = self.kante
+        s, t, z = self.koord(X)
+        if self.eben:
+            q, tief = self.innen(s, t), -z
+        else:
+            q = np.hypot(s, t) - self._kreis
+            tief = np.sqrt(np.maximum(d * d - np.maximum(q, 0)**2, 0))
+        a, b = q - self.steht + r, np.abs(tief - dR / 2) - dR / 2 + r
+        return np.hypot(np.maximum(a, 0), np.maximum(b, 0)) + np.minimum(np.maximum(a, b), 0) - r
+
     def prisma(self, X, dR=0.0, L=None, rund=0.0):
-        """Abstandsfeld der Lage mit Dicke dR um die Fläche. dR = 0 fragt nach dem Loch, eine Fläche hat keins."""
+        """Abstandsfeld der Lage mit Dicke dR um die Fläche, mit rund als Scheibe mit runden Kanten. dR = 0 fragt nach dem Loch, eine Fläche hat keins."""
         if not isinstance(X, nd.Gitter):
+            if dR and rund and self.kante:
+                return self.teller(X, dR, self.abstand(X)).astype(np.float32)
             return (self.abstand(X) - dR).astype(np.float32) if dR else np.full(X.shape[:-1], 1e3, np.float32)
         out = np.full(X.n, 1e3, np.float32)
         if not dR:
@@ -258,6 +278,11 @@ class Anlage:
         lo = np.clip(np.floor((self.T.min((0, 1)) - rand - X.o) / X.h).astype(int), 0, X.n)
         hi = np.clip(np.ceil((self.T.max((0, 1)) + rand - X.o) / X.h).astype(int) + 1, 0, X.n)
         if (hi > lo).all():
-            f = np.abs(kern.netzabstand(self.T, hi - lo, np.asarray(X.o) + lo * X.h, X.h, rand + 2 * X.h)) - dR
+            f = np.abs(kern.netzabstand(self.T, hi - lo, np.asarray(X.o) + lo * X.h, X.h, rand + 2 * X.h))
+            if rund and self.kante:
+                P = np.stack(np.meshgrid(*[X.o[i] + X.h * np.arange(lo[i], hi[i]) for i in range(3)], indexing="ij"), -1)
+                f = np.where(f < rand, self.teller(P, dR, f), 1e3)
+            else:
+                f = f - dR
             out[tuple(slice(a, b) for a, b in zip(lo, hi))] = np.where(f < 11.5, f, 1e3)
         return out
