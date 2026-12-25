@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Umlagern: aus einer viel zu dünnen Form muss in wenigen Runden eine werden, die hält."""
 import json
 

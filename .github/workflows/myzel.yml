@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 name: Myzel
 # Schnelle Prüfung bei jedem Push, nur auf Linux: Mac-Minuten kosten bei GitHub das Zehnfache und das Freikontingent ist sonst nach wenigen Pushes weg.
 # Dieselben Tests laufen auf Windows, Apple Silicon und im Intel-Modus in pakete.yml, immer bevor dort ein Paket entsteht.

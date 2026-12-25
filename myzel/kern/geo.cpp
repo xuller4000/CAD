@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, (c) 2026
 // Geometrie und Optimierer: Abstandsfelder, Neuinitialisierung, MMA-Teilproblem.
 #include <algorithm>
 #include <atomic>

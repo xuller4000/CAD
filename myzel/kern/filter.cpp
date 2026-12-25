@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, (c) 2026
 // Mehrkernige Gegenstücke zu den scipy.ndimage-Bausteinen, die im Ablauf Zeit kosten. Gleiche Mathematik, gleiche Ränder.
 #include <algorithm>
 #include <cmath>

@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Vom Abstandsfeld zur Freiformfläche: Quadnetz -> Catmull-Clark -> bikubische Bézier-Patches -> STEP.
 
 Alle Patches teilen sich ihre Randkurven exakt; an den Ecken liegen die Tangenten in einer Ebene.

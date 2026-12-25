@@ -1,9 +1,12 @@
+# Urheber: Tristan Glas, © 2026
 """Myzel als eigenes Programmfenster: unter macOS über WebKit, unter Windows über WebView2. Beides bringt das System mit, ein Browser ist nicht nötig."""
 import os
 import sys
 import threading
 import time
 from pathlib import Path
+
+from . import menue
 
 DEUTSCH = {
     "global.quitConfirmation": "Myzel wirklich beenden?", "global.ok": "OK", "global.quit": "Beenden", "global.cancel": "Abbrechen", "global.saveFile": "Sichern",
@@ -200,7 +203,7 @@ class Fenster:
 
     def __init__(self, webview, server, aufraeumen=lambda: None):
         self.webview, self.server, self.aufraeumen = webview, server, aufraeumen
-        self.dialog = threading.Lock()
+        self.dialog, self.menue, self.stand, self.gebracht = threading.Lock(), None, None, None
         webview.settings["ALLOW_DOWNLOADS"] = True
         webview.settings["ALLOW_FILE_URLS"] = False
         b, h = (int(min(g, 0.94 * p)) for g, p in zip((1440, 920), _platz()))
@@ -209,6 +212,7 @@ class Fenster:
         self.mac = Mac(self) if sys.platform == "darwin" else None
         if self.mac:
             self.eingerichtet = threading.Event()
+            menue.nimm_dateien(self.bringe)
             self.w.events.before_show += self._mac_an           # läuft im Hauptfaden, bevor das Fenster zu sehen ist
         server.fenster = self
 
@@ -217,19 +221,53 @@ class Fenster:
             self.mac.richte_ein()
         except Exception as e:                                  # dann eben das gewöhnliche Fenster
             print(f"Mac-Fenster: {type(e).__name__}: {e}", file=sys.stderr)
+        try:
+            menue.merke_groesse(self.w.native)
+            self.menue = menue.baue(self._gewaehlt, lambda: dict(self.stand, dialog=True) if self.stand and self.dialog.locked() else self.stand)
+            leiste = self.menue[1]                              # pywebview setzt gleich nach dem Zeigen seine eigene, danach kommt diese wieder dran
+            _haupt(lambda: self._leiste(leiste))
+        except Exception as e:
+            print(f"Menüleiste: {type(e).__name__}: {e}", file=sys.stderr)
         finally:
             self.eingerichtet.set()
+
+    def _leiste(self, leiste):
+        import AppKit
+        AppKit.NSApp().setMainMenu_(leiste)
+
+    def _seite(self, js):
+        """Ruft die Seite, ohne auf Antwort zu warten. Nur am Mac, nur im Hauptfaden."""
+        from webview.platforms.cocoa import BrowserView
+        BrowserView.instances[self.w.uid].webview.evaluateJavaScript_completionHandler_(js, None)
+
+    def _gewaehlt(self, aktion):
+        """Ein Punkt der Menüleiste."""
+        if aktion == "finder":
+            return menue.zeige_im_finder(self.server.werkstatt.pfad())
+        self._seite(f"window.menue && menue({aktion!r})")
+
+    def bringe(self, dateien):
+        """Datei aus dem Finder oder von einem zweiten Start. Die Seite holt sie ab, sobald sie so weit ist."""
+        self.gebracht = next((q for q in dateien if q.lower().endswith((".step", ".stp", ".stl"))), None)
+        if self.gebracht and self.w.events.loaded.is_set():
+            if sys.platform == "darwin":
+                _haupt(lambda: self._seite("window.myzel && menue('gebracht')"))
+            else:
+                self.w.run_js("window.myzel && menue('gebracht')")
 
     @property
     def kopf(self):
         """Liegt die Kopfzeile der Seite in der Titelleiste?"""
         return bool(self.mac and self.eingerichtet.wait(3) and self.mac.kopf)
 
-    def belegt(self, stellen):
+    def belegt(self, belegt, menue=None):
+        """Meldung der Seite: wo in der Kopfzeile Knöpfe sitzen und was die Menüleiste gerade anbieten kann."""
+        self.stand = menue
         if self.mac:
-            self.mac.frei = [(float(a), float(b)) for a, b in stellen]
-            print(f"Kopfzeile belegt: {self.mac.frei}", file=sys.stderr)
-            _haupt(self.mac._ampel)
+            frei = [(float(a), float(b)) for a, b in belegt]
+            if frei != self.mac.frei:
+                self.mac.frei = frei
+                _haupt(self.mac._ampel)
 
     def tippe(self):
         if self.mac:
@@ -375,6 +413,48 @@ def mac_probe(f, js, sag, im_hauptfaden):
     sag(f"Trackpad und Dock ansprechbar, {bilder} Bilder je Sekunde, Bildschirm {n.screen().maximumFramesPerSecond()} Hz")
 
 
+def menue_probe(f, js, sag, warte, im_hauptfaden, stl):
+    """Die Menüleiste mit offenem Beispiel: Punkte wählen, Sperren prüfen, eine Datei wie aus dem Finder öffnen."""
+    import AppKit
+    leiste = AppKit.NSApp().mainMenu()
+    titel = [str(leiste.itemAtIndex_(i).submenu().title()) for i in range(leiste.numberOfItems())]
+    sag(f"Menüleiste: {titel}")
+    assert titel == [t for t, _ in menue.MENUE], titel
+
+    def frei():
+        fertig, aus = threading.Event(), {}
+
+        def lies():
+            for i in range(leiste.numberOfItems()):
+                m = leiste.itemAtIndex_(i).submenu()
+                m.update()
+                aus.update({str(p.title()): bool(p.isEnabled()) for p in (m.itemAtIndex_(k) for k in range(m.numberOfItems()))})
+            fertig.set()
+        im_hauptfaden(lies)
+        assert fertig.wait(10)
+        return aus
+
+    def waehle(oben, text):
+        m = leiste.itemWithTitle_(oben).submenu()
+        im_hauptfaden(lambda: m.performActionForItemAtIndex_(m.indexOfItemWithTitle_(text)))
+    warte(lambda: frei()["Lasten"], "Menüpunkte für das offene Projekt wählbar", 15)
+    an = frei()
+    assert an["Berechnen"] and an["Im Finder zeigen"] and not an["Ergebnis"] and not an["Bauteil sichern …"] and not an["Rechnung abbrechen"], an
+    waehle("Bauteil", "Lasten")
+    warte("myzel.S.schritt == 'lasten'", "Menü Bauteil, Lasten", 15)
+    waehle("Bauteil", "Werkstoffe")
+    warte("document.querySelector('#stoffe').open", "Menü Bauteil, Werkstoffe", 15)
+    warte(lambda: not frei()["Lasten"], "bei offenem Blatt sind die Seiten gesperrt", 15)
+    js("document.querySelector('.stoffblatt [aria-label=\"Schließen\"]').click(); 1")
+    vorher = js("JSON.stringify([myzel.S.name])")[0]
+    im_hauptfaden(lambda: AppKit.NSApp().delegate().application_openFiles_(AppKit.NSApp(), [str(stl)]))
+    warte(lambda: js("JSON.stringify([myzel.S.name])")[0] not in (None, vorher), "Datei aus dem Finder geöffnet", 30)
+    waehle("Ablage", "Projekte")
+    warte("!myzel.S.P", "Menü Ablage, Projekte", 15)
+    js("document.querySelector('#beispiel').click(); 1")
+    warte("!!(myzel.S.P && myzel.S.P.aufgabe.lasten.length)", "Beispiel wieder offen")
+
+
 # Klick, worauf danach gewartet wird, was dann im Protokoll steht
 STOFFPROBE = [
     ("document.querySelector('#tab-werkstoff').click()", "!!document.querySelector('#stoffwahl')", "Seite Werkstoff"),
@@ -488,6 +568,8 @@ def probe(args):
             warte("!myzel.S.P", "zurück zur Übersicht")
             js("document.querySelector('#beispiel').click(); 1")
             warte("!!(myzel.S.P && myzel.S.P.aufgabe.lasten.length)", "Beispiel offen")
+            if sys.platform == "darwin":
+                menue_probe(f, js, sag, warte, im_hauptfaden, stl)
             for klick, bis, was in STOFFPROBE:
                 js(klick + "; 1")
                 warte(bis, was)

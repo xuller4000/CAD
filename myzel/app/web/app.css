@@ -1,3 +1,4 @@
+/* Urheber: Tristan Glas, © 2026 */
 /* Farben: ein tiefes Blau für alles, was man bedient. Orange heißt Last, Grün und Rot stehen nur für bestanden und nicht bestanden. */
 :root{color-scheme:light dark;
 --grund:#e9ebef;--grund2:#f8f8fa;--glas:rgba(244,245,248,.74);--voll:#fff;--text:#1d1d1f;--leise:#66666b;--linie:rgba(0,0,0,.085);--rand:rgba(0,0,0,.07);--licht:rgba(255,255,255,.75);
@@ -19,7 +20,7 @@ html,body{height:100%}
 body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--text);
 background:radial-gradient(110% 90% at 62% 28%,var(--grund2),var(--grund));overflow:hidden;-webkit-font-smoothing:antialiased;letter-spacing:-.006em;cursor:default}
 button,input,select{font:inherit;color:inherit;letter-spacing:inherit}
-button,summary,label,nav,header,#blick,.marke,.zeile>span:first-child,h2,h3{-webkit-user-select:none;user-select:none}
+.eigen,button,summary,label,nav,header,#blick,.marke,.zeile>span:first-child,h2,h3{-webkit-user-select:none;user-select:none}
 button{border:0;background:none;cursor:default;-webkit-tap-highlight-color:transparent;padding:0}
 a{-webkit-user-drag:none;-webkit-tap-highlight-color:transparent}img{-webkit-user-drag:none}
 :focus-visible{outline:3px solid color-mix(in srgb,var(--blauschrift) 55%,transparent);outline-offset:2px}
@@ -56,7 +57,7 @@ nav .daumen{position:absolute;top:4px;bottom:4px;left:0;width:0;border-radius:va
 .knopf.blau{background:var(--blau);color:#fff;box-shadow:inset 0 .5px 0 rgba(255,255,255,.22),0 1px 3px rgba(4,20,50,.25)}.knopf.blau:hover{background:var(--blauh)}.knopf.blau:active,.knopf.blau.druck{background:var(--blaud)}
 .knopf.rot{color:var(--rot)}.knopf:disabled{opacity:.4;transform:none;pointer-events:none}
 .knopf.breit{display:flex;width:100%;min-height:46px;font-size:15px}#los{height:42px;padding:0 20px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--blauschrift)}#los:hover{background:var(--voll)}
-.textknopf{color:var(--blauschrift);font-weight:550;padding:3px 0}.textknopf:hover{opacity:.75}.textknopf:active,.textknopf.druck{opacity:.45;transition-duration:.05s}
+.textknopf{color:var(--blauschrift);text-decoration:none;font-weight:550;padding:3px 0}.textknopf:hover{opacity:.75}.textknopf:active,.textknopf.druck{opacity:.45;transition-duration:.05s}
 
 #tafel{position:fixed;left:18px;top:76px;width:384px;max-height:calc(100% - 94px);overflow:hidden auto;border-radius:var(--r1);padding:var(--ab);z-index:2;scrollbar-width:none;overscroll-behavior:contain}
 #tafel::-webkit-scrollbar{display:none}
@@ -136,7 +137,7 @@ details{margin-top:6px}details>summary{color:var(--blauschrift);font-size:13px;f
 .ring text{fill:var(--text);font-size:38px;font-weight:650;letter-spacing:-.035em;text-anchor:middle;font-variant-numeric:tabular-nums}.ring text+text{font-size:12.5px;font-weight:400;fill:var(--leise);letter-spacing:0}
 .mitte{text-align:center}p#phase{color:var(--text);font-weight:600;font-size:15px}
 pre::-webkit-scrollbar{display:none}
-pre{scrollbar-width:none;font:11.5px/1.5 ui-monospace,"SF Mono",SFMono-Regular,Consolas,monospace;max-height:190px;overflow:auto;white-space:pre-wrap;color:var(--leise);background:var(--voll);box-shadow:0 0 0 .5px var(--linie);border-radius:var(--r2);padding:12px 14px;user-select:text;-webkit-user-select:text}
+pre{user-select:text;-webkit-user-select:text;scrollbar-width:none;font:11.5px/1.5 ui-monospace,"SF Mono",SFMono-Regular,Consolas,monospace;max-height:190px;overflow:auto;white-space:pre-wrap;color:var(--leise);background:var(--voll);box-shadow:0 0 0 .5px var(--linie);border-radius:var(--r2);padding:12px 14px;user-select:text;-webkit-user-select:text}
 
 /* Ergebnis */
 .masse{padding:8px 14px 0}.masse strong{display:block;font-size:52px;line-height:1.05;letter-spacing:-.045em;font-weight:700;font-variant-numeric:tabular-nums}.masse strong em{font-style:normal;font-size:22px;letter-spacing:-.02em;font-weight:600;color:var(--leise);margin-left:6px}

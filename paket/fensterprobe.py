@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Startet das ausgepackte Programm mit "fenstertest" und macht unterwegs Bildschirmfotos (nur im Bauplan auf GitHub).
 
 python paket/fensterprobe.py PROGRAMM AUSGEPACKT ZIELORDNER

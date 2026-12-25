@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Fertigungsverfahren: was ein Verfahren von der Form verlangt, und ob die fertige Form es einhält.
 
 Formzwang: Beim Gießen in geteilte Formen, beim Gesenkschmieden und beim Fräsen darf es keine Stelle geben, an die weder Modell noch

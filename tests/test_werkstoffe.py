@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Werkstoffdatenbank: mitgelieferte Werte, Speichern, Prüfen, Austauschen."""
 import copy
 import json

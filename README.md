@@ -6,18 +6,18 @@ Myzel lässt aus Bauraum, Lagern und Lasten ein möglichst leichtes Bauteil wach
 
 ## Herunterladen und starten
 
-Fertige Programme liegen unter [Releases](../../releases). Solange dort nichts steht: unter [Actions, Pakete](../../actions/workflows/pakete.yml) den obersten grünen Lauf öffnen und unten bei Artifacts das passende ZIP laden (dafür muss man bei GitHub angemeldet sein).
+Fertige Programme liegen unter [Releases](../../releases). Solange dort nichts steht: unter [Actions, Pakete](../../actions/workflows/pakete.yml) den obersten grünen Lauf öffnen und unten bei Artifacts das passende Paket laden (dafür muss man bei GitHub angemeldet sein).
 
 | System | Datei | Starten |
 |---|---|---|
 | Windows 10/11 | `Myzel-Windows-x64.zip` | Entpacken, `Myzel.exe` doppelklicken. Bei der blauen SmartScreen-Meldung: Weitere Informationen, Trotzdem ausführen |
-| Mac mit M-Chip | `Myzel-macOS-AppleSilicon.zip` | Entpacken, `Myzel.app` öffnen. Blockt macOS: Systemeinstellungen, Datenschutz & Sicherheit, „Dennoch öffnen“ |
-| Mac mit Intel | `Myzel-macOS-Intel.zip` | wie oben |
+| Mac mit M-Chip | `Myzel-macOS-AppleSilicon.dmg` | Öffnen, Myzel auf „Programme“ ziehen, von dort starten. Blockt macOS: Systemeinstellungen, Datenschutz & Sicherheit, „Dennoch öffnen“ |
+| Mac mit Intel | `Myzel-macOS-Intel.dmg` | wie oben |
 | Linux | `Myzel-Linux-x64.zip` | Entpacken, `./Myzel/Myzel` |
 
 Die Warnungen kommen, weil die Programme nicht mit einem gekauften Zertifikat signiert sind. macOS schreibt dabei, es könne nicht prüfen, ob Myzel frei von Schadsoftware ist: „Fertig“ klicken, dann wie beschrieben freigeben.
 
-Unter Windows und macOS ist Myzel ein eigenes Programmfenster, unter Linux öffnet es sich im Browser.
+Unter Windows und macOS ist Myzel ein eigenes Programmfenster, unter Linux öffnet es sich im Browser. Am Mac gehören die Menüleiste mit Kurzbefehlen (⌘1 bis ⌘8 für die Seiten, ⌘R rechnet), „Öffnen mit“ im Finder, das Ablegen auf dem Dock-Symbol und der Fortschritt im Dock dazu.
 
 ## Aus dem Quelltext
 
@@ -53,7 +53,7 @@ Myzel misst am fertigen Teil Masse, Oberfläche, dickste Stelle, Hinterschnitte 
 
 Der Preis pro Kilogramm steht bei jedem Werkstoff in der Datenbank und lässt sich ändern. Eigene Stundensätze, Werkzeugkosten oder ein echtes Angebot trägt man auf der Kostenseite ein.
 
-Die Sätze stammen aus veröffentlichten Leitfäden und Preislisten von 2026, die Quellen stehen in [myzel/kosten.py](myzel/kosten.py). Wo es keine gab, steht „Annahme“ oder „Schätzung“ dabei. Geeicht ist das Modell an den Beispielrechnungen von Boothroyd Dewhurst und an den Rohgusspreisen einer Gießerei. Es sind Richtwerte ohne Steuer mit einer Spanne, kein Angebot.
+Jeder Posten nennt seinen Beleg. Unter „Belege“ steht, welcher Anteil des Preises aus Quellen stammt und welcher auf Annahmen, im Kostenblatt hat jede Zeile ihr Kürzel. Die Werkstoffpreise kommen vor allem aus der Außenhandelsstatistik von Eurostat (2025), aus Kostenleitfäden und Händlerlisten; 21 von 230 sind noch geschätzt und so gekennzeichnet. Geeicht ist das Modell an den Beispielrechnungen von Boothroyd Dewhurst und an den Rohgusspreisen einer Gießerei. Gegenprobe in Serie: Guss- und Schmiedeteile kommen 15 bis 42 % über dem mittleren Einfuhrpreis heraus. Es sind Richtwerte ohne Steuer mit einer Spanne, kein Angebot.
 
 ## Was nachgewiesen wird
 
@@ -72,3 +72,5 @@ Ebene Anlageflächen bekommen Aufmaß und werden im STEP exakt plan geschnitten,
 Den Nachweis für ein echtes Bauteil muss trotzdem jemand mit Fachkenntnis prüfen und unterschreiben.
 
 Wie der Rechenkern arbeitet, steht in [myzel/README.md](myzel/README.md).
+
+© 2026 Tristan Glas

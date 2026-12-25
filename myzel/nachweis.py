@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Unabhängiger Nachweis mit CalculiX: der fertige CAD-Körper, quadratische Tetraeder (C3D10), eigenes Randbedingungsmodell.
 
 Einheiten mm / N / t / MPa. Lager: Bohrung starr an Bezugspunkt, Verschiebung fest, Drehung um die Bohrungsachse frei.

@@ -1,4 +1,6 @@
+# Urheber: Tristan Glas, © 2026
 """python -m myzel              öffnet die Oberfläche
+python -m myzel teil.step      öffnet die Oberfläche mit diesem Bauraum
 python -m myzel aufgabe.json  rechnet ohne Oberfläche"""
 import json
 import multiprocessing
@@ -9,7 +11,7 @@ from pathlib import Path
 
 def _oberflaeche(a):
     from .app import server
-    server.starte(a.port, not a.ohne_fenster, a.projekte, 0 if a.ohne_fenster else 200)
+    server.starte(a.port, not a.ohne_fenster, a.projekte, 0 if a.ohne_fenster else 200, a.aufgabe)
     return 0
 
 
@@ -53,7 +55,7 @@ def main(argv=None):
         from .app import fenster
         return fenster.probe(argv[1:])
     p = argparse.ArgumentParser(prog="myzel", description="Lässt aus Bauraum, Lagern und Lasten ein leichtes Bauteil wachsen. Ohne Aufgabe startet die Oberfläche.")
-    p.add_argument("aufgabe", nargs="?", help="JSON-Datei mit Bauraum, Werkstoff, Anschlüssen und Lasten")
+    p.add_argument("aufgabe", nargs="?", help="JSON-Datei mit Bauraum, Werkstoff, Anschlüssen und Lasten. Eine STEP- oder STL-Datei öffnet die Oberfläche")
     p.add_argument("-o", "--ordner", default="ergebnis")
     p.add_argument("--name", help="Dateiname der Ergebnisse (Standard: Name der Aufgabe)")
     p.add_argument("--stufe", choices=("entwurf", "standard", "fein"), default="standard")
@@ -64,7 +66,7 @@ def main(argv=None):
     p.add_argument("--projekte", help="Oberfläche: Projektordner statt ~/Myzel")
     p.add_argument("--ohne-fenster", action="store_true", help="Oberfläche: nur Server, Adresse steht in der Ausgabe")
     a = p.parse_args(argv)
-    return _rechnen(a) if a.aufgabe else _oberflaeche(a)
+    return _rechnen(a) if a.aufgabe and Path(a.aufgabe).suffix.lower() not in (".step", ".stp", ".stl") else _oberflaeche(a)
 
 
 if __name__ == "__main__":

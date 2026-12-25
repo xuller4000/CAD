@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Mitgelieferte Werkstoffe. Festigkeiten, Dehnung und Härte stehen so in der genannten Quelle, es sind Mindestwerte, wenn nichts anderes dabeisteht.
 
 Aufbau: SAETZE ist eine Liste von Blöcken aus einer Quelle. Jede Zeile darin ist ein Werkstoff:

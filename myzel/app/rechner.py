@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Der Rechenlauf als eigener Prozess: schreibt Fortschritt als JSON-Zeilen nach fortschritt.jsonl und die Bilder vom Wachsen nach verlauf/."""
 import errno
 import json

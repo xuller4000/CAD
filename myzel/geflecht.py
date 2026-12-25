@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Das Myzel als Geometrie: Stränge mit veränderlichem Radius statt Voxel.
 
 1. Hyphen wachsen von allen Anschlüssen aus entlang der Hauptspannungslinien des vollen Bauraums

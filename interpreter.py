@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Converts natural language text into structured CAD operations via Claude API."""
 
 import json

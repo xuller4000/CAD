@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Lokaler Server der Oberfläche. Nur 127.0.0.1, jede Anfrage braucht den Sitzungsschlüssel."""
 import json
 import math
@@ -397,8 +398,12 @@ class Dialog:
 
 def _waehlen(f, W):
     p = f.waehle()
-    if p is None:
-        return None
+    return None if p is None else _lies_bauraum(p, W)
+
+
+def _lies_bauraum(p, W):
+    if p.suffix.lower() not in (".stp", ".step", ".stl"):
+        raise ValueError("Bitte eine STEP- oder STL-Datei wählen.")
     if p.stat().st_size > 300e6:
         raise ValueError("Die Datei ist größer als 300 MB.")
     with W.schloss:
@@ -504,7 +509,7 @@ def mach_server(ordner=None, port=0):
                     return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=W.db.liste(), werkstoffmeldung=W.db.meldung, gruppen={k: g["titel"] for k, g in ermuedung.GRUPPEN.items()}, geschaetzt=sorted(ermuedung.AUSSERHALB),
                                                  wechsel={k: {q: g[q] for q in ("fw", "sw", "rm") if q in g} for k, g in ermuedung.GRUPPEN.items()}, guss=[k for k, g in ermuedung.GRUPPEN.items() if g["guss"]], fkm=list(fkm.WERTE),
                                                  verfahren=[dict(key=k, titel=v["titel"], kurz=v["kurz"], zug=v.get("zwang") == "zug", gruppen=v.get("gruppen")) for k, v in fertigung.VERFAHREN.items()], loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
-                                                 kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None, mac=bool(getattr(self.server.fenster, "kopf", False))))
+                                                 kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None, mac=bool(getattr(self.server.fenster, "kopf", False)), menue=bool(getattr(self.server.fenster, "menue", None))))
                 if a == "dialog":
                     return self._sende(200, dialoge[q["nr"]].stand(20))
                 if a == "stand":
@@ -552,13 +557,23 @@ def mach_server(ordner=None, port=0):
             try:
                 a, p = u.path[5:], self._projekt(q)
                 if a == "vorn":                                 # ein zweiter Start holt das offene Fenster nach vorn
+                    datei = json.loads(daten or b"{}").get("datei")
                     if f:
                         f.nach_vorn()
+                        if datei:
+                            f.bringe([datei])
+                    elif datei:
+                        _lies_bauraum(Path(datei), W)
                     return self._sende(200, dict(vorn=f is not None))
                 if a in ("kopf", "haptik"):                     # Titelleiste und Trackpad am Mac
                     if f:
-                        f.belegt(json.loads(daten)["belegt"]) if a == "kopf" else f.tippe()
+                        f.belegt(**json.loads(daten)) if a == "kopf" else f.tippe()
                     return self._sende(200, dict(ok=True))
+                if a == "gebracht":                             # der Pfad kommt vom Finder oder aus der Befehlszeile, nie von der Seite
+                    q = getattr(f, "gebracht", None)
+                    if q:
+                        f.gebracht = None
+                    return self._sende(200, _lies_bauraum(Path(q), W) if q else {})
                 if a == "dialog":
                     if not f:
                         raise ValueError("Hier gibt es keine Systemdialoge.")
@@ -644,9 +659,9 @@ def im_browser(adresse):
     webbrowser.open(adresse)
 
 
-def _ruf(adresse, weg):
+def _ruf(adresse, weg, was=None):
     basis, t = adresse.split("#")
-    r = urllib.request.Request(basis + "api/" + weg, b"{}", {"X-Myzel": t})
+    r = urllib.request.Request(basis + "api/" + weg, json.dumps(was or {}).encode(), {"X-Myzel": t})
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=5) as q:
         return json.loads(q.read())
 
@@ -660,7 +675,7 @@ def laeuft_schon(merk):
         return None
 
 
-def starte(port=0, zeigen=True, ordner=None, ruhe=200):
+def starte(port=0, zeigen=True, ordner=None, ruhe=200, datei=None):
     """Läuft, bis das Fenster zu ist. Im Browser merkt Myzel das nur indirekt: ohne Lebenszeichen und ohne laufende Rechnung ist nach `ruhe` Sekunden Schluss."""
     from . import fenster
     s = mach_server(ordner, port)
@@ -669,7 +684,7 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200):
         a = laeuft_schon(merk)
         if a:
             try:
-                vorn = _ruf(a, "vorn")["vorn"]
+                vorn = _ruf(a, "vorn", dict(datei=datei and str(Path(datei).resolve())))["vorn"]
             except Exception:
                 vorn = False
             return None if vorn else im_browser(a)
@@ -685,7 +700,9 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200):
     if wv:
         threading.Thread(target=s.serve_forever, daemon=True).start()
         try:
-            fenster.Fenster(wv, s, aufraeumen).laufe()
+            w = fenster.Fenster(wv, s, aufraeumen)
+            w.gebracht = datei and str(Path(datei).resolve())
+            w.laufe()
             return s.shutdown()
         except Exception as e:                                  # lieber im Browser als gar nicht
             print(f"Eigenes Fenster geht nicht auf: {type(e).__name__}: {e}", file=sys.stderr)
@@ -694,6 +711,8 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200):
         finally:
             aufraeumen()
         merk.write_text(json.dumps(dict(adresse=s.adresse)), encoding="utf-8")
+    if datei:
+        _lies_bauraum(Path(datei), s.werkstatt)               # im Browser liegt es dann oben in der Liste
     if zeigen:
         threading.Timer(0.3, im_browser, [s.adresse]).start()
 

@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Letzte Runde: Material umlagern, bis jeder Knoten unter der Grenze liegt, auch am Bohrungsrand.
 
 Gerechnet wird auf dem Tetraedernetz der Form (nicht auf Voxeln), mit mehreren Lagersteifigkeiten zugleich. Eine adjungierte Rechnung

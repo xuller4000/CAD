@@ -1,4 +1,5 @@
-"""Baut das fertige Programm für das System, auf dem dieses Skript läuft, und packt es als ZIP nach dist/.
+# Urheber: Tristan Glas, © 2026
+"""Baut das fertige Programm für das System, auf dem dieses Skript läuft, und packt es nach dist/: als DMG am Mac, sonst als ZIP.
 
 pip install -r paket/requirements.txt
 python paket/bauen.py
@@ -15,6 +16,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
+from myzel import __copyright__ as URHEBER, __version__  # noqa: E402
+
 WIN, MAC = sys.platform == "win32", sys.platform == "darwin"
 ARM = platform.machine().lower() in ("arm64", "aarch64")
 MACOS = (12, 3)                                                 # älteste Version, auf der das Paket laufen soll
@@ -119,6 +122,15 @@ def zeichen(ordner):
     return pfad
 
 
+def dmg(o, ziel):
+    """Installationsbild mit Myzel links und dem Ordner Programme rechts. Die Fensteraufteilung schreibt dmgbuild direkt, ohne den Finder fernzusteuern."""
+    import dmgbuild
+    ziel.unlink(missing_ok=True)
+    dmgbuild.build_dmg(str(ziel), "Myzel", settings=dict(
+        files=[str(o / "Myzel.app"), (str(o / "LIESMICH.txt"), "Beim ersten Start.txt")], symlinks={"Programme": "/Applications"}, icon=str(o / "Myzel.app" / "Contents" / "Resources" / "myzel.icns"),
+        window_rect=((240, 180), (600, 400)), icon_size=112, text_size=13, icon_locations={"Myzel.app": (165, 130), "Programme": (435, 130), "Beim ersten Start.txt": (300, 290)}, format="ULFO"), detach_retries=30)
+
+
 def feinschliff(app):
     """Angaben, die PyInstaller nicht setzt: deutsche Systemdialoge und Zugriff der WebKit-Ansicht auf den eigenen Rechner. Danach neu versiegeln."""
     neu = {q.name: v for q in app.rglob("*") if q.is_file() and not q.is_symlink() and (v := verlangt(q)) and v > MACOS}
@@ -126,13 +138,27 @@ def feinschliff(app):
         raise SystemExit(f"Läuft nicht ab macOS {MACOS[0]}.{MACOS[1]}: {neu}")
     p = app / "Contents" / "Info.plist"
     d = plistlib.loads(p.read_bytes())
-    from myzel import __version__
     d.update(CFBundleShortVersionString=__version__, CFBundleVersion=__version__, CFBundleDevelopmentRegion="de", CFBundleLocalizations=["de"], NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
              LSMinimumSystemVersion=f"{MACOS[0]}.{MACOS[1]}",
-             LSApplicationCategoryType="public.app-category.graphics-design")
+             LSApplicationCategoryType="public.app-category.graphics-design", NSHumanReadableCopyright=URHEBER,
+             CFBundleDocumentTypes=[dict(CFBundleTypeName="STEP-Modell", CFBundleTypeRole="Viewer", LSHandlerRank="Alternate", LSItemContentTypes=["de.myzel.step"]),
+                                    dict(CFBundleTypeName="STL-Netz", CFBundleTypeRole="Viewer", LSHandlerRank="Alternate", LSItemContentTypes=["public.standard-tesselated-geometry-format"])],
+             UTImportedTypeDeclarations=[dict(UTTypeIdentifier="de.myzel.step", UTTypeDescription="STEP-Modell", UTTypeConformsTo=["public.data", "public.content"],
+                                              UTTypeTagSpecification={"public.filename-extension": ["step", "stp"]})])
     p.write_bytes(plistlib.dumps(d))
     subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+
+
+def windows_angaben(ordner):
+    """Was Windows unter Eigenschaften, Details zeigt."""
+    v = tuple(int(x) for x in (__version__ + ".0.0.0").split(".")[:4])
+    f = ordner / "version.txt"
+    f.write_text(f"""VSVersionInfo(ffi=FixedFileInfo(filevers={v}, prodvers={v}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[StringFileInfo([StringTable('040704B0', [StringStruct('CompanyName', 'Tristan Glas'), StringStruct('FileDescription', 'Myzel'), StringStruct('FileVersion', '{__version__}'),
+    StringStruct('InternalName', 'Myzel'), StringStruct('LegalCopyright', '{URHEBER}'), StringStruct('OriginalFilename', 'Myzel.exe'), StringStruct('ProductName', 'Myzel'), StringStruct('ProductVersion', '{__version__}')])]),
+    VarFileInfo([VarStruct('Translation', [1031, 1200])])])""", encoding="utf-8")
+    return f
 
 
 def main():
@@ -146,6 +172,8 @@ def main():
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", "Myzel", "--windowed", "--paths", str(REPO), "--icon", str(zeichen(bau)),
            "--distpath", str(dist), "--workpath", str(bau), "--specpath", str(bau), "--collect-submodules", "myzel", "--hidden-import", "pypardiso",
            "--copy-metadata", "trimesh", "--copy-metadata", "scikit-image"]
+    if WIN:
+        cmd += ["--version-file", str(windows_angaben(bau))]
     for q, z in dazu:
         cmd += ["--add-data", f"{q}{trenner}{z}"]
     for q in kerne():
@@ -170,7 +198,8 @@ def main():
         o.mkdir()
         subprocess.run(["ditto", str(inhalt), str(o / "Myzel.app")], check=True)
         shutil.copy(liesmich, o)
-        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(o), str(zipdatei)], check=True)
+        zipdatei = dist / f"{name}.dmg"
+        dmg(o, zipdatei)
     else:
         shutil.copy(liesmich, inhalt)
         if WIN:

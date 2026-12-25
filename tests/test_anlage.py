@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Lager und Lasten an Flächen des Bauraums, Kopplung kinematisch oder verteilt."""
 import json
 

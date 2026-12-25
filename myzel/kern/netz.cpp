@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, (c) 2026
 // Oberflaechennetze: gleichmaessig neu vernetzen (teilen, zusammenziehen, kippen, entspannen) und Durchdringungen finden.
 // Nur geschlossene, orientierte Dreiecksnetze. Halbkanten h = 3 t + i laufen von F[h] nach F[next(h)].
 #include "kern.h"

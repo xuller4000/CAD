@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Bindet den C++-Kern über ctypes an und baut ihn beim ersten Aufruf, falls ein Compiler da ist."""
 import ctypes as ct
 import os

@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, (c) 2026
 #pragma once
 #include <cstdint>
 #include <functional>

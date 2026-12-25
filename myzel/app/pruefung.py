@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Eingaben prüfen, bevor gerechnet wird. Jede Meldung sagt, was fehlt und in welchem Schritt."""
 import numpy as np
 

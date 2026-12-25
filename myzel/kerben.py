@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Kerbwachstum nach dem Vorbild der Bäume (CAO nach Mattheck), mit CalculiX als Messgerät.
 
 Ein C3D10-Netz misst die Spannung an der Oberfläche. Wo sie über dem Ziel liegt, wächst Material nach, an kalten

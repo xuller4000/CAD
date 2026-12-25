@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Aufgabe = Bauraum + Anschlüsse + Lasten, gelesen aus einer JSON-Datei.
 
 Alle Angaben der JSON stehen im KOS der Bauraum-Datei. Gerechnet wird im lokalen KOS

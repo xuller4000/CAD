@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Myzelwachstum: Hyphen keimen an den Anschlüssen, das Geflecht wird nach Beanspruchung dicker oder stirbt ab."""
 import time
 

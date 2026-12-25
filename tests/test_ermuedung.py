@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Ermüdungsnachweis gegen Handrechnung und gedruckte Beispielwerte."""
 import numpy as np
 import pytest

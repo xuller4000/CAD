@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Bilder vom Wachsen: jede gezeigte Form trägt je Punkt, wie weit die Fläche seit dem vorigen Bild gewandert ist, dazu die Haut dessen, was ganz wegfiel."""
 import base64
 import gzip

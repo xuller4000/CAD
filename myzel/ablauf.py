@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Ein Aufruf für alles: Einstellungen aus Bauteilgröße, Grenzspannung und Gründlichkeit ableiten, rechnen, nachweisen, ausgeben."""
 import json
 import shutil

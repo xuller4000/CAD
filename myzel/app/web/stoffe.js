@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, © 2026
 // Werkstoffdatenbank: links alle Werkstoffe nach Gruppen, rechts das Datenblatt oder die Eingabe.
 // Ein Projekt behält die Zahlen, mit denen es angelegt wurde. Erst „Für dieses Projekt nehmen“ schreibt sie um.
 import { el, glatt, haken, kreuz, lies, lupe, merkeFeld, mit, pfeil, plus, teil, zahl, zeile, zurueck } from './teile.js';

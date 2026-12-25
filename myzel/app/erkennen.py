@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Bauraum einlesen und seine Bohrungen finden: runde Löcher, Langlöcher, offene Nuten."""
 import numpy as np
 

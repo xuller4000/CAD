@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, © 2026
 // Kosten: was ein Stück kostet, woraus sich der Preis zusammensetzt, und ab welcher Stückzahl sich ein anderes Verfahren lohnt.
 // Gerechnet wird in kosten.py. Die Angaben liegen im Projekt neben der Aufgabe, ein fertiges Ergebnis veraltet davon nicht.
 import { abweichung } from './stoffe.js';

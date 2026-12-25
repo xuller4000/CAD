@@ -36,7 +36,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 | Ermüdung | `ermuedung.py` | Ertragbarer Ausschlag je Knoten, angelehnt an den örtlichen FKM-Nachweis. Geht als umgerechnete Spannung in Formen und Umlagern ein |
 | Knicken | `knicken.py` | Lineare Beulrechnung am selben Netz. Der kleinste Faktor formt mit, sobald er unter die Vorgabe rutscht |
 | Fertigung | `fertigung.py` | Formzwang je Verfahren (Hinterschnitte füllen, Schräge, Gusskehlen, Mindestwand) und die Prüfung am fertigen Körper |
-| Kosten | `kosten.py` | Merkmale am fertigen Netz messen, Posten je Verfahren mit Spanne, Kurven über der Stückzahl, Kostenblatt. Alle Sätze mit Quelle oder als Annahme gekennzeichnet |
+| Kosten | `kosten.py` | Merkmale am fertigen Netz messen, Posten je Verfahren mit Spanne, Kurven über der Stückzahl, Kostenblatt. Jeder Posten mit Quelle oder als Annahme gekennzeichnet |
 
 `ablauf.py` ruft das alles auf und leitet die Einstellungen aus Bauraumgröße, zulässiger Spannung und Stufe ab. Sehr kleine und sehr große Teile rechnet es auf Normalgröße umskaliert.
 
@@ -46,7 +46,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 
 ## Fertiges Programm bauen
 
-`pip install -r paket/requirements.txt` und `python paket/bauen.py` legen ein ZIP für das eigene System nach `dist/`. Auf GitHub baut `.github/workflows/pakete.yml` Windows, macOS (Apple Silicon und Intel) und Linux und lässt jedes fertige Programm einmal komplett rechnen.
+`pip install -r paket/requirements.txt` und `python paket/bauen.py` legen das Paket für das eigene System nach `dist/`, am Mac als DMG. Auf GitHub baut `.github/workflows/pakete.yml` Windows, macOS (Apple Silicon und Intel) und Linux und lässt jedes fertige Programm einmal komplett rechnen.
 
 ## Aufgabe beschreiben
 

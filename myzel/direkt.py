@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Schneller Nachweislöser: dieselben C3D10-Elemente und Randbedingungen wie CalculiX, aber eine Zerlegung für alle Lastfälle.
 
 Bohrungen und Lastflächen hängen starr oder über eine elastische Schicht (Lagerring) an ihrem Bezugspunkt. Starre Knoten bleiben

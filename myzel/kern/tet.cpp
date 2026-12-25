@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, (c) 2026
 // Quadratische Tetraeder (C3D10, 4 Integrationspunkte): Steifigkeit als CSR (oberes Dreieck) und Knotenspannungen.
 #include "kern.h"
 #include <atomic>

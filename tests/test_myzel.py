@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Prüft die Bausteine gegen bekannte Lösungen. Laufzeit unter einer Minute."""
 from pathlib import Path
 

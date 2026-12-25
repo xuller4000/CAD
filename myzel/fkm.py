@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Statischer Festigkeitsnachweis mit örtlichen Spannungen nach dem Ablauf der FKM-Richtlinie (nichtgeschweißt, Raumtemperatur).
 
 Je Knoten und Lastfall: Hauptspannungen -> gemischte Vergleichsspannung sigma_v -> Mehrachsigkeit h -> ertragbare Dehnung -> plastische Stützzahl n_pl

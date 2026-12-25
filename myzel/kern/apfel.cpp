@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, (c) 2026
 // Direktloeser auf dem Mac: Cholesky-Zerlegung aus Apples Accelerate, laeuft auf Apple- und Intel-Chips ohne Zusatzpaket.
 #include "kern.h"
 #ifdef __APPLE__

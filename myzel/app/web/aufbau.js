@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, © 2026
 // Aufbau Schritt für Schritt: zeigt live, wo Material dazukommt und wegfällt, und spielt die Schritte später wieder ab.
 import { Ansicht } from './ansicht.js';
 

@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Eigenständige HTML-Datei mit drehbarem 3D-Modell, Spannungsfarben und den Nachweiszahlen. Läuft offline."""
 import base64
 import html
@@ -6,7 +7,7 @@ import json
 import numpy as np
 
 VORLAGE = """<!DOCTYPE html>
-<html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="de"><meta charset="utf-8"><meta name="generator" content="Myzel, © 2026 Tristan Glas"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__NAME__</title>
 <style>
 :root{color-scheme:light dark;--g:radial-gradient(120% 90% at 60% 20%,#f8f9fb,#e6e8ed);--t:#1d1d1f;--l:#66686e;--k:#f6f7fac4;--s:0 0 0 .5px #0000001a,0 12px 34px #1c26401f;--r:#0000001a;--b:#0d479d}

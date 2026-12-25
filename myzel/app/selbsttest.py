@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """python -m myzel selbsttest [ordner]: prüft auf diesem Rechner Kern, Löser, Server und einen ganzen Rechenlauf wie aus der Oberfläche."""
 import gzip
 import json
@@ -13,6 +14,8 @@ from pathlib import Path
 
 def main(args=()):
     try:
+        if args:
+            Path(args[0]).mkdir(parents=True, exist_ok=True)
         return _pruefe(args)
     except BaseException:
         import traceback

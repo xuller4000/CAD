@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Örtliche Spannungsspitzen senken: Formgradient statt Faustregel.
 
 "Heiß heißt wachsen" versagt, wo die Spitze am Rand des Bauraums sitzt oder die Umgebung zu steif ist. Hier liefert ein

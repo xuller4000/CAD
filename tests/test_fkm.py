@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Statischer FKM-Nachweis und Stützwirkung gegen Zahlen, die von Hand oder in einem unabhängigen Nachweis gerechnet sind."""
 from types import SimpleNamespace
 

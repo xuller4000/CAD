@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, © 2026
 // Kleine Helfer, die mehrere Teile der Oberfläche brauchen
 
 // el('div.klasse', {onclick, ...}, kinder...)

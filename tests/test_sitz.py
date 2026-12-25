@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Elastische Sitze, Netzbauer und Durchdringungsprüfung."""
 import shutil
 from types import SimpleNamespace

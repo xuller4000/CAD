@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Formzwang und Prüfungen der Fertigungsverfahren an Körpern, deren Antwort feststeht."""
 import json
 

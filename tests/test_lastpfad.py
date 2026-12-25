@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Kein Glättungsschritt darf einen tragenden Strang kosten."""
 from pathlib import Path
 

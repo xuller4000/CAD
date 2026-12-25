@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Mehrkernige Bausteine mit den Namen und Ergebnissen von scipy.ndimage."""
 import ctypes as ct
 

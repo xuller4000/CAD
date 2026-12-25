@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Dreiecksnetze: neu vernetzen und Durchdringungen suchen (C++-Teil in netz.cpp)."""
 import ctypes as ct
 

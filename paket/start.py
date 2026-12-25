@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Einstieg des fertigen Programms."""
 import multiprocessing
 import sys

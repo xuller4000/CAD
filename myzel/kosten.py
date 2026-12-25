@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Was kostet das Teil? Stückkosten je Fertigungsverfahren in Abhängigkeit von der Stückzahl, Posten für Posten.
 
 merkmale() misst am fertigen Netz, was Geld kostet: Masse, Oberfläche, Hinterschnitte je Achse, dickste Stelle, Erreichbarkeit, Anschlussflächen.

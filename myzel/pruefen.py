@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Strangprüfung: jeder Strang wird einzeln gekappt und das Bauteil neu gerechnet.
 
 Maßstab: In einem gleichmäßig beanspruchten Bauteil kostet 1 % weniger Masse 1 % mehr Nachgiebigkeit.

@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Anlageflächen: Lager oder Last an einer Fläche des Bauraums statt an einer Bohrung, ganz oder nur in einem Kreis um einen Punkt.
 
 In der Aufgabe: form "flaeche", mitte = Punkt auf der Fläche, achse = Normale nach außen, radius = Kreis um den Punkt oder None = ganze Fläche.

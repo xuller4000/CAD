@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, (c) 2026
 // Myzel-Kern: duennbesetzter, matrixfreier 3D-FEM-Loeser (Hexaeder, float-Mehrgitter in double-CG).
 // Es werden nur Zellen mit Material gespeichert und gerechnet. Keine Abhaengigkeiten ausser der C++-Stdlib.
 #include <algorithm>

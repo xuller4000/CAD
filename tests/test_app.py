@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Oberfläche: Bohrungserkennung, Eingabeprüfung, Server, Maßstab."""
 import base64
 import copy
@@ -512,11 +513,41 @@ def test_werte_des_verfahrens_und_titelleiste(dienst):
     assert json.loads(dienst("api/start")[1])["mac"] is False
     f = dienst.server.fenster = _Scheinfenster()
     f.kopf, f.tipps, f.stellen = True, 0, None
-    f.belegt, f.tippe = lambda b: setattr(f, "stellen", b), lambda: setattr(f, "tipps", f.tipps + 1)
+    f.belegt, f.tippe = lambda belegt, menue=None: setattr(f, "stellen", belegt), lambda: setattr(f, "tipps", f.tipps + 1)
     assert json.loads(dienst("api/start")[1])["mac"] is True
     dienst("api/kopf", dict(belegt=[[10, 200], [300, 420.5]]))
     dienst("api/haptik", {})
     assert f.stellen == [[10, 200], [300, 420.5]] and f.tipps == 1
+
+
+def test_datei_aus_dem_finder(dienst, tmp_path):
+    """Was der Finder bringt, wird genau einmal ein Projekt. Fremde Dateien nicht."""
+    assert json.loads(dienst("api/gebracht", {})[1]) == {}
+    f = dienst.server.fenster = _Scheinfenster()
+    f.gebracht = str(ORDNER / "kragarm_bauraum.stl")
+    d = json.loads(dienst("api/gebracht", {})[1])
+    assert d["name"].startswith("kragarm_bauraum") and f.gebracht is None and json.loads(dienst("api/gebracht", {})[1]) == {}
+    f.gebracht = str(tmp_path / "geheim.txt")
+    assert dienst("api/gebracht", {})[0] == 400
+
+
+def test_menueleiste():
+    """Jeder Punkt hat eine eigene Taste und eine Aktion, die die Seite kennt, und ist nur wählbar, wenn er etwas bewirkt."""
+    from myzel.app import menue
+    P = [q for _, punkte in menue.MENUE for q in punkte if q[0]]
+    tasten = [t for _, t, _ in P if t]
+    assert len(tasten) == len(set(tasten))
+    js = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
+    tun = js.split("const tun = {")[1].split("\n")[0]
+    for _, _, a in P:
+        if a.startswith("seite:"):
+            assert f"['{a[6:]}', " in js.split("const SCHRITTE = ")[1].split("\n")[0]
+        elif not menue.systemsache(a) and a not in ("dienste", "finder"):
+            assert f"{a}:" in tun or f"{a}," in tun, a
+    leer, offen = dict(projekt=False), dict(projekt=True, seite="lasten")
+    assert menue.geht("oeffnen", leer) and not menue.geht("rechnen", leer) and not menue.geht("oeffnen", None) and not menue.geht("oeffnen", dict(leer, dialog=True))
+    assert menue.geht("rechnen", offen) and menue.geht("seite:kosten", offen) and not menue.geht("seite:ergebnis", offen) and not menue.geht("sichern", offen) and menue.geht("sichern", dict(offen, ergebnis=True))
+    assert menue.geht("stopp", dict(offen, rechnet=True)) and not menue.geht("rechnen", dict(offen, rechnet=True)) and not menue.geht("stopp", offen)
 
 
 def test_voller_bauraum_zeigt_unmoegliche_lasten(tmp_path):

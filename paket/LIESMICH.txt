@@ -4,7 +4,7 @@ Myzel
 Starten
   Windows: ZIP entpacken (Rechtsklick, "Alle extrahieren"), dann Myzel.exe im Ordner doppelklicken.
            Meldet sich "Der Computer wurde durch Windows geschützt": Weitere Informationen, Trotzdem ausführen.
-  macOS:   ab Version 12.3. ZIP doppelklicken, Myzel.app in den Ordner Programme ziehen und öffnen.
+  macOS:   ab Version 12.3. DMG doppelklicken, Myzel auf den Ordner Programme ziehen und von dort öffnen.
            Beim ersten Mal meldet macOS, es könne nicht prüfen, ob Myzel frei von Schadsoftware ist. Das kommt bei jedem
            Programm ohne gekaufte Signatur. "Fertig" klicken, nicht "In den Papierkorb legen". Dann Systemeinstellungen,
            Datenschutz & Sicherheit, ganz unten "Dennoch öffnen". Der Knopf ist nach dem Startversuch etwa eine Stunde da.
@@ -14,12 +14,17 @@ Myzel öffnet sich unter Windows und macOS als eigenes Programmfenster, unter Li
 Fehlt unter Windows die WebView2-Laufzeit von Microsoft (bei Windows 11 dabei), nimmt Myzel ebenfalls den Browser.
 Gerechnet wird nur auf diesem Rechner, es geht nichts ins Internet.
 
+Am Mac gibt es alles auch in der Menüleiste, die Seiten mit Befehl 1 bis 8, Berechnen mit Befehl R.
+STEP- und STL-Dateien lassen sich auf das Symbol im Dock ziehen oder mit Rechtsklick, Öffnen mit, Myzel laden.
+
 Projekte und Ergebnisse liegen im Benutzerordner unter "Myzel", eigene Werkstoffe dort in werkstoffe.json.
 Fenster zu heißt Programm aus. Läuft noch eine Rechnung, fragt Myzel vorher nach.
 Im Browser gilt: Reiter zu, und Myzel beendet sich nach etwa drei Minuten. Eine laufende Rechnung rechnet vorher fertig.
 
 Rechnen ohne Oberfläche:  Myzel aufgabe.json -o ergebnis --stufe standard
 Alles prüfen:             Myzel selbsttest ordner    (Protokoll in ordner/selbsttest.log)
+
+Myzel: © 2026 Tristan Glas
 
 Enthaltene Fremdsoftware (Auszug)
   TetGen (AGPL 3), OpenCASCADE (LGPL 2.1 mit Ausnahme), Intel MKL (Intel Simplified Software License, nicht auf Macs),

@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Ermüdung: örtlicher Nachweis nach dem Ablauf der FKM-Richtlinie (nichtgeschweißt, Normalspannungen, konstante Amplitude je Lastfall).
 
 Jeder Lastfall trägt sein Lastverhältnis R = Unterlast / Oberlast (1 = ruhend, 0 = schwellend, -1 = wechselnd) und seine Schwingspielzahl.

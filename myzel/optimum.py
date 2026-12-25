@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Hauptstufe: leichteste Form unter Spannungsgrenze, mit exakten Gradienten (adjungiertes Verfahren) und MMA.
 
 Phase 1 minimiert die Nachgiebigkeit bei fester Masse, Phase 2 die Masse bei begrenzter Spannung.

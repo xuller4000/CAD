@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Knicken: Euler-Stab, Ableitung gegen Differenzenquotient, Gegenprobe mit CalculiX."""
 import shutil
 from types import SimpleNamespace

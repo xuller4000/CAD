@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, © 2026
 // Koordinatensysteme für Lasten. Gespeichert wird jede Kraft in den Achsen des Bauraums, ein System rechnet nur beim Eintragen um.
 // Ein System ist { name, aus, winkel, basis, achsen }: basis kommt aus der Vorlage (Bohrung, Fläche, Linie), achsen sind nach dem Drehen die drei Einheitsvektoren
 export const BAURAUM = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];

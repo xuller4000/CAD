@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Dickenwachstum der Myzelhaut: die Oberfläche wandert mit der Beanspruchung (wie Holz oder Knochen).
 
 Wo die Spannung an der Oberfläche über dem Zielwert liegt, lagert sich Material an, darunter wird abgetragen.

@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Knicken und Beulen: lineare Stabilitätsrechnung auf demselben Tetraedernetz wie der Spannungsnachweis.
 
 Gesucht ist das Vielfache der Last, bei dem die Form ausweicht: (K + lambda Kg) phi = 0, Kg = geometrische Steifigkeit unter der

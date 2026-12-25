@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Kostenmodell: gegen veröffentlichte Beispielrechnungen und Preise geeicht, und in sich stimmig."""
 import json
 import math

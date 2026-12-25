@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Glätte: runde Ecken der Auflagen, Kehlradius aus den Patches, Wellen aus den Strängen."""
 import numpy as np
 

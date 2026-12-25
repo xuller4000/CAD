@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Vom Gitterergebnis zur glatten Endform: vereinfachen, straken, dimensionieren, Kerben ausheilen, CAD und Nachweis."""
 import json
 import time

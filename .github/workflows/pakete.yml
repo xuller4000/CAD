@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 name: Pakete
 # Baut das fertige Programm für Windows, macOS und Linux, lässt es auf jedem System einmal komplett rechnen und alle Tests laufen.
 # Ein Durchgang kostet nach GitHub-Preisliste rund 2 $. Darum startet er nur, wenn die Versionsnummer in myzel/__init__.py steigt oder sich der Paketbau ändert.
@@ -20,10 +21,10 @@ jobs:
       matrix:
         # Das Intel-Paket entsteht auf einem Apple-Rechner im Intel-Modus (Rosetta): echte Intel-Macs sind bei GitHub oft stundenlang nicht zu bekommen
         include:
-          - { os: windows-latest, name: Myzel-Windows-x64, start: Myzel/Myzel.exe }
-          - { os: macos-15, name: Myzel-macOS-AppleSilicon, start: Myzel-macOS-AppleSilicon/Myzel.app/Contents/MacOS/Myzel }
-          - { os: macos-15, arch: x64, shell: 'arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}', name: Myzel-macOS-Intel, start: Myzel-macOS-Intel/Myzel.app/Contents/MacOS/Myzel }
-          - { os: ubuntu-22.04, name: Myzel-Linux-x64, start: Myzel/Myzel }
+          - { os: windows-latest, name: Myzel-Windows-x64, datei: Myzel-Windows-x64.zip, start: Myzel/Myzel.exe }
+          - { os: macos-15, name: Myzel-macOS-AppleSilicon, datei: Myzel-macOS-AppleSilicon.dmg, start: Myzel.app/Contents/MacOS/Myzel }
+          - { os: macos-15, arch: x64, shell: 'arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}', name: Myzel-macOS-Intel, datei: Myzel-macOS-Intel.dmg, start: Myzel.app/Contents/MacOS/Myzel }
+          - { os: ubuntu-22.04, name: Myzel-Linux-x64, datei: Myzel-Linux-x64.zip, start: Myzel/Myzel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -46,7 +47,13 @@ jobs:
           mkdir "$RUNNER_TEMP/Aus gepackt"
           cd "$RUNNER_TEMP/Aus gepackt"
           if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Expand-Archive '$(cygpath -w "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip")' ."
-          elif [ "$RUNNER_OS" = macOS ]; then ditto -x -k "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip" .
+          elif [ "$RUNNER_OS" = macOS ]; then 
+            hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/bild" "$GITHUB_WORKSPACE/dist/${{ matrix.datei }}"
+            ls -la "$RUNNER_TEMP/bild"
+            [ "$(readlink "$RUNNER_TEMP/bild/Programme")" = /Applications ]
+            ditto "$RUNNER_TEMP/bild/Myzel.app" Myzel.app
+            hdiutil detach "$RUNNER_TEMP/bild" || (sleep 5; hdiutil detach -force "$RUNNER_TEMP/bild")
+            codesign --verify --deep --strict Myzel.app
           else unzip -q "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip"; fi
           ls
       - name: Fertiges Programm komplett rechnen lassen
@@ -76,7 +83,7 @@ jobs:
           retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
-          path: dist/${{ matrix.name }}.zip
+          path: dist/${{ matrix.datei }}
           archive: false
           retention-days: 90
   veroeffentlichen:
@@ -92,6 +99,6 @@ jobs:
           pattern: Myzel-*
           path: pakete
           skip-decompress: true
-      - run: gh release create "$GITHUB_REF_NAME" $(find pakete -name '*.zip') --repo "$GITHUB_REPOSITORY" --title "Myzel ${GITHUB_REF_NAME#v}" --notes-file /dev/stdin <<< "ZIP für das eigene System laden, entpacken, starten. Anleitung in LIESMICH.txt."
+      - run: gh release create "$GITHUB_REF_NAME" $(find pakete -name 'Myzel-*' -type f) --repo "$GITHUB_REPOSITORY" --title "Myzel ${GITHUB_REF_NAME#v}" --notes-file /dev/stdin <<< "Paket für das eigene System laden und öffnen. Anleitung in LIESMICH.txt."
         env:
           GH_TOKEN: ${{ github.token }}

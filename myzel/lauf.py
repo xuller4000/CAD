@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Der ganze Ablauf: Nährboden -> Keimung -> Anpassung -> Haut + Strangprüfung -> Feinschritt -> Feld in Endauflösung."""
 import time
 

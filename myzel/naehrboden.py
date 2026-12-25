@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Nährboden: die global optimale Materialverteilung (Steifigkeit proportional zur Dichte, konvexes Problem).
 
 Es gibt nur ein Optimum, also kein Hängenbleiben. Die Dichte sagt dem Myzel, wo sich Material lohnt.

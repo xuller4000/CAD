@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Werkstoffdatenbank: die mitgelieferten Einträge und darüber die eigenen aus dem Arbeitsordner.
 
 Eigene Einträge liegen in werkstoffe.json neben den Projekten. Trägt einer den Namen eines mitgelieferten, ersetzt er ihn, zurücksetzen heißt ihn löschen.
