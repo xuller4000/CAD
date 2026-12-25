@@ -51,7 +51,7 @@ def _pruefe(args):
             raise SystemExit("FEHLER: Server lässt fremde Anfragen durch")
         except urllib.error.HTTPError as e:
             assert e.code == 403
-        for f in ("", "app.js", "ansicht.js", "aufbau.js", "stoffe.js", "teile.js", "app.css", "zeichen.svg"):
+        for f in ("", "app.js", "ansicht.js", "aufbau.js", "kos.js", "stoffe.js", "teile.js", "app.css", "zeichen.svg"):
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(basis + f, timeout=20) as a:
                 assert len(a.read()) > 300, f
         d = hol("beispiel", {})

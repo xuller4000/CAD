@@ -175,16 +175,20 @@ def test_gedrehtes_kos_und_massstab(tmp_path):
 
 
 def test_verteilt_zieht_gleichmaessig(tmp_path):
-    """Zugstab: Verteilt angekoppelt bleibt die Spannung bis zur Lastfläche F/A, kinematisch behindert die Kopplung dort die Querdehnung."""
+    """Zugstab: Verteilt angekoppelt ist die Zugspannung mitten in der Lastfläche F/A, kinematisch trägt der Rand mehr und die Mitte weniger.
+    Der höchste Knoten taugt nicht als Maß, er sitzt an einer Ecke und hängt am Netz."""
     werte = {}
     for art in ("verteilt", "starr"):
         auf = aufgabe(tmp_path, kopplung=art)
         X, T, satz, vol, rk = netz(auf)
-        assert 320 < direkt.knotenflaeche(X, T, satz["Stirn"]).sum() < 401    # die Kanten sind im Gitter gerundet
+        A = direkt.knotenflaeche(X, T, satz["Stirn"]).sum()
+        assert 320 < A < 401    # die Kanten sind im Gitter gerundet
         s, u, _ = direkt.loese(X, T, satz, auf, auf.lasten)[0]
-        werte[art] = np.ptp(mises(s)[satz["Stirn"]]), u
+        n = satz["Stirn"]
+        q = np.abs(X[n] - X[n].mean(0))
+        werte[art] = s[n][(q < 8).all(1), 0].mean() / (5000 / A), u
         assert u[0] == pytest.approx(5000 * 60 / 400 / 210000, rel=0.04)
-    assert werte["verteilt"][0] < 0.5 * werte["starr"][0]
+    assert werte["verteilt"][0] == pytest.approx(1, abs=0.06) and werte["starr"][0] < 0.85, werte
     assert werte["verteilt"][1][0] > werte["starr"][1][0]
 
 
