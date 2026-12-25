@@ -224,7 +224,7 @@ class Fenster:
         try:
             menue.merke_groesse(self.w.native)
             self.menue = menue.baue(self._gewaehlt, lambda: dict(self.stand, dialog=True) if self.stand and self.dialog.locked() else self.stand)
-            leiste = self.menue[1]                              # pywebview setzt gleich nach dem Zeigen seine eigene, danach kommt diese wieder dran
+            leiste = self.menue[1]                              # pywebview setzt gleich nach dem Zeigen seine eigene, danach kommt diese dran
             _haupt(lambda: self._leiste(leiste))
         except Exception as e:
             print(f"Menüleiste: {type(e).__name__}: {e}", file=sys.stderr)

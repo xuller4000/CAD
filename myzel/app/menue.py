@@ -37,9 +37,8 @@ def geht(aktion, stand):
 
 
 def baue(tu, stand):
-    """Setzt die Menüleiste. tu(aktion) führt einen Punkt aus, stand() sagt, was gerade offen ist. Rückgabe festhalten, das Menü selbst tut es nicht."""
+    """Baut die Menüleiste, eingesetzt wird sie erst nach dem Start: pywebview leert vorher die, die gerade gilt. tu(aktion) führt einen Punkt aus, stand() sagt, was gerade offen ist. Rückgabe festhalten, das Menü selbst tut es nicht."""
     import AppKit
-    import objc
 
     class MyzelMenue(AppKit.NSObject):
         def waehle_(self, punkt):
@@ -77,8 +76,7 @@ def baue(tu, stand):
             app.setWindowsMenu_(m)
         elif titel == "Hilfe":                                  # macOS setzt sein Suchfeld für alle Menüs hinein
             app.setHelpMenu_(m)
-    app.setMainMenu_(leiste)
-    return ziel, leiste, objc
+    return ziel, leiste
 
 
 def nimm_dateien(tu):

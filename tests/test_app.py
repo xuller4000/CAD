@@ -550,6 +550,26 @@ def test_menueleiste():
     assert menue.geht("stopp", dict(offen, rechnet=True)) and not menue.geht("rechnen", dict(offen, rechnet=True)) and not menue.geht("stopp", offen)
 
 
+def test_menueleiste_nicht_zu_frueh(monkeypatch):
+    """pywebview leert beim Start die geltende Menüleiste. Myzel darf seine darum beim Bauen noch nicht einsetzen."""
+    from unittest.mock import MagicMock
+    from myzel.app import menue
+
+    class Objekt:
+        alloc = classmethod(lambda c: c())
+        init = lambda s: s  # noqa: E731
+    k = MagicMock(NSObject=Objekt, **{f"NSEventModifierFlag{n}": 1 << i for i, n in enumerate(("Command", "Control", "Option", "Shift"))})
+    monkeypatch.setitem(sys.modules, "AppKit", k)
+    gewaehlt = []
+    ziel, _ = menue.baue(gewaehlt.append, lambda: dict(projekt=True, seite="lasten"))
+    assert not k.NSApp().setMainMenu_.called and k.NSApp().setHelpMenu_.called
+    punkt = MagicMock()
+    punkt.representedObject.return_value = "seite:lasten"
+    ziel.waehle_(punkt)
+    assert gewaehlt == ["seite:lasten"] and ziel.validateMenuItem_(punkt)
+    punkt.setState_.assert_called_with(1)
+
+
 def test_voller_bauraum_zeigt_unmoegliche_lasten(tmp_path):
     """Reicht der ganze Bauraum nicht, sagt Myzel das und nennt die Stelle."""
     from myzel import haut, kern
