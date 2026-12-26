@@ -535,9 +535,10 @@ def feinlegen(auf, z, grenze, netze, sitz=None, runden=8, melde=print, merken=No
             X.append(e.X)
             s.append(e.s)
         spitzen = [float(q.max()) for q in s]
+        j = int(np.argmax(spitzen))
         if beste is None or max(spitzen) < beste[1]:
             beste = g, max(spitzen)
-        melde(f"Feinprüfung {i + 1}: {e.masse:.3f} kg, Spitzen {' / '.join(f'{q:.0f}' for q in spitzen)} von {grenze:.0f} MPa auf {len(netze)} Netzen")
+        melde(f"Feinprüfung {i + 1}: {e.masse:.3f} kg, Spitzen {' / '.join(f'{q:.0f}' for q in spitzen)} von {grenze:.0f} MPa auf {len(netze)} Netzen, größte bei {np.round(X[j][s[j].argmax()]).astype(int).tolist()}")
         if merken:
             merken(g)
         if max(spitzen) <= grenze or i == runden - 1:
