@@ -120,6 +120,90 @@ def straken(f, o, h, staerke=3.0, breite=9.0, runden=2, kante=1.7, melde=None, b
     return g
 
 
+def mittellinien(innen, h, laenge=15.0):
+    """Die Achsen aller Stränge von Knoten zu Knoten, je ein Feld aus Gitterpunkten der Reihe nach. laenge: kürzere in mm fallen weg."""
+    from skimage.morphology import skeletonize
+    linie = skeletonize(innen) > 0
+    kugel = np.ones((3, 3, 3), np.int32)
+    knoten = linie & (ndimage.convolve(linie.astype(np.int32), kugel, mode="constant") > 3)
+    lab, _ = ndimage.label(linie & ~knoten, kugel)
+    wege = []
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        P = np.argwhere(lab[sl] == i)
+        if len(P) * h < 0.6 * laenge:
+            continue
+        nah = np.abs(P[:, None] - P[None]).max(2) == 1 if len(P) < 3000 else None
+        if nah is None:
+            continue
+        enden = np.nonzero(nah.sum(1) == 1)[0]
+        if len(enden) != 2:                                     # ein geschlossener Ring hat keine Enden
+            continue
+        reihe, war = [int(enden[0])], np.zeros(len(P), bool)
+        war[reihe[0]] = True
+        while True:
+            n = np.nonzero(nah[reihe[-1]] & ~war)[0]
+            if not len(n):
+                break
+            reihe.append(int(n[0]))
+            war[n] = True
+        Q = P[reihe] + [q.start for q in sl]
+        if np.linalg.norm(np.diff(Q, axis=0), axis=1).sum() * h > laenge:
+            wege.append(Q)
+    return wege
+
+
+def begradigen(f, o, h, welle=60.0, duenn=6.0, hoechstens=3.0, fest=None):
+    """Dünne Streben gerade ziehen. Eine wellige Strebe trägt ihre Kraft außermittig und biegt sich, straken() darf sie aber kaum anfassen, sonst
+    wird sie dünner. Hier wandert deshalb die Achse, nicht die Oberfläche: Jeder Querschnitt fährt als Ganzes mit und behält seine Form.
+
+    welle: kürzere Wellen verschwinden, längere Bögen bleiben. duenn: halbe Dicke, bis zu der eine Strebe als dünn gilt, dickere stehen fest.
+    hoechstens: größter Weg in mm. fest: Pflichtmaterial wie die Lagerringe, das bleibt stehen. Rückgabe: (Feld, mittlerer Weg der dünnen Streben in mm)."""
+    f = np.asarray(f, np.float32)
+    innen = f < 0
+    orte, wege = [], []
+    for Q in mittellinien(innen, h):
+        P, n = Q * float(h), len(Q)
+        # Das Skelett springt von Zelle zu Zelle. Der Schwerpunkt der Umgebung liegt genauer, sonst glättet man nur das Gitter
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        G = np.exp(-0.5 * ((s[:, None] - s[None]) / 2.0)**2)
+        P = (G / G.sum(1, keepdims=True)) @ P
+        halb = np.quantile(-f[tuple(Q.T)], 0.7)
+        if halb > duenn or n < 6:
+            continue
+        T = np.gradient(P, axis=0)
+        T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
+        schritt = s[-1] / (n - 1)
+        D = np.diff(np.eye(n), 2, axis=0) / schritt**2
+        # Die Enden sitzen im Knoten fest, und was dort schon dicker ist, bleibt ebenfalls stehen
+        w = 1 + 300 * np.clip((-f[tuple(Q.T)] / max(halb, 1e-3) - 1.25) / 0.5, 0, 1)
+        w[[0, -1]] = 1e4
+        if fest is not None:
+            w = np.where(fest[tuple(Q.T)] < 2, 1e4, w)
+        u = np.linalg.solve(np.diag(w) + (welle / (2 * np.pi))**4 * D.T @ D, w[:, None] * P) - P
+        u -= (u * T).sum(1, keepdims=True) * T
+        u *= np.minimum(1, hoechstens / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-9))
+        orte.append(P)
+        wege.append(u)
+    if not orte:
+        return f, 0.0
+    orte, wege = np.concatenate(orte), np.concatenate(wege)
+    mittel = float(np.linalg.norm(wege, axis=1).mean())
+    band = np.argwhere(f < hoechstens + 4 * h)
+    x = band * float(h)
+    baum = cKDTree(orte)
+    weg = np.zeros_like(x)
+    k = min(8, len(orte))
+    for _ in range(3):                                          # gesucht ist, woher der Punkt kommt, nicht wohin er geht
+        d, i = baum.query(x - weg, k=k, workers=-1)
+        g = np.exp(-0.5 * ((d - d[:, :1]) / 2.0)**2) * np.clip((3.0 * duenn - d) / duenn, 0, 1)
+        weg = (g[..., None] * wege[i]).sum(1) / np.maximum(np.exp(-0.5 * ((d - d[:, :1]) / 2.0)**2).sum(1), 1e-9)[:, None]
+    if fest is not None:
+        weg *= np.clip((fest[tuple(band.T)] - 1) / 4, 0, 1)[:, None]
+    neu = f.copy()
+    neu[tuple(band.T)] = ndimage.map_coordinates(f, ((x - weg) / h).T, order=1, mode="nearest")
+    return kern.abstand(neu, h), mittel
+
+
 def faeden_raus(f, h, r=2.0):
     """Alles unter 2r Dicke fällt weg, dazu lose Teile: nicht gießbar und nicht vernetzbar. Was dicker ist, behält seine Oberfläche.
     Gesucht wird darum die Mitte der dicken Stellen. Öffnen auf dem Gitter nähme einem 6 mm breiten Steg bei jedem Aufruf 12 bis 25 %."""

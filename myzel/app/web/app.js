@@ -152,7 +152,7 @@ function fasseZusammen() {
   for (const l of r) { const d = l.punkt.map((x, k) => x - a.punkt[k]), F = l.kraft, m = l.moment || [0, 0, 0]; [0, 1, 2].forEach(k => { const i = (k + 1) % 3, j = (k + 2) % 3; M[k] += m[k] + d[i] * F[j] - d[j] * F[i]; a.kraft[k] += F[k]; }); }
   a.moment = M; auf().lasten = [a]; weisen.set(a, 'anteile'); geaendert(true);
 }
-function neueLast() { const an = lastBohrungen().map(a => a.name); let i = 1; while (auf().lasten.some(l => l.name == `Lastfall ${i}`)) i++; auf().lasten.push({ name: `Lastfall ${i}`, punkt: mitteVon(an) || [0, 0, 0], auto: true, kraft: [0, 0, 0], moment: [0, 0, 0], an, gewicht: 1, nachweis: true }); koppeln(auf().lasten.at(-1)); }
+function neueLast() { delete S.P.nacheinander; const an = lastBohrungen().map(a => a.name); let i = 1; while (auf().lasten.some(l => l.name == `Lastfall ${i}`)) i++; auf().lasten.push({ name: `Lastfall ${i}`, punkt: mitteVon(an) || [0, 0, 0], auto: true, kraft: [0, 0, 0], moment: [0, 0, 0], an, gewicht: 1, nachweis: true }); koppeln(auf().lasten.at(-1)); }
 
 /* ---------- Speichern ---------- */
 let uhr, schreibt = Promise.resolve();
@@ -327,6 +327,7 @@ const SEITEN = {
       haupt && datei(haupt, 'STEP sichern', '.blau.breit.haupt'),
       el('div.gruppe', null, e.dateien.filter(f => f !== haupt).map(f => datei(f, [el('span', null, heisst(f)), herunter()], '')), el('button.zeile.wahl', { onclick: sicher(() => hol('ordner', {})) }, el('span', null, 'Ordner öffnen'), pfeil())),
       ft && klapp('fertigungspruefung', ['Fertigung', offen ? `${offen} offen` : 'erfüllt'], offen > 0, el('div.gruppe', null, ft.punkte.map(p => { const s = [p.soll && p.gut != null && `Vorgabe ${p.soll}.`, p.text].filter(Boolean); return el('div.zeile', null, zeichen(p.gut === false ? 'offen' : p.gut ? 'gut' : 'ohne'), el('span', { style: 'flex:1;min-width:0' }, p.gut === false ? [p.titel, el('small', null, s.join(' '))] : mit(p.titel, ...s)), el('b', null, p.wert)); })), offen > 0 && ft.marken.length > 0 && el('p.klein', null, '„Fertigung“ unter dem Bild zeigt die Stellen.')),
+      e.ringe?.length > 0 && !e.veraltet && klapp('ringe', ['Noch leichter', `bis ${gewicht(e.ringe.reduce((s, r) => s + r.spart, 0))}`], false, el('div.gruppe', null, e.ringe.map(r => { const a = auf().anschluesse.find(a => a.name == r.name); return a && el('div.zeile', null, el('span', { style: 'flex:1;min-width:0' }, mit(`${r.name} kürzen`, `Der Ring wiegt ${gewicht(r.masse)} und trägt höchstens ${zahl(r.spannung, 0)} MPa. Kürzen geht nur, wenn dein Lager mit ${zahl(r.kurz, 0)} mm auskommt.`), el('small', null, `${zahl(r.laenge, 0)} auf ${zahl(r.kurz, 0)} mm, spart bis ${gewicht(r.spart)}`)), el('button.textknopf', { onclick: () => { const alt = a.laenge; a.laenge = r.kurz; geaendert(true); melde(`${r.name} ist jetzt ${zahl(r.kurz, 0)} mm lang. Zum Übernehmen neu berechnen.`, { text: 'Rückgängig', tu: () => { a.laenge = alt; geaendert(true); } }); } }, 'Kürzen')); }))),
       klapp('nachweis', 'Nachweis', false, el('div.gruppe', null, zeile('Höchste Spannung', el('b', null, `${genau(mises)} MPa`)), zeile('Verschiebung', el('b', null, `${fest(n.u, n.u < .1 ? 4 : 2)} mm`)), zeile(mit('99 % liegen unter', 'Spitzen an einzelnen Knoten zählen hier nicht mit.'), wert(n.p99)), e.nachweis.map(x => zeile(`Netz ${zahl(x.netz, 1)} mm`, wert(x.max))), e.feinnetz && zeile(mit('Netzkontrolle', `Viel feineres Netz mit ${zahl(e.feinnetz.netz, 1)} mm. Die Spitze ändert sich um ${zahl(100 * e.feinnetz.aenderung, 1)} %.`), wert(e.feinnetz.max)), e.gegenprobe && zeile(mit('CalculiX', 'Gegenprobe mit einem unabhängigen Programm.'), wert(e.gegenprobe.max)), e.flaeche?.kehle && zeile('Kleinster Kehlradius', el('b', null, `${zahl(e.flaeche.kehle, 1)} mm`)), zeile('Lagersitz', el('b', null, e.sitz == 'starr' ? 'starr' : 'elastisch')),
         e.fkm && zeile(mit('FKM-Kennwerte', fkmSatz(e.fkm), e.fkm.wand && `Dickste Stelle ${zahl(e.fkm.wand, 1)} mm.`), el('b', null, `Sicherheit ${zahl(e.fkm.j_ges, 2)}`)), ermuedungText(n), zeile('Rechenzeit', el('b', null, dauer(e.dauer))))),
       n.faelle?.length > 1 && klapp('faelle', ['Lastfälle', String(n.faelle.length)], false, el('div.gruppe', null, n.faelle.map((f, i) => el('div.zeile', null, el('span', null, f.name || `Lastfall ${i + 1}`, el('small', null, [`${fest(f.u, 2)} mm`, f.fkm != null && `FKM ${zahl(100 * f.fkm, 0)} %`, f.nutzung > 0 && `Ermüdung ${zahl(100 * f.nutzung, 0)} %`, f.knickfaktor && `Knicken ${zahl(f.knickfaktor, 1)}-fach`].filter(Boolean).join(', '))), el('b', null, `${zahl(f.mises ?? f.max, 0)} MPa`)))))];
@@ -387,7 +388,18 @@ function laufseite() {
     el('div.gruppe', { id: 'stand', hidden: !B.liste.length }, zeile('Masse jetzt', el('b', { id: 'masse' }, masse()))), klapp('protokoll', 'Protokoll', false, el('pre', { id: 'text' }, L.text.slice(-300).join('\n'))), el('button.knopf.rot.breit', { style: 'margin-top:14px', onclick: sicher(() => hol('stopp', {})) }, 'Abbrechen')];
 }
 const masse = () => { const b = B.liste.at(-1); return b ? gewicht(b.masse / 1000) : ''; };
-const starten = sicher(async () => { await speichern(); if (fehler().length) return geh('rechnen'); await hol('rechnen', {}); S.ergebnis = null; verfolge(); geh('rechnen'); });
+// Eine Frage mit zwei Antworten. Liefert den Wert der gedrückten Antwort, beim Schließen null
+const frage = (titel, text, antworten) => new Promise(fertig => {
+  const zu = w => { k.classList.add('geht'); setTimeout(() => { k.close(); k.remove(); }, 170); fertig(w); };
+  const k = el('dialog.frage', { 'aria-label': titel }, el('h2', null, titel), el('p', null, text), antworten.map(([w, t, s], i) => el('button.knopf.breit' + (i ? '' : '.blau'), { onclick: () => zu(w) }, t, el('small', null, s))), el('button.textknopf', { onclick: () => zu(null) }, 'Abbrechen'));
+  k.addEventListener('cancel', e => { e.preventDefault(); zu(null); }); document.body.append(k); k.showModal();
+});
+const starten = sicher(async () => {
+  if (zugleich() && !S.P.nacheinander && !fehler().length) {
+    const w = await frage('Wirken die Kräfte gleichzeitig?', `${auf().lasten.length} Lastfälle greifen an derselben Stelle an. Zusammen belasten sie das Teil stärker als jeder für sich.`, [['zugleich', 'Gleichzeitig', 'Ein Lastfall mit allen Kräften'], ['nacheinander', 'Nacheinander', 'Das Teil hält jede Kraft nur einzeln aus']]);
+    if (!w) return; if (w == 'zugleich') fasseZusammen(); else S.P.nacheinander = true;
+  }
+  await speichern(); if (fehler().length) return geh('rechnen'); await hol('rechnen', {}); S.ergebnis = null; verfolge(); geh('rechnen'); });
 function verfolge() { if (S.lauf?.zustand == 'rechnet') return; S.lauf = { projekt: S.name, zustand: 'rechnet', n: 0, anteil: 0, t: 0, text: [] }; B.leere(); B.live = true; horch(S.lauf); }
 async function horch(L) {
   let aus = 0;

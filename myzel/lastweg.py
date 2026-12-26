@@ -268,6 +268,97 @@ def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.6, 1.6), melde=print
     return beste[0]
 
 
+def schwache_streben(f, h, vm, zone, sigma, wand, voll=0.6):
+    """Streben, die schon an der Mindestwand liegen und trotzdem kaum tragen, die schwächste zuerst. Dünner dürfen sie nicht werden, also hilft
+    nur, sie ganz wegzulassen und ihre Kraft den anderen zu geben. Tote Enden zählen nicht, die nimmt umlage.nasen_weg ab.
+    voll: bis zu dieser Auslastung gilt eine Strebe als schwach. Rückgabe: Liste aus (Auslastung, Maske, Volumen in mm³)."""
+    innen, aus, teile = f < 0, [], []
+    dick = kern.abstand(haut.oeffnen(f, h, 1.35 * wand), h) < 0.35 * wand
+    lab, _ = ndimage.label(innen & zone & ~dick)
+    kugel = np.ones((3, 3, 3), bool)
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        lo = [max(q.start - 4, 0) for q in sl]
+        sl = tuple(slice(a, q.stop + 4) for a, q in zip(lo, sl))
+        m = lab[sl] == i
+        inhalt = m.sum() * h**3
+        if inhalt < 4 * (2 * wand)**3:                          # ein Krümel am Rand einer dicken Stelle, keine Strebe
+            continue
+        ansatz, n = ndimage.label(ndimage.binary_dilation(m, kugel, iterations=2) & innen[sl] & ~ndimage.binary_dilation(m), kugel)
+        for a in range(1, n + 1) if n > 2 else ():              # ein Zweig von jedem Ansatz bis zur ersten Gabelung
+            zweig = _zweig(m, ansatz == a)
+            if zweig is not None:
+                teile.append((sl, zweig))
+        if n > 1:
+            teile.append((sl, m))
+    for sl, m in teile:
+        last = float(np.quantile(vm[sl][m], 0.9)) / sigma
+        if last < voll and m.sum() * h**3 > 4 * (2 * wand)**3:
+            maske = np.zeros(f.shape, bool)
+            maske[sl] = m
+            aus.append((last, maske, float(m.sum()) * h**3))
+    return sorted(aus, key=lambda q: q[0])
+
+
+def _zweig(m, start):
+    """Die Zellen von m, die ein bei start gelegtes Feuer erreicht, bevor seine Front in zwei Teile zerfällt. None: Sie zerfällt nie."""
+    kugel, da = np.ones((3, 3, 3), bool), start.copy()
+    fronten = []
+    while True:
+        front = ndimage.binary_dilation(da, kugel) & m & ~da
+        if not front.any():
+            return None
+        fronten.append(front)
+        da |= front
+        lab, n = ndimage.label(front | (fronten[-2] if len(fronten) > 1 else front), kugel)
+        if n > 1 and np.sort(np.bincount(lab.ravel())[1:])[-2] > 5 and len(fronten) > 3:
+            return np.any(fronten[:-3], 0)
+
+
+def ausduennen(B, z, masse, sigma, versuche=4, runden=16, melde=print, merken=None):
+    """Weniger, dafür kräftigere Streben: Die schwächste Strebe an der Mindestwand fällt probeweise weg, der Rest wird neu dimensioniert.
+    Behalten wird das nur, wenn das Teil bei voller Ausnutzung leichter ist. Eingabe und Rückgabe wie suche()."""
+    M, V, h = merken or (lambda *a: None), B.verfahren, B.h
+    wand, kehle = V.dicke(WAND), V.kehle(3.0)
+    o, zone, rho = B.g0 + h / 2, B.innen & ~B.fest, B.werkstoff["rho"]
+    f = kern.abstand(np.maximum(umfuellen(z[0], (z[3], z[4]), (o, B.n, h)), B.f_bau).astype(np.float32), h)
+    st = Statik(B)
+    st.nur_nachweis()
+
+    def spannung(g):
+        st.rechne(np.clip(0.5 - np.maximum(g, -B.f_loch) / h, 0, 1) * B.innen, 1.0, tol=3e-3)
+        return st.arbeit(), st.mises()
+    c0, vm = spannung(f)
+    geprueft, weg, gut = np.zeros(f.shape, bool), 0.0, f
+    for _ in range(versuche):
+        offen = [q for q in schwache_streben(gut, h, vm, zone, sigma, wand) if (geprueft & q[1]).sum() < 0.3 * q[1].sum()]
+        if not offen:
+            break
+        last, maske, inhalt = offen[0]
+        geprueft |= maske
+        neu = haut.faeden_raus(kern.abstand(np.where(maske, np.maximum(gut, 0.5 * h), gut).astype(np.float32), h), h, 0.7 * wand)
+        neu = kern.abstand(umlage._groesstes(np.minimum(neu, B.f_fest_glatt)), h)
+        if B.fest.any() and (neu[B.fest] > 0.5 * h).mean() > 0.02:       # ein Ring hinge in der Luft
+            continue
+        c = spannung(neu)[0]
+        if not 0 < c < 2.5 * c0:
+            melde(f"  Strebe mit {inhalt * rho * 1000:.0f} g wird gebraucht, ohne sie gibt das Teil {c / c0:.1f}-mal so weit nach")
+            st.vergiss()
+            continue
+        try:
+            neu, verl = dimensionieren(B, neu, st, 0.95 * sigma, wand, kehle, runden, melde=lambda *_: None, merken=lambda it, g, vm: M("wand", B, g))
+        except RuntimeError:
+            st.vergiss()
+            continue
+        m = min(v["masse"] * max(1.0, v["spitze"] / (0.95 * sigma))**1.5 for v in verl)
+        melde(f"  Ohne die Strebe mit {inhalt * rho * 1000:.0f} g ({100 * last:.0f} % ausgelastet): {m:.3f} statt {masse:.3f} kg, " + ("sie bleibt weg" if m < 0.995 * masse else "sie bleibt"))
+        if m < 0.995 * masse:
+            weg, masse, gut = weg + 1, m, neu
+            c0, vm = spannung(gut)
+    if not weg:
+        return B, z, masse
+    return B, aufs_feine(B, gut, z, wand, kehle), masse
+
+
 def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_filter=None, melde=print, merken=None, faktor=1.0):
     """masse: Startmasse in kg. sigma: Grenzspannung in MPa. Rückgabe: (Aufgabe, (g, loch, bau, o, h), Masse bei voller Ausnutzung)."""
     t0 = time.time()
@@ -287,6 +378,18 @@ def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_fil
     return z
 
 
+def aufs_feine(B, f, z, wand, kehle):
+    """Das Feld f vom Rechengitter der Aufgabe B auf das feine Gitter von z = (g, loch, bau, o, h)."""
+    X = nd.Gitter(z[3], z[4], z[0].shape)
+    fest = weich_max(B.formfelder(X)[0], z[2], 1.0).astype(np.float32)
+
+    def rein(g):
+        return kern.abstand(np.minimum(np.maximum(g, z[2]), fest).astype(np.float32), z[4])
+    g = rein(umfuellen(f, (B.g0 + B.h / 2, B.h), (z[3], z[0].shape, z[4])))
+    g = rein(haut.schliessen(wandstark(g, z[4], 0.9 * wand, 1.2), z[4], kehle))
+    return (kern.abstand(umlage._groesstes(B.verfahren.formen(g, z[4], z[2], fest)), z[4]), *z[1:])
+
+
 def forme(norm, A, xf, sigma, runden=30, h_form=0.92, melde=print, merken=None, wand=None, stab=1.5, **kw):
     """Vom Dichtefeld zur dimensionierten Form. Rückgabe: (Aufgabe, (g, loch, bau, o, h), Masse bei voller Ausnutzung)."""
     M, V, h = merken or (lambda *a: None), A.verfahren, A.h
@@ -300,12 +403,4 @@ def forme(norm, A, xf, sigma, runden=30, h_form=0.92, melde=print, merken=None, 
     z = umlage.anbinden(B, z, melde=melde, hals=wand / 1.5)
     f = stummel(B, umfuellen(z[0], (z[3], z[4]), (o, B.n, B.h)), st, sigma, melde)
     f, verl = dimensionieren(B, f, st, 0.95 * sigma, wand, kehle, runden, melde=melde, merken=lambda it, g, vm: M("wand", B, g), **kw)
-    X = nd.Gitter(z[3], z[4], z[0].shape)
-    fest = weich_max(B.formfelder(X)[0], z[2], 1.0).astype(np.float32)
-
-    def rein(g):
-        return kern.abstand(np.minimum(np.maximum(g, z[2]), fest).astype(np.float32), z[4])
-    g = rein(umfuellen(f, (o, B.h), (z[3], z[0].shape, z[4])))
-    g = rein(haut.schliessen(wandstark(g, z[4], 0.9 * wand, 1.2), z[4], kehle))
-    g = kern.abstand(umlage._groesstes(V.formen(g, z[4], z[2], fest)), z[4])
-    return B, (g, *z[1:]), min(v["masse"] * max(1.0, v["spitze"] / (0.95 * sigma))**1.5 for v in verl)
+    return B, aufs_feine(B, f, z, wand, kehle), min(v["masse"] * max(1.0, v["spitze"] / (0.95 * sigma))**1.5 for v in verl)

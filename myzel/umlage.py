@@ -395,7 +395,13 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
 
     def gestrakt(g, staerke, bis=9.0):
         """Wellen und ausgefranste Ränder aus der ganzen Fläche nehmen, die mittlere Dicke bleibt."""
-        v = haut.straken(kern.abstand(g, h), o, h, staerke, 15.0 if bis > 4 else 9.0, melde=melde, bis=bis)
+        g = kern.abstand(g, h)
+        v, weg = haut.begradigen(g, o, h, duenn=1.6 * (P["dicke"] or V.dicke(1.6)), fest=fest)
+        v = kern.abstand(np.minimum(np.maximum(v, frei), fest).astype(np.float32), h)
+        if weg > 0.05 and ganz(v) and flaeche.euler(flaeche.dreiecke(v, o, h)[1]) == flaeche.euler(flaeche.dreiecke(g, o, h)[1]):     # nichts gerissen, nichts zusammengewachsen
+            melde(f"  Dünne Streben im Mittel um {weg:.1f} mm gerade gezogen")
+            g = v
+        v = haut.straken(g, o, h, staerke, 15.0 if bis > 4 else 9.0, melde=melde, bis=bis)
         return sauber(np.minimum(v, haut.mindestdicke(v, h, P["dicke"] or V.dicke(1.6))))
     zp = V.teilung(g, h)                                        # die Teilung der Form bleibt ab hier, wo sie ist
     i, letzte, lam, luft, polster, breit, beifang, soll = 0, P["runden"] - 1, 0.0, 0.0, 0, 1.0, 0.0, None

@@ -4,6 +4,8 @@
 Alle Patches teilen sich ihre Randkurven exakt; an den Ecken liegen die Tangenten in einer Ebene.
 Die Bohrungen werden zum Schluss mit echten Zylindern geschnitten.
 """
+from pathlib import Path
+
 import numpy as np
 from scipy.sparse import coo_matrix
 
@@ -118,6 +120,38 @@ def quadnetz(v, f):
         x, y = fl[i[q]], fl[j[q]]
         if paar[x] < 0 and paar[y] < 0 and guete[q] > 0.25:
             paar[x], paar[y] = q, q
+    # Übrig bleibt jedes achte Dreieck. Tauschen die Paare dazwischen reihum den Partner, finden zwei freie doch noch zusammen.
+    # Schiefe Vierecke bleiben dabei außen vor, die Fläche träfe das Feld dort schlechter
+    nach = [[] for _ in range(m)]
+    for q in np.nonzero(guete > 0.45)[0].tolist():
+        x, y = int(fl[i[q]]), int(fl[j[q]])
+        nach[x].append((y, q))
+        nach[y].append((x, q))
+    for start in np.nonzero(paar < 0)[0].tolist():
+        if paar[start] >= 0:
+            continue
+        her, reihe, ziel = {start: None}, [start], None
+        while reihe and ziel is None and len(her) < 400:
+            x = reihe.pop(0)
+            for y, q in nach[x]:
+                if paar[y] < 0 and y != start:
+                    ziel = (x, q, y)
+                    break
+                if paar[y] < 0 or y in her:
+                    continue
+                p = paar[y]
+                z = int(fl[i[p]] + fl[j[p]]) - y                # der jetzige Partner von y müsste sich einen neuen suchen
+                if z not in her:
+                    her[y], her[z] = (x, q), (x, q)
+                    reihe.append(z)
+        if ziel:
+            x, q, y = ziel
+            while True:
+                paar[x] = paar[y] = q
+                if her[x] is None:
+                    break
+                x, q = her[x]
+                y = int(fl[i[q]] + fl[j[q]]) - x
     Q = np.unique(paar[paar >= 0])
     viereck = np.stack([a[Q], d[Q], b[Q], c[Q]], 1)
     dreieck = f[paar < 0]
@@ -251,8 +285,47 @@ def dbern(t):
     return np.stack([-3 * (1 - t)**2, 3 * (1 - t)**2 - 6 * t * (1 - t), 6 * t * (1 - t) - 3 * t * t, 3 * t * t], -1)
 
 
+def gruppen(Q):
+    """Je Vieleck des Netzes vor dem Teilen seine Patches der Reihe nach: (Vierecke x 4, Dreiecke x 3). Patch i hat die Ecken Netzecke i,
+    Kantenmitte i, Vielecksmitte, Kantenmitte i-1."""
+    aus = {4: np.zeros((0, 4), int), 3: np.zeros((0, 3), int)}
+    o = np.argsort(Q[:, 2], kind="stable")
+    _, i, n = np.unique(Q[o, 2], return_index=True, return_counts=True)
+    for k in aus:
+        g = [o[i[n == k]]]
+        alle = o[i[n == k][:, None] + np.arange(k)]
+        for _ in range(k - 1):                                  # der nächste Patch beginnt an der Kantenmitte, an der dieser aufhört
+            g.append(alle[np.arange(len(alle)), np.argmax(Q[alle, 3] == Q[g[-1], 1][:, None], 1)])
+        aus[k] = np.stack(g, 1)
+    return aus[4], aus[3]
+
+
+def zusammen(B, V):
+    """Die vier Patches je Viereck als ein Feld aus 7 x 7 Steuerpunkten."""
+    G, a, b = np.empty((len(V), 7, 7, 3)), *np.mgrid[:4, :4]
+    for k, (i, j) in enumerate(((a, b), (6 - b, a), (6 - a, 6 - b), (b, 6 - a))):
+        G[:, i, j] = B[V[:, k]]
+    return G
+
+
+def nahtlos(B, V, D):
+    """Steuerpunkte auf den inneren Nähten der Vierecke in die Mitte ihrer Nachbarn: Dann ist jedes Viereck eine einzige stetig
+    differenzierbare Fläche. Die Kantenmitten der Dreiecke gehen mit, sonst klafft dort ein Spalt."""
+    for g in (V, D):
+        n = np.roll(g, -1, 1)
+        m = (B[g, 2, 0] + B[n, 0, 2]) / 2
+        B[g, 3, 0], B[n, 0, 3] = m, m
+    G, a, b = zusammen(B, V), *np.mgrid[:4, :4]
+    G[:, 3] = (G[:, 2] + G[:, 4]) / 2
+    G[:, :, 3] = (G[:, :, 2] + G[:, :, 4]) / 2
+    for k, (i, j) in enumerate(((a, b), (6 - b, a), (6 - a, 6 - b), (b, 6 - a))):
+        B[V[:, k]] = G[:, i, j]
+
+
 def glattziehen(B, Q, runden=60):
-    """Innere Steuerpunkte so nachführen, dass benachbarte Patches entlang jeder Kante dieselbe Tangentialebene haben."""
+    """Innere Steuerpunkte so nachführen, dass benachbarte Patches entlang jeder Kante dieselbe Tangentialebene haben. Innerhalb der
+    Vierecke gehen sie sogar stetig differenzierbar ineinander über, siehe koerper()."""
+    V, D = gruppen(Q)
     n = Q.max() + 1
     m = len(Q)
     s1, s2 = (Q * n + np.roll(Q, -1, 1)).ravel(), (np.roll(Q, -1, 1) * n + Q).ravel()
@@ -266,9 +339,7 @@ def glattziehen(B, Q, runden=60):
     I = lambda tab, f, k, p: (f, np.array([tab[i][p][0] for i in range(4)])[k], np.array([tab[i][p][1] for i in range(4)])[k])
     t = np.array([0.2, 0.35, 0.5, 0.65, 0.8])
     b, db = bern(t), dbern(t)
-    R = np.stack([B[I(rand, fa, ka, p)] for p in range(4)], 1)
-    tang = np.einsum("tp,kpx->ktx", db, R)
-    Rt = np.einsum("tp,kpx->ktx", b, R)
+    nahtlos(B, V, D)
     w = b[:, 1:3]                               # Einfluss der beiden inneren Punkte
     Wi = np.linalg.pinv(w)
 
@@ -277,6 +348,8 @@ def glattziehen(B, Q, runden=60):
         q = q[:, ::-1] if dreh else q
         return np.einsum("tp,kpx->ktx", b, q) - Rt
     for r in range(runden + 1):
+        R = np.stack([B[I(rand, fa, ka, p)] for p in range(4)], 1)   # die Nähte in den Vierecken wandern mit
+        tang, Rt = np.einsum("tp,kpx->ktx", db, R), np.einsum("tp,kpx->ktx", b, R)
         da, dbb = quer(fa, ka, False), quer(fb, kb, True)
         na, nb = np.cross(tang, da), np.cross(dbb, tang)
         na /= np.linalg.norm(na, axis=-1, keepdims=True)
@@ -292,6 +365,7 @@ def glattziehen(B, Q, runden=60):
             c = c[:, ::-1] if dreh else c
             for p in (1, 2):
                 np.add.at(B, I(inn, f, k, p), c[:, p - 1])
+        nahtlos(B, V, D)
     return B, winkel
 
 
@@ -372,22 +446,27 @@ def freiform(V, F, feld, kante, melde=print):
 
 
 def koerper(B, Q):
-    """OCC-Volumenkörper aus Bézier-Patches mit gemeinsamen Kanten (kein Nähen nötig)."""
+    """OCC-Volumenkörper aus den Patches mit gemeinsamen Kanten (kein Nähen nötig). Je vier Patches eines Vierecks werden eine B-Spline-
+    Fläche mit doppeltem Knoten in der Mitte: dieselbe Form, aber nur rund ein Viertel der Flächen und eine viel kleinere Datei."""
     from OCP.BRep import BRep_Builder
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
-    from OCP.Geom import Geom_BezierCurve, Geom_BezierSurface
+    from OCP.Geom import Geom_BezierCurve, Geom_BezierSurface, Geom_BSplineCurve, Geom_BSplineSurface
     from OCP.Geom2d import Geom2d_Line
     from OCP.gp import gp_Dir2d, gp_Pnt, gp_Pnt2d
     try:
-        from OCP.collections import Array1_gp_Pnt as A1, Array2_gp_Pnt as A2  # noqa: F401
+        from OCP.collections import Array1_gp_Pnt as A1, Array2_gp_Pnt as A2, Array1_double as R1, Array1_int as I1
     except ImportError:
         from OCP.TColgp import TColgp_Array1OfPnt as A1, TColgp_Array2OfPnt as A2
+        from OCP.TColStd import TColStd_Array1OfInteger as I1, TColStd_Array1OfReal as R1
     from OCP.TopAbs import TopAbs_Orientation as TO
     from OCP.TopLoc import TopLoc_Location
     from OCP.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Shell, TopoDS_Solid, TopoDS_Vertex, TopoDS_Wire
     b = BRep_Builder()
     tol = 1e-6
-    ecken = {}
+    ecken, kanten = {}, {}
+    knoten, fach = R1(1, 3), I1(1, 3)
+    for i, (t, n) in enumerate(((0.0, 4), (1.0, 2), (2.0, 4))):
+        knoten.SetValue(i + 1, t)
+        fach.SetValue(i + 1, n)
 
     def ecke(i, p):
         if i not in ecken:
@@ -395,48 +474,65 @@ def koerper(B, Q):
             b.MakeVertex(v, gp_Pnt(*p), tol)
             ecken[i] = v
         return ecken[i]
-    rand = [[(0, 0), (1, 0), (2, 0), (3, 0)], [(3, 0), (3, 1), (3, 2), (3, 3)], [(3, 3), (2, 3), (1, 3), (0, 3)], [(0, 3), (0, 2), (0, 1), (0, 0)]]
-    pc = [((0, 0), (1, 0)), ((1, 0), (0, 1)), ((1, 1), (-1, 0)), ((0, 1), (0, -1))]
-    kanten = {}
-    schale = TopoDS_Shell()
+
+    def kante(p, q, R):
+        """Kante zwischen den Netzpunkten p und q mit den Steuerpunkten R (4 oder 6), gemeinsam für beide Flächen."""
+        s, vor = (min(p, q), max(p, q)), p < q
+        if s not in kanten:
+            R = (R if vor else R[::-1]).tolist()
+            a1 = A1(1, len(R))
+            for i, x in enumerate(R):
+                a1.SetValue(i + 1, gp_Pnt(*x))
+            e = TopoDS_Edge()
+            b.MakeEdge(e, Geom_BezierCurve(a1) if len(R) == 4 else Geom_BSplineCurve(a1, knoten, fach, 3), tol)
+            b.Add(e, ecke(s[0], R[0]).Oriented(TO.TopAbs_FORWARD))
+            b.Add(e, ecke(s[1], R[-1]).Oriented(TO.TopAbs_REVERSED))
+            b.Range(e, 0.0, 1.0 if len(R) == 4 else 2.0)
+            kanten[s] = e
+        return kanten[s], vor
+    schale, ort = TopoDS_Shell(), TopLoc_Location()
     b.MakeShell(schale)
-    ort = TopLoc_Location()
-    for m in range(len(B)):
-        a2 = A2(1, 4, 1, 4)
-        for i in range(4):
-            for j in range(4):
-                a2.SetValue(i + 1, j + 1, gp_Pnt(*B[m, i, j].tolist()))
-        S = Geom_BezierSurface(a2)
-        F = TopoDS_Face()
-        b.MakeFace(F, S, ort, tol)
-        W = TopoDS_Wire()
+
+    def flaeche(P, rand):
+        """P: Steuerpunkte 4 x 4 oder 6 x 6. rand: (p, q, Steuerpunkte, Anfang in uv, Richtung, Länge) der Reihe nach."""
+        n = len(P)
+        a2 = A2(1, n, 1, n)
+        for i, zeile in enumerate(P.tolist()):
+            for j, x in enumerate(zeile):
+                a2.SetValue(i + 1, j + 1, gp_Pnt(*x))
+        F, W = TopoDS_Face(), TopoDS_Wire()
+        b.MakeFace(F, Geom_BezierSurface(a2) if n == 4 else Geom_BSplineSurface(a2, knoten, knoten, fach, fach, 3, 3), ort, tol)
         b.MakeWire(W)
-        for k in range(4):
-            p, q = int(Q[m, k]), int(Q[m, (k + 1) % 4])
-            s = (min(p, q), max(p, q))
-            vor = p < q
-            if s not in kanten:
-                R = [B[m][ij] for ij in rand[k]]
-                R = R if vor else R[::-1]
-                a1 = A1(1, 4)
-                for i in range(4):
-                    a1.SetValue(i + 1, gp_Pnt(*R[i].tolist()))
-                e = TopoDS_Edge()
-                b.MakeEdge(e, Geom_BezierCurve(a1), tol)
-                b.Add(e, ecke(s[0], R[0].tolist()).Oriented(TO.TopAbs_FORWARD))
-                b.Add(e, ecke(s[1], R[3].tolist()).Oriented(TO.TopAbs_REVERSED))
-                b.Range(e, 0.0, 1.0)
-                kanten[s] = e
-            e = kanten[s]
-            (x, y), (dx, dy) = pc[k]
+        for p, q, R, (x, y), (dx, dy), lang in rand:
+            e, vor = kante(p, q, R)
             if not vor:
-                x, y, dx, dy = x + dx, y + dy, -dx, -dy
+                x, y, dx, dy = x + lang * dx, y + lang * dy, -dx, -dy
             b.UpdateEdge(e, Geom2d_Line(gp_Pnt2d(x, y), gp_Dir2d(dx, dy)), F, tol)
-            b.Range(e, F, 0.0, 1.0)
+            b.Range(e, F, 0.0, float(lang))
             b.Add(W, e.Oriented(TO.TopAbs_FORWARD if vor else TO.TopAbs_REVERSED))
         W.Closed(True)
         b.Add(F, W)
         b.Add(schale, F)
+    richtung = ((1, 0), (0, 1), (-1, 0), (0, -1))
+    seite = lambda P, k: (P[:, 0], P[-1], P[::-1, -1], P[0, ::-1])[k]  # noqa: E731
+    V, D = gruppen(Q)
+    Q = Q.tolist()
+    halb = {Q[m][1] for m in D.ravel()}                         # Kantenmitten an Dreiecken: Dort bleibt die Kante geteilt
+    ohne = [0, 1, 2, 4, 5, 6]                                   # mit doppeltem Knoten braucht die Fläche den Punkt auf der Naht nicht
+    anfang = ((0, 0), (2, 0), (2, 2), (0, 2))
+    for v, G in zip(V.tolist(), zusammen(B, V)):
+        rand = []
+        for k in range(4):
+            p, m, q = Q[v[k]][0], Q[v[k]][1], Q[v[(k + 1) % 4]][0]
+            R, (x, y), (dx, dy) = seite(G, k), anfang[k], richtung[k]
+            if m in halb:
+                rand += [(p, m, R[:4], (x, y), (dx, dy), 1), (m, q, R[3:], (x + dx, y + dy), (dx, dy), 1)]
+            else:
+                rand.append((p, q, R[ohne], (x, y), (dx, dy), 2))
+        flaeche(G[ohne][:, ohne], rand)
+    einzeln = ((0, 0), (1, 0), (1, 1), (0, 1))
+    for m in D.ravel().tolist():
+        flaeche(B[m], [(Q[m][k], Q[m][(k + 1) % 4], seite(B[m], k), einzeln[k], richtung[k], 1) for k in range(4)])
     schale.Closed(True)
     K = TopoDS_Solid()
     b.MakeSolid(K)
@@ -552,6 +648,29 @@ def in_ursprung(K, auf):
     return BRepBuilderAPI_Transform(K, t, True).Shape()
 
 
+def verdichten(text, stellen=5):
+    """STEP-Datei ohne Leerraum, Koordinaten auf 0,00001 mm, jeder Punkt nur einmal. Der Körper bleibt derselbe, die Datei wird ein Drittel so groß."""
+    import re
+    kopf, daten = text.split("DATA;", 1)
+    daten, ende = daten.rsplit("ENDSEC;", 1)
+    daten = re.sub(r"('(?:[^']|'')*')|\s+", lambda m: m[1] or "", daten)
+    kuerze = lambda m: (f"{float(m[0]):.{stellen}f}".rstrip("0")) if abs(float(m[0])) > 0.5 * 10.0**-stellen else "0."  # noqa: E731
+    zeilen, erste, gleich = [], {}, {}
+    for z in re.findall(r"#\d+=(?:'(?:[^']|'')*'|[^';])*;", daten):
+        nr, inhalt = z.split("=", 1)
+        if inhalt.startswith("CARTESIAN_POINT"):
+            i = inhalt.rindex("(")
+            inhalt = inhalt[:i] + re.sub(r"[-+.\dE]+", kuerze, inhalt[i:])
+            if erste.setdefault(inhalt, nr) != nr:
+                gleich[nr] = erste[inhalt]
+                continue
+        zeilen.append((nr, inhalt))
+    neu = {nr: f"#{i + 1}" for i, (nr, _) in enumerate(zeilen)}
+    neu.update({a: neu[b] for a, b in gleich.items()})
+    um = lambda m: m[1] or neu[m[0]]  # noqa: E731
+    return kopf + "DATA;\n" + "\n".join(neu[nr] + "=" + (q if q.startswith("CARTESIAN_POINT") else re.sub(r"('(?:[^']|'')*')|#\d+", um, q)) for nr, q in zeilen) + "\nENDSEC;" + ende
+
+
 def schreibe_step(K, pfad):
     from OCP.Interface import Interface_Static
     from OCP.STEPControl import STEPControl_StepModelType, STEPControl_Writer
@@ -560,3 +679,5 @@ def schreibe_step(K, pfad):
     Interface_Static.SetIVal_s("write.surfacecurve.mode", 0)
     w.Transfer(K, STEPControl_StepModelType.STEPControl_AsIs)
     w.Write(str(pfad))
+    pfad = Path(pfad)
+    pfad.write_text(verdichten(pfad.read_text(encoding="latin-1")), encoding="latin-1", newline="\n")

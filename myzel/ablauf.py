@@ -124,6 +124,27 @@ def augen_rund(A, f):
     return np.maximum(np.minimum(f, A.f_fest_glatt), np.where(A.f_fest_glatt < 0.5 * A.h, A.f_bau, -1e3)).astype(np.float32)
 
 
+def ringe(auf, X, T, vm, zul, masse):
+    """Welche Lagerringe kürzer sein dürften: Sie sind Pflichtmaterial, die Auslegung kann daran nichts abnehmen, auch wenn sie kaum tragen.
+    X, T, vm: Netz des fertigen Teils in echten Maßen und Spannung je Knoten. Rückgabe: Liste aus dict(name, masse, spannung, laenge, kurz, spart)."""
+    V = X[T[:, :4]]
+    kg = np.abs(np.einsum("ij,ij->i", np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0]), V[:, 3] - V[:, 0])) / 6 * auf.werkstoff["rho"]
+    aus = []
+    for a in auf.anschluesse:
+        if a.typ not in ("lager", "last") or a.flaeche or not a.rund or not a.wand:
+            continue
+        r, z = a.radial(V.mean(1))
+        drin = (r < a.R + a.wand + 1) & (np.abs(z) < a.L / 2)
+        if not drin.any():
+            continue
+        s, m = float(np.quantile(vm[np.unique(T[drin, :4])], 0.95)), float(kg[drin].sum())
+        # Mit der Länge steigt die Spannung im gleichen Maß. Höchstens ein Drittel und 18 mm weniger, so weit bleibt die alte Bohrung frei
+        kurz = float(np.ceil(max(a.L * max(0.65, s / (0.6 * zul)), a.L - 18)))
+        if (a.L - kurz) / a.L * m > 0.015 * masse:
+            aus.append(dict(name=a.name, masse=m, spannung=s, laenge=a.L, kurz=kurz, spart=m * (1 - kurz / a.L)))
+    return aus
+
+
 def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None, leicht=False):
     """leicht: mehrere Anfänge durchsuchen und mit dem leichtesten weitermachen, statt nur mit der Startmasse anteil.
     Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
@@ -167,7 +188,9 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             anfang[:] = k, n
             zaehler.clear()
         weg = partial(lastweg.leichteste, runde=runde) if leicht else lastweg.suche
-        B, z, _ = weg(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
+        B, z, kg = weg(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
+        if leicht:
+            B, z, _ = lastweg.ausduennen(B, z, kg, 0.975 * zul, melde=melde, merken=merken)
         g, ab = z[0], 0.46
         um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, strak=STUFEN[stufe]["strak"], auskosten=leicht)
     except MemoryError:
@@ -256,6 +279,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         for k in ("ermuedung", "fkm"):
             if k in n:
                 n[k]["ort"] = [c * m for c in n[k]["ort"]]
+    b["ringe"] = ringe(C, X, E, vm, zul, b["masse"]) if vm is not None else []
     if b["feinnetz"]:
         b["feinnetz"].update(u=b["feinnetz"]["u"] * m, ort=[c * m for c in b["feinnetz"]["ort"]])
     b["flaeche"]["kehle"] *= m
