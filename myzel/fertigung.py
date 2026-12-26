@@ -736,6 +736,9 @@ def stabanteil(g, h, wand):
     x = np.arange(-int(R / h), int(R / h) + 1) * h
     k = (x[:, None, None]**2 + x[None, :, None]**2 + x[None, None, :]**2 <= R * R).astype(np.float32)
     anteil = fftconvolve(np.clip(0.5 - g / h, 0, 1).astype(np.float32), k / k.sum(), mode="same")
+    # Am Rand einer Wand oder eines flachen Stabs fehlt die halbe Umgebung. Zählte er deshalb als Stab, bekäme die Kante mit jedem Aufruf
+    # neue Knubbel. Darum gilt für ein Glied überall, was in seiner Mitte gilt
+    anteil = ndimage.maximum_filter(np.where(g < 0, anteil, 0).astype(np.float32), 2 * int(np.ceil(1.5 * wand / h)) + 1)
     return np.clip((0.17 - anteil) / 0.05, 0, 1).astype(np.float32)
 
 

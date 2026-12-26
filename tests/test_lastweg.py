@@ -125,3 +125,21 @@ def test_zerrissener_anfang_bekommt_mehr_material(tmp_path):
     c, ringe = st.arbeit(), float(A.fest.sum() * A.h**3 * A.werkstoff["rho"])
     r = optimum.optimiere(A, x, 1.0001 * ringe, 200.0, 9.0, (10, 0), melde=None, statik=st, ziel=200.0, schranke=c)
     assert r["verlauf"][0]["it"] > 0 and all(0 < v["c"] < 1e4 * c for v in r["verlauf"]) and r["verlauf"][0]["masse"] > 1.05 * ringe
+
+
+def test_flacher_stab_bekommt_keine_knubbel():
+    """Die Kante eines flachen Stabs hat wenig Material um sich. Sie darf deshalb nicht selbst als Stab gelten und bei jedem Aufruf wachsen."""
+    from scipy import ndimage
+
+    from myzel import haut
+    h, rng = 1.0, np.random.default_rng(1)
+    x, y, z = np.meshgrid(np.arange(90) * h, np.arange(50) * h, np.arange(36) * h, indexing="ij")
+    n = ndimage.gaussian_filter(rng.normal(size=x.shape), 4)
+    form = np.hypot(np.maximum(np.abs(y - 25) - 10.5, 0), z - 18) - 3.5         # 28 mm breit, 7 mm dick
+    g = kern.abstand((form + 0.8 * n / n.std() * (np.abs(form) < 3)).astype(np.float32), h)
+    flaeche = []
+    for _ in range(5):
+        g = kern.abstand(haut.rillen_fuellen(lastweg.wandstark(g, h, 3.2, 1.75), h, 5.0), h)
+        flaeche.append(np.clip(0.5 - g / h, 0, 1)[20:70].sum((1, 2)))
+    assert flaeche[-1].mean() < 1.01 * flaeche[0].mean()
+    assert flaeche[-1].std() < 1.05 * flaeche[0].std()
