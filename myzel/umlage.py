@@ -357,7 +357,9 @@ def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15, halb=np.inf):
             if m.sum() * h**3 < 25 or -g[sl][m].min() > halb:
                 continue
             ansatz = ndimage.binary_dilation(m, voll, iterations=3) & innen[sl] & ~aus[sl] & ~ndimage.binary_dilation(m)
-            if ndimage.label(ansatz, voll)[1] != 1:             # hängt frei oder verbindet zwei Seiten
+            n, _ = ndimage.label(ansatz, voll)
+            n = np.bincount(n[n > 0], minlength=2)[1:]          # Krümel aus ein paar Zellen am Rand sind keine zweite Verbindung
+            if (n > max(8, 0.05 * n.max())).sum() != 1:         # hängt frei oder verbindet zwei Seiten
                 continue
             # Ein kalter Fleck mitten in einer Wand hat seinen Rand rundherum, ein Vorsprung hat ihn auf einer Seite
             laenge = m.sum() / max(ansatz.sum() / 2, 1)         # Volumen durch Querschnitt am Ansatz, in Zellen
