@@ -231,6 +231,22 @@ def duenne_waende(g, h, r):
     return kern.abstand(np.where(kern_weg, -0.5 * h, 0.5 * h).astype(np.float32), h) < r + h if kern_weg.any() else kern_weg
 
 
+def wandkanten(g, h, r):
+    """Oberfläche am freien Rand dünner Wände: Geradeaus nach innen läuft man dort die Wand entlang statt quer hindurch. Diese Kante darf
+    zurückweichen, ohne dass die Wand dünner wird. Ein Stab hat keine, er ist in jede Richtung dünn. r: halbe Mindestwand."""
+    from scipy import ndimage
+    aus = np.zeros(g.shape, bool)
+    k = np.argwhere(np.abs(g) < h)
+    if len(k):
+        glatt = nd.gaussian_filter(np.asarray(g, np.float32), 1.0)
+        n = np.stack([q[tuple(k.T)] for q in np.gradient(glatt)], 1)
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
+        tief = [ndimage.map_coordinates(g, (k - n * (s * 2 * r + g[tuple(k.T)][:, None]) / h).T, order=1, mode="nearest") for s in (1.3, 2.0)]
+        aus[tuple(k[np.maximum(*tief) < -0.4 * r].T)] = True
+        aus = nd.maximum_filter(aus.astype(np.float32), 3) > 0
+    return aus
+
+
 def glaetten(g, weite, h, umkreis=4.0):
     """Feld glätten und das Volumen dabei örtlich erhalten: Buckel und Kerben gehen weg, aber ein schlanker Stab wird nicht dünner."""
     a = nd.gaussian_filter(np.clip(g, -12, 12).astype(np.float32), weite / h)
@@ -483,8 +499,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         kann_zu, kann_weg = frei[nah] < g[nah] - 0.3, fest[nah] > g[nah] + 0.3
         if P["dicke"]:
             duenn = duenne_waende(g, h, P["dicke"])
-            kann_weg &= ~duenn[nah]
-            grund = np.where(duenn & (grund > 50), g, grund)    # feste Vergleichslage, sonst wächst ein Steg mit jedem Glättungsrauschen
+            kante = duenn & wandkanten(g, h, P["dicke"])        # eine Rippe darf niedriger werden, nur nicht dünner
+            kann_weg &= ~duenn[nah] | kante[nah]
+            grund = np.where(kante, 99, np.where(duenn & (grund > 50), g, grund)).astype(np.float32)    # feste Vergleichslage, sonst wächst ein Steg mit jedem Glättungsrauschen
         # Dicht über der Grenze streut die Spitze von Netz zu Netz um ein paar Prozent. Wer da hängen bleibt, muss etwas tiefer zielen
         luft = 0.5 * luft if haelt else min(luft + 0.012, 0.07) if i > 4 and smax < 1.1 * grenze else luft
         fehlt = float(np.log(smax / ((P["ziel"] - luft) * grenze)))
@@ -500,6 +517,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             V.boeden(g, h, heiss)                               # erst die Tiefe der Taschen, die Wände folgen unten
         heiss = heiss[nah]
         schonen = np.clip((0.93 - heiss) / P["schonung"], 0, 1)
+        if P["dicke"]:                                          # kalte Kanten weichen schneller, bis zu einem Millimeter je Runde
+            kann_weg = kann_weg * (1 + 2 * kante[nah] * np.clip((0.6 - heiss) / 0.3, 0, 1))
         brauch = np.clip(fehlt, -0.02, max(P["senken"], 0.3 * fehlt))   # weit weg vom Ziel größere Schritte
         ruhe *= np.clip(1 + 2 * (fehlt - 0.1), 1, 2)
 
@@ -529,6 +548,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         # Kaltes Material geht auch dann weg, wenn anderswo noch einzelne Spitzen über der Grenze liegen: Was nahe an der Grenze arbeitet, ist
         # geschont. Das gilt in der ersten Hälfte, danach wird nur noch umgeschichtet, bis es hält. Weit darüber fehlt schlicht Material.
         grenzrate = P["rate"] * max(np.clip((1.03 - smax / grenze) / 0.03, 0, 1), (1 - 0.7 * breit) * max(0, 1 - 2 * teilweg)) * (g < 0).sum() * h**3
+        grenzrate *= 1 + 1.5 * np.clip((0.9 - smax / grenze) / 0.2, 0, 1)      # weit unter der Grenze zügiger
         grenzrate -= plus * breit * np.clip((smax / grenze - 1.2) / 0.2, 0, 0.8)
         if not haelt and not beste[0][0] and bis == P["runden"] and teilweg >= 0.8:
             # gegen Ende zählt nur noch, dass es hält. Fehlt es an vielen Stellen, wächst die Form, für ein paar Knoten genügt Umschichten
@@ -542,7 +562,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if minus - plus > grenzrate:                            # sonst springen die Lastwege, und die Ableitung stimmt nicht mehr
             v = np.where(v < 0, v * max(0.0, grenzrate + plus) / max(minus, 1e-12), v)
         verlauf[-1].update(zu=plus * auf.werkstoff["rho"], weg=float(-(v * haut_)[v < 0].sum() * h * h * auf.werkstoff["rho"]), schwelle=float(np.exp(a)),
-                           kalt=float((haut_ & (Gn < np.exp(a))).sum() / haut_.sum()), gesperrt=float((haut_ & (Gn < np.exp(a)) & ~kann_weg).sum() / haut_.sum()))
+                           kalt=float((haut_ & (Gn < np.exp(a))).sum() / haut_.sum()), gesperrt=float((haut_ & (Gn < np.exp(a)) & (kann_weg == 0)).sum() / haut_.sum()))
         soll = inhalt + float((v * haut_).sum()) * h * h
         d[nah] = v
         # Der Schritt schwankt von Knoten zu Knoten so stark wie die Spannung auf dem groben Netz. Ungefiltert wird daraus mit den Runden eine

@@ -197,3 +197,21 @@ def test_auskosten_nimmt_weiter_ab_wenn_es_haelt(tmp_path):
         assert haelt and v[-1]["max"] < 1.1 * 260
         m[an] = min(q["masse"] for q in v if q["max"] <= 1.06 * 260)
     assert m[True] < 0.985 * m[False]
+
+
+def test_rippe_darf_niedriger_werden_aber_nicht_duenner():
+    h = 1.0
+    x, y, z = np.meshgrid(*[np.arange(50) * h] * 3, indexing="ij")
+    boden = np.abs(z - 8) - 5
+    rippe = np.maximum(np.abs(y - 25) - 3, z - 40)                  # 6 mm dick, 32 mm hoch
+    stab = np.hypot(x - 8, y - 25) - 3
+    g = np.minimum(boden, rippe).astype(np.float32)
+    duenn, kante = umlage.duenne_waende(g, h, 3.4), umlage.wandkanten(g, h, 3.2)
+    haut_ = np.abs(g) < 0.6
+    oben, seite = haut_ & (z > 39), haut_ & (np.abs(y - 25) > 2.4) & (z > 20) & (z < 34)
+    mitte = np.abs(y - 25) < 1.5
+    assert duenn[oben & mitte].all() and duenn[seite].all()
+    assert kante[oben & mitte].mean() > 0.9, "die Oberkante darf zurückweichen"
+    assert not kante[seite].any(), "die Flanken nicht"
+    s = np.asarray(stab, np.float32)
+    assert not umlage.wandkanten(s, h, 3.2)[(np.abs(s) < 0.6) & (z > 12) & (z < 38)].any(), "ein Stab hat keine Kante"
