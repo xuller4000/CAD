@@ -102,7 +102,8 @@ def _pruefe(args):
         w = hol("verlauf")["bilder"]
         assert len(w) == bilder and [b["nr"] for b in w] == list(range(1, bilder + 1)) and w[-1]["plus"] is not None, w[-3:]
         fertig = e["masse"] * 1e3
-        assert abs(w[-1]["masse"] / fertig - 1) < 0.03 and all(0.2 < b["masse"] / fertig < 2 for b in w), [b["masse"] for b in w]
+        # Der dritte Anfang startet absichtlich mit 1,6-facher Masse, am Kragarm ist das gut das Doppelte des fertigen Teils
+        assert abs(w[-1]["masse"] / fertig - 1) < 0.03 and all(0.2 < b["masse"] / fertig < 3 for b in w), (fertig, [b["masse"] for b in w])
         assert json.loads(gzip.decompress(hol(f"bild?nr={bilder}", roh=True)))["neu"]["d"]
         for q in e["dateien"]:
             assert len(hol("datei?name=" + urllib.parse.quote(q["name"]), roh=True)) == q["groesse"] > 1000
