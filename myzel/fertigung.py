@@ -10,6 +10,8 @@ Richtwerte (Listen unten, je Eintrag steht die Quelle dabei):
       Modul 2 Vorlesung 1 Sandguss, 2 Feinguss, 3 Druckguss, Modul 4 Vorlesung 7 Gesenkschmieden
   [P] Batesville Products, Design Guide for permanent mold aluminum casting, 2024 (Kokillenguss)
   [H] Protolabs Network (Hubs), Knowledge Base: CNC machining, metal 3D printing, SLS, key design considerations
+      (Innenradius beim Fräsen: wenigstens ein Drittel der Taschentiefe)
+  [E] 3ERP, Design Guidelines for CNC Milled Parts: Wände höchstens zehnmal so hoch wie dick; gestützte Wände ebenso bei SendCutSend
   [F] FKM-Richtlinie: Guss-, Walz- und Schmiedehaut Rz = 200 µm
 Wo keine Quelle dabeisteht, ist der Wert eine Annahme und im Programm so gekennzeichnet. Jeder Wert lässt sich in der Aufgabe überschreiben."""
 from types import SimpleNamespace
@@ -40,10 +42,10 @@ VERFAHREN = {
     "schmieden": dict(titel="Gesenkschmieden", kurz="Zwei Gesenkhälften mit Gratnaht", zwang="zug", gruppen=KNET + ("mg", "cu"), rz=200.0, wand=6.0,
                       schraege=dict(stahl=7.0, rostfrei=8.0, al=2.0, titan=6.0), radius=((13, 5.0), (25, 6.3), (50, 10.0), (100, 10.0), (200, 25.0)),
                       quelle="Schräge [B] Tab. M4.7.2, Radius [B] Tab. M4.7.3, Rauheit [F], Wand Annahme (DIN 7523-2 beim Schmied erfragen)"),
-    "fraesen3": dict(titel="Fräsen, 3 Achsen", kurz="Zwei Aufspannungen, oben und unten", zwang="zug", rz=25.0, wand=dict(pa12=1.5, kunststoff=1.5, _=0.8), schraege=0.0, radius=3.0, taschen=True,
-                     quelle="Wand und Taschentiefe [H], Rauheit und Radius Annahme"),
-    "fraesen5": dict(titel="Fräsen, 5 Achsen", kurz="Zugang aus 26 Richtungen", zwang="rundum", rz=25.0, wand=dict(pa12=1.5, kunststoff=1.5, _=0.8), radius=3.0,
-                     quelle="Wand [H], Rauheit und Radius Annahme"),
+    "fraesen3": dict(titel="Fräsen, 3 Achsen", kurz="Taschen mit senkrechten Wänden, von oben und unten", zwang="zug", rz=25.0, wand=dict(pa12=1.5, kunststoff=1.5, _=0.8), schraege=0.0, radius=3.0,
+                     schlank=10.0, taschen=True, quelle="Wand [H] und höchstens zehnmal so hoch wie dick [E], Radius ein Drittel der Taschentiefe [H], Taschentiefe [H], Rauheit und Stufen Annahme"),
+    "fraesen5": dict(titel="Fräsen, 5 Achsen", kurz="Zugang aus 26 Richtungen", zwang="rundum", rz=25.0, wand=dict(pa12=1.5, kunststoff=1.5, _=0.8), radius=3.0, schlank=10.0,
+                     quelle="Wand [H] und höchstens zehnmal so hoch wie dick [E], Radius ein Drittel der Taschentiefe [H], Rauheit Annahme"),
     "lpbf": dict(titel="Metalldruck (L-PBF)", kurz="Laser im Pulverbett", gruppen=("alsi_druck", "titan", "metalldruck", "rostfrei", "stahl"), rz=200.0, wand=0.4, radius=1.0, pulver=3.5, ueberhang=45.0,
                  kammer=(250.0, 150.0, 150.0), kammer_gross=(500.0, 280.0, 360.0), quelle="Wand, Überhang und Bauraum [H], Öffnung für das Pulver wie bei SLS [H], Rauheit und Radius Annahme"),
     "sls": dict(titel="Kunststoffdruck (SLS)", kurz="Lasersintern, ohne Stützen", gruppen=("pa12", "kunststoff"), wand=0.8, radius=0.8, pulver=3.5,
@@ -53,6 +55,7 @@ VERFAHREN = {
 FLAECHE = ((25, 1.3), (100, 1.8), (500, 2.2), (2000, 2.8), (5000, 6.3))    # Druckguss: Oberfläche cm², Wand mm [B]
 KERN_AB = 19.0                                                  # Bohrungen darunter werden gebohrt statt gegossen, mm [B] Bild M2.1.13
 HALS = 0.85                                                     # ein Knoten braucht eigene Speisung, wenn der Weg zum nächsten dickeren enger ist als das (Annahme)
+STUFE = 5.0                                                     # Fräsen mit 3 Achsen: kleinster Höhenunterschied zwischen zwei Taschenböden, mm (Annahme)
 ACHSEN = dict(x=(1.0, 0, 0), y=(0, 1.0, 0), z=(0, 0, 1.0))
 
 
@@ -99,8 +102,9 @@ class Verfahren:
             wand = FLAECHE
         elif isinstance(wand, dict):
             wand = wand.get(gruppe, wand.get("_", max((_stuetz(q, 300) for k, q in wand.items() if k != "_"), default=0)))
-        self.wand = float(d.get("wand") or _stuetz(wand, cm2 if v.get("wand") == "flaeche" else float(mass.max())))
+        self.richtwand = self.wand = float(d.get("wand") or _stuetz(wand, cm2 if v.get("wand") == "flaeche" else float(mass.max())))
         self._schraege, self._radius, self._eigen, self.mass = v.get("schraege", 0.0), v.get("radius", 0.0), d, mass
+        self._lagen = {}
         self.rz = float(v["rz"]) if v.get("rz") else None
         self.zwang = v.get("zwang")
         self._richten(None)
@@ -117,6 +121,10 @@ class Verfahren:
         if isinstance(s, dict):
             s = s.get(self.gruppe, max(s.values()))
         self.schraege = float(self._eigen["schraege"]) if self._eigen.get("schraege") is not None else _stuetz(s, tief)
+        if self.v.get("schlank"):                               # Fräsen: hohe Wände müssen dicker sein, tiefe Taschen brauchen einen dickeren Fräser
+            if not self._eigen.get("wand"):
+                self.wand = max(self.richtwand, min(2 * tief / self.v["schlank"], 6.0))
+            r = float(np.clip(tief / 3, r, 10.0))
         self.radius = float(self._eigen.get("radius") or (1.5 * self.wand if isinstance(r, str) else _stuetz(r, tief)))
         self.tan = float(np.tan(np.radians(self.schraege + 0.5))) if self.schraege else 0.0      # halbes Grad Vorhalt, das Glätten der Fläche kostet davon wieder etwas
         return self
@@ -147,7 +155,9 @@ class Verfahren:
         if fest is not None:
             g = np.minimum(g, fest)
         g = hohlraeume_zu(g, h)
-        if self.zwang == "zug" and self.achse is not None:
+        if self.v.get("taschen") and self.achse is not None:
+            g = taschenform(g, h, self.achse, self._stufen(g.shape[self.achse], h, np.asarray(grenze) < 0, grenze), self.radius / self.m)
+        elif self.zwang == "zug" and self.achse is not None:
             g = entformbar(g, h, self.achse, self.tan, grenze, zp)
             g = kehlen(g, h, self.achse, self.kehle(3.0))
         elif self.zwang == "rundum":
@@ -159,11 +169,27 @@ class Verfahren:
             g = np.minimum(g, fest)
         return kern.abstand(np.asarray(g, np.float32), h)
 
+    def _stufen(self, n, h, innen, feld=None):
+        """Nummer der Höhenstufe je Schicht. Der Bauraum wird in gleich hohe Stufen geteilt, Taschenböden liegen nur auf ihren Grenzen. Die
+        Stufen hängen am Bauraum und nicht am Gitter, damit sie beim Wechsel des Gitters bleiben, wo sie sind."""
+        if (n, h) not in self._lagen:
+            a = np.moveaxis(innen, self.achse, 0).reshape(n, -1)
+            k = np.nonzero(a.any(1))[0]
+            if not len(k):
+                return np.zeros(n, int)
+            lo, hi = (k[0] - 0.5) * h, (k[-1] + 0.5) * h
+            if feld is not None:
+                f = np.moveaxis(np.asarray(feld), self.achse, 0).reshape(n, -1)
+                lo, hi = k[0] * h + max(float(f[k[0]].min()), -h), k[-1] * h - max(float(f[k[-1]].min()), -h)
+            stufen = max(1, int((hi - lo) / max(self.wand, STUFE) * self.m + 1e-6))
+            self._lagen[n, h] = np.clip(((np.arange(n) * h - lo) / (hi - lo) * stufen).astype(int), 0, stufen - 1)
+        return self._lagen[n, h]
+
     def teilung(self, g, h):
         return teilung(g, h, self.achse)[0] if self.zwang == "zug" and self.achse is not None else None
 
-    def dichte(self, x, fest):
-        """Dasselbe für ein Dichtefeld: (aufgefüllte Dichte, Funktion für die Ableitung rückwärts)."""
+    def dichte(self, x, fest, innen=None, h=1.0):
+        """Dasselbe für ein Dichtefeld: (aufgefüllte Dichte, Funktion für die Ableitung rückwärts). innen: Zellen des Bauraums, h: Zellgröße."""
         if self.zwang == "zug" and self.achse is not None:
             r = [np.eye(3, dtype=int)[self.achse] * s for s in (1, -1)]
         elif self.zwang == "rundum":
@@ -171,6 +197,14 @@ class Verfahren:
         else:
             return x, lambda d: d
         y, k = _blockiert(np.where(fest, np.float32(1), x), r, index=True)
+        if self.v.get("taschen") and innen is not None:         # innerhalb einer Höhenstufe steht eine gefräste Wand senkrecht
+            y, k = (np.moveaxis(q, self.achse, 0).copy() for q in (y, k))
+            lage, drin = self._stufen(len(y), h, innen), np.moveaxis(innen, self.achse, 0)
+            for s in np.unique(lage):
+                t = np.nonzero(lage == s)[0]
+                b = np.where(drin[t], y[t], -1).argmax(0)[None]
+                y[t], k[t] = np.take_along_axis(y[t], b, 0), np.take_along_axis(k[t], b, 0)
+            y, k = np.moveaxis(y, 0, self.achse), np.moveaxis(k, 0, self.achse)
 
         def zurueck(d):
             return np.where(fest, 0, np.bincount(k.ravel(), np.asarray(d, np.float64).ravel(), x.size).reshape(x.shape))
@@ -406,6 +440,58 @@ def entformbar(g, h, achse, tan=0.0, grenze=None, zp=None):
     return np.moveaxis(f, 0, achse)
 
 
+def _abstand2(f, h, bis):
+    """Genauer Abstand zur Nulllinie in der Ebene, innen negativ, bis auf bis mm. Der Umweg über das Raumgitter läge auf 7 mm schon ein
+    halbes Millimeter daneben, und die Taschen schrumpften mit jedem Durchgang."""
+    from scipy.spatial import cKDTree
+    from skimage.measure import find_contours
+    aus = np.where(f < 0, -bis, bis).astype(np.float32)
+    linien = find_contours(np.asarray(f, float), 0.0)
+    if not linien:
+        return aus
+    P = np.concatenate(linien)
+    vor, nach = np.concatenate([np.vstack([c[-2] if (c[0] == c[-1]).all() else c[0], c[:-1]]) for c in linien]), np.concatenate([np.vstack([c[1:], c[1] if (c[0] == c[-1]).all() else c[-1]]) for c in linien])
+    nah = np.argwhere(ndimage.binary_dilation(f < 0, iterations=int(bis / h) + 1) & ndimage.binary_dilation(f >= 0, iterations=int(bis / h) + 1))
+    d, k = cKDTree(P).query(nah, distance_upper_bound=bis / h, workers=-1)
+    da = np.isfinite(d)
+    nah, d, k = nah[da], d[da], k[da]
+    for ende in (vor, nach):                                    # der nächste Punkt liegt meist zwischen zwei Eckpunkten der Linie
+        e = ende[k] - P[k]
+        t = np.clip(((nah - P[k]) * e).sum(1) / np.maximum((e * e).sum(1), 1e-12), 0, 1)
+        d = np.minimum(d, np.linalg.norm(nah - P[k] - t[:, None] * e, axis=1))
+    i = tuple(nah.T)
+    aus[i] = np.where(f[i] < 0, -d, d) * h
+    return aus
+
+
+def taschenform(g, h, achse, lage, r):
+    """Form, wie sie ein Schaftfräser hinterlässt: In jeder Höhenstufe stehen die Wände senkrecht, die Böden liegen eben auf den Stufengrenzen,
+    und in keine Innenecke der Draufsicht passt ein kleinerer Radius als r. Engere Taschen und Löcher bleiben voll.
+    lage: Stufe je Schicht."""
+    a = np.moveaxis(np.asarray(_saeulen(g, achse), np.float32), achse, 0)
+    ebenen = []
+    for s in range(int(lage.max()) + 1):
+        t = a[lage == s]
+        if not len(t):
+            ebenen.append(ebenen[-1] if ebenen else np.full(a.shape[1:], 1e3, np.float32))
+            continue
+        # Voll wird die Stufe ab halber Füllung, gerechnet mit angeschnittenen Schichten: sonst wächst ein Boden schon bei einem Hauch Auftrag
+        # um eine ganze Stufe und kommt nie mehr herunter
+        f = (0.5 - np.clip(0.5 - t / h, 0, 1).mean(0)) * h * len(t)
+        m = np.median(t[1:-1] if len(t) > 2 else t, 0)          # in den Schichten am Boden steht dessen Abstand, nicht der zur Wand
+        f = np.where((m < 0) == (f < 0), m, f)
+        f = _abstand2(f, h, r + 3 * h)
+        zu = f - _abstand2(_abstand2(f - r, h, r + 3 * h) + r, h, r + 3 * h)     # nur echte Ecken füllen: Auf dem Gitter hebt das Schließen jeden Bogen ein paar Hundertstel an
+        ebenen.append(f - zu * np.clip((zu / h - 0.25) / 0.25, 0, 1))
+    e = np.array(ebenen)                                        # das Ausrunden darf zwischen zwei Stufen keine Lücke lassen
+    e = np.minimum(e, np.maximum(np.minimum.accumulate(e, 0), np.minimum.accumulate(e[::-1], 0)[::-1]))
+    f = e[lage].copy()
+    sprung = (f[1:] < 0) != (f[:-1] < 0)                        # ebener Boden genau zwischen den Schichten
+    f[1:][sprung] = np.where(f[1:][sprung] < 0, -0.5 * h, 0.5 * h)
+    f[:-1][sprung] = np.where(f[:-1][sprung] < 0, -0.5 * h, 0.5 * h)
+    return np.moveaxis(f, 0, achse)
+
+
 def kehlen(g, h, achse, r, mal=6):
     """Innenecken in der Draufsicht ausrunden, bis kein Radius mehr unter r liegt. Beim Auffüllen der Säulen treffen Umrisse aus
     verschiedenen Höhen scharf aufeinander; dort reißt der Guss, und dort sitzt die Spannungsspitze. Gemittelt wird in jeder Schicht
@@ -565,4 +651,4 @@ def zugachse(auf, x):
 def leer():
     """Verfahren „ohne Vorgabe“ für Aufgaben, die aus dem Code heraus gebaut werden."""
     return SimpleNamespace(frei=True, zwang=None, achse=None, rz=None, name="frei", dicke=lambda r: r, kehle=lambda r: r, formen=lambda g, *a, **k: g,
-                           teilung=lambda *a: None, dichte=lambda x, fest: (x, lambda d: d), pruefe=lambda *a, **k: None)
+                           teilung=lambda *a: None, dichte=lambda x, fest, *a: (x, lambda d: d), pruefe=lambda *a, **k: None)

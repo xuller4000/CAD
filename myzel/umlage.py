@@ -26,6 +26,7 @@ UMLAGE = dict(
     druck=0.5,          # wie schnell eine Stelle an Gewicht gewinnt, die Runde für Runde über der Grenze bleibt, 0 = alle gleich
     dicke=1.6,          # Wände unter 2 x dicke werden nicht weiter abgetragen, None = nicht prüfen
     kehle=2.5,          # kein Kehlradius darunter
+    wandtakt=1,         # alle wieviel Runden dünner gewordene Glieder zurück auf die Mindestwand des Verfahrens kommen, 0 = nie
     rate=0.012,         # höchstens dieser Massenanteil geht je Runde netto weg
     senken=0.015,       # höchstens so viel Spannungsabnahme (relativ) je Runde ansetzen
     tausch=0.03,        # größter Anteil der Masse, der je Runde den Platz wechselt, sobald nur noch einzelne Spitzen übrig sind
@@ -327,22 +328,25 @@ def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15, halb=np.inf):
     innen, warm = g < 0, np.zeros(g.shape, np.float32)
     k = np.argwhere(innen)
     warm[innen] = s[cKDTree(X).query(np.asarray(o, float) + h * k, workers=-1)[1]]
-    kalt = innen & (nd.maximum_filter(warm, int(round(3 / h)) | 1) < anteil * grenze) & (fest > 1.5)
-    lab, _ = ndimage.label(ndimage.binary_opening(kalt))
+    umkreis = nd.maximum_filter(warm, int(round(3 / h)) | 1)
     aus, voll = np.zeros(g.shape, bool), np.ones((3, 3, 3), bool)
-    for i, sl in enumerate(ndimage.find_objects(lab), 1):
-        lo = np.array([max(q.start - 6, 0) for q in sl])
-        sl = tuple(slice(a, q.stop + 6) for a, q in zip(lo, sl))
-        m = lab[sl] == i
-        if m.sum() * h**3 < 25 or -g[sl][m].min() > halb:
-            continue
-        ansatz = ndimage.binary_dilation(m, voll, iterations=3) & innen[sl] & ~ndimage.binary_dilation(m)
-        if ndimage.label(ansatz, voll)[1] != 1:                 # hängt frei oder verbindet zwei Seiten
-            continue
-        # Ein kalter Fleck mitten in einer Wand hat seinen Rand rundherum, ein Vorsprung hat ihn auf einer Seite
-        laenge = m.sum() / max(ansatz.sum() / 2, 1)             # Volumen durch Querschnitt am Ansatz, in Zellen
-        if np.linalg.norm(np.argwhere(m).mean(0) - np.argwhere(ansatz).mean(0)) > max(0.3 * laenge, 1.5):
-            aus[sl] |= m
+    # Sitzt die Nase auf einer kalten Wand, bilden beide zusammen einen Fleck, der wie eine Wand aussieht. Die Nase selbst ist noch viel
+    # kälter, darum in Stufen: Bei der strengen Schwelle bleibt nur sie übrig
+    for stufe in (1.0, 0.5, 0.25):
+        lab, _ = ndimage.label(ndimage.binary_opening(innen & ~aus & (umkreis < stufe * anteil * grenze) & (fest > 1.5)))
+        for i, sl in enumerate(ndimage.find_objects(lab), 1):
+            lo = np.array([max(q.start - 6, 0) for q in sl])
+            sl = tuple(slice(a, q.stop + 6) for a, q in zip(lo, sl))
+            m = lab[sl] == i
+            if m.sum() * h**3 < 25 or -g[sl][m].min() > halb:
+                continue
+            ansatz = ndimage.binary_dilation(m, voll, iterations=3) & innen[sl] & ~aus[sl] & ~ndimage.binary_dilation(m)
+            if ndimage.label(ansatz, voll)[1] != 1:             # hängt frei oder verbindet zwei Seiten
+                continue
+            # Ein kalter Fleck mitten in einer Wand hat seinen Rand rundherum, ein Vorsprung hat ihn auf einer Seite
+            laenge = m.sum() / max(ansatz.sum() / 2, 1)         # Volumen durch Querschnitt am Ansatz, in Zellen
+            if np.linalg.norm(np.argwhere(m).mean(0) - np.argwhere(ansatz).mean(0)) > max(0.3 * laenge, 1.5):
+                aus[sl] |= m
     weg = float(aus.sum()) * h**3
     if weg:
         neu = kern.abstand(np.where(aus, np.maximum(g, 0.5 * h), g).astype(np.float32), h)
@@ -393,6 +397,12 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             g = V.formen(g, h, frei, fest, zp)
         return kern.abstand(_groesstes(g), h)
 
+    def wandhaltig(g):
+        """Jedes Glied hat die Mindestwand des Verfahrens. Schützen allein genügt nicht: Glätten, Straken und Umschichten nehmen sie nebenbei weg."""
+        if V.frei or not P["dicke"] or not P["wandtakt"]:
+            return g
+        return sauber(np.minimum(g, haut.mindestdicke(kern.abstand(g, h), h, P["dicke"])))
+
     def gestrakt(g, staerke, bis=9.0):
         """Wellen und ausgefranste Ränder aus der ganzen Fläche nehmen, die mittlere Dicke bleibt."""
         g = kern.abstand(g, h)
@@ -428,6 +438,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         verlauf.append(dict(runde=i, masse=e.masse, max=smax, u=e.sitze[0][1], ueber=int((e.s > grenze).sum()), sitze=e.sitze, knick=lam if P["knicken"] else None))
         melde(f"Umlagern {i + 1}/{letzte + 1}: {e.masse:.3f} kg, {text} ({time.time() - t0:.0f} s)")
         if merken:
+            e.anteil = (i + 1) / (letzte + 1)
             merken(i, g, e)
         # Ein paar Knoten knapp darüber genügen, wenn danach am CAD-Körper nachgelegt wird: Sie wandern mit jedem Netz woandershin
         gut = haelt or bool(e.s.max() <= P["rest"] * grenze and (e.s > grenze).sum() < 30 and (not P["knicken"] or lam >= 1.02 * P["knicken"]))
@@ -558,11 +569,13 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             else:
                 melde("  Straken hätte ein Auge gelöst und bleibt aus")
             ab, bis = i + 1, min([k for k in strak if k > i] + [P["runden"]])
+        if P["wandtakt"] and i % P["wandtakt"] == 0:
+            neu = wandhaltig(neu)
         verlauf[-1].update(halten=float((grund[nah] < 50)[haut_].mean()))
         g, i = neu, i + 1
     wie = "Grenze nicht überall erreicht" if not beste[0][0] else "hält überall" if verlauf[beste[2]]["max"] <= grenze else "hält bis auf einzelne Knoten"
     melde(f"Umlagern: Runde {beste[2] + 1} gewählt, {wie}")
-    return beste[1], verlauf, beste[0][0]
+    return wandhaltig(beste[1]), verlauf, beste[0][0]
 
 
 def abweichung(g, o, h, e, X, vm, grenze, bisher=None, umkreis=8.0, hoechstens=1.3):

@@ -97,6 +97,7 @@ select option{background:Canvas;color:CanvasText}
 .wahlfeld{--n:3;--i:0;position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--feld);border-radius:var(--kapsel);padding:3px;margin:7px 0}
 .wahlfeld:before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/var(--n));border-radius:var(--kapsel);background:var(--regler);box-shadow:0 0 0 .5px rgba(0,0,0,.05),0 2px 7px rgba(0,0,0,.15);transform:translateX(calc(100%*var(--i)));transition:transform .45s var(--ruhig),scale .4s var(--feder)}
 .wahlfeld:active:before{scale:.965 .93;transition-duration:.45s,.1s}
+.wahlfeld.offen:before{visibility:hidden}
 .wahlfeld button{position:relative;height:28px;padding:0 3px;border-radius:var(--kapsel);font-size:13px;font-weight:500;white-space:nowrap}
 .wahlfeld button>span{display:block}.wahlfeld.eng button{font-size:12.5px;letter-spacing:-.018em}.wahlfeld button[aria-pressed=true]{font-weight:600}.wahlfeld button:not([aria-pressed=true]):hover{color:var(--blauschrift)}
 
@@ -133,9 +134,9 @@ details{margin-top:6px}details>summary{color:var(--blauschrift);font-size:13px;f
 
 /* Rechnen */
 .ring{display:block;margin:18px auto 8px;width:188px;height:188px}.ring circle{fill:none;stroke-width:12}.ring .g{stroke:var(--feld)}
-.ring .v{stroke:var(--blau);stroke-linecap:round;transition:stroke-dashoffset .9s var(--ruhig);transform:rotate(-90deg);transform-origin:50% 50%}
+.ring .v{stroke:var(--blau);stroke-linecap:round;transition:stroke-dashoffset .12s linear;transform:rotate(-90deg);transform-origin:50% 50%}
 .ring text{fill:var(--text);font-size:38px;font-weight:650;letter-spacing:-.035em;text-anchor:middle;font-variant-numeric:tabular-nums}.ring text+text{font-size:12.5px;font-weight:400;fill:var(--leise);letter-spacing:0}
-.mitte{text-align:center}p#phase{color:var(--text);font-weight:600;font-size:15px}
+.mitte{text-align:center}button.mitte{display:block;margin:12px auto 0}
 pre::-webkit-scrollbar{display:none}
 pre{user-select:text;-webkit-user-select:text;scrollbar-width:none;font:11.5px/1.5 ui-monospace,"SF Mono",SFMono-Regular,Consolas,monospace;max-height:190px;overflow:auto;white-space:pre-wrap;color:var(--leise);background:var(--voll);box-shadow:0 0 0 .5px var(--linie);border-radius:var(--r2);padding:12px 14px;user-select:text;-webkit-user-select:text}
 
@@ -182,6 +183,7 @@ pre{user-select:text;-webkit-user-select:text;scrollbar-width:none;font:11.5px/1
 @keyframes hoch{from{opacity:0;transform:translate(-50%,18px) scale(.94)}}
 /* Werkstoffe: ein Blatt über der Arbeit, links die Liste, rechts das Datenblatt */
 @keyframes blatt{from{opacity:0;transform:translateY(26px) scale(.965)}}@keyframes schleier{from{opacity:0}}
+#protokoll{position:fixed;inset:0;margin:auto;width:min(720px,calc(100% - 36px));height:min(560px,calc(100% - 94px));border:0;padding:0;color:inherit;border-radius:var(--r1);background:var(--grund2);box-shadow:0 24px 70px rgba(10,20,45,.28);outline:0;overflow:hidden;animation:blatt .36s var(--ruhig)}#protokoll[open]{display:flex;flex-direction:column}#protokoll::backdrop{background:rgba(18,24,38,.26);animation:schleier .3s}#protokoll .kopf{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 12px}#protokoll h2{margin:0;font-size:18px}#protokoll pre{flex:1;min-height:0;max-height:none;margin:0 18px 18px;outline:0}
 .frage{position:fixed;inset:0;margin:auto;width:min(340px,calc(100% - 36px));height:fit-content;border:0;padding:22px 20px 14px;color:inherit;border-radius:var(--r1);background:var(--grund2);box-shadow:0 24px 70px rgba(10,20,45,.28);outline:0;text-align:center;animation:blatt .36s var(--ruhig)}.frage::backdrop{background:rgba(18,24,38,.26);animation:schleier .3s}.frage h2{font-size:18px;margin:0 0 8px}.frage p{margin:0 0 16px;color:var(--leise)}.frage .knopf{display:flex;flex-direction:column;align-items:center;justify-content:center;height:auto;min-height:52px;padding:8px 14px;margin-top:8px;line-height:1.25}.frage .knopf small{font-weight:400;opacity:.78}.frage .textknopf{margin-top:12px}.frage.geht{opacity:0;transform:scale(.98);transition:opacity .16s,transform .16s}
 #stoffe{position:fixed;inset:76px 0 0;margin:0 auto auto;width:min(960px,calc(100% - 36px));height:min(720px,calc(100% - 94px));max-width:none;max-height:none;border:0;padding:0;color:inherit;border-radius:var(--r1);overflow:hidden;outline:0;
 background:var(--glas);-webkit-backdrop-filter:saturate(190%) blur(48px);backdrop-filter:saturate(190%) blur(48px);box-shadow:inset 0 .5px 0 var(--licht),var(--schatten)}

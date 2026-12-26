@@ -77,7 +77,7 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         beta = [1, 1.5, 2, 3, 4.5, 6][min(5, int(6 * it / N1))] if not zwei else min(16, 6 * 1.12**(it - N1))
         if it == N1:
             mma = kern.MMA(np.zeros(n), np.ones(n))
-        xf, auf_x = auf.verfahren.dichte(H(x), fest)            # beim Gießen, Schmieden und Fräsen ohne unerreichbare Stellen
+        xf, auf_x = auf.verfahren.dichte(H(x), fest, innen, auf.h)            # beim Gießen, Schmieden und Fräsen ohne unerreichbare Stellen
         th = np.tanh(beta * 0.5)
         rho = np.where(fest, 1, (th + np.tanh(beta * (xf - 0.5))) / (2 * th) * innen)
         dr = np.where(fest, 0, beta * (1 - np.tanh(beta * (xf - 0.5))**2) / (2 * th))

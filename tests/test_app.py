@@ -159,8 +159,22 @@ def test_zwei_reiter(dienst):
     a, b = (json.loads(dienst(f"api/bauraum?name={n}.stl", roh)[1])["projekt"] for n in ("Eins", "Zwei"))
     a["aufgabe"]["werkstoff"]["E"] = 1.0
     assert dienst("api/projekt", a, projekt="Eins")[0] == 200
-    E = [json.loads(dienst("api/oeffnen", dict(name=n))[1])["projekt"]["aufgabe"]["werkstoff"]["E"] for n in ("Eins", "Zwei")]
-    assert E == [1.0, b["aufgabe"]["werkstoff"]["E"]]
+    E = [json.loads(dienst("api/oeffnen", dict(name=n))[1])["projekt"]["aufgabe"]["werkstoff"].get("E") for n in ("Eins", "Zwei")]
+    assert E == [1.0, None]
+
+
+def test_neues_projekt_ist_offen(dienst):
+    """Werkstoff, Nachweis und Fertigung gibt Myzel nicht vor. Bis sie gewählt sind, wird nicht gerechnet."""
+    p = json.loads(dienst("api/bauraum?name=Offen.stl", (ORDNER / KRAGARM["bauraum"]).read_bytes())[1])["projekt"]
+    a = p["aufgabe"]
+    offen = lambda: [(m["schritt"], m["text"]) for m in json.loads(dienst("api/projekt", p, projekt="Offen")[1])["meldungen"] if m.get("offen")]  # noqa: E731
+    assert a["werkstoff"] == {} == a["fertigung"] and [s for s, _ in offen()] == ["werkstoff", "fertigung"]
+    a["werkstoff"].update({k: v for k, v in KRAGARM["werkstoff"].items() if k not in ("sicherheit", "sigma_zul")})
+    assert [t for s, t in offen() if s == "werkstoff"] == ["Bitte die Art des Nachweises wählen."]
+    a["werkstoff"].update(sicherheit=1.5, sigma_zul=233.3)
+    a["fertigung"]["verfahren"] = "sandguss"
+    assert not offen()
+    assert json.loads(dienst("api/protokoll", projekt="Offen")[1]) == {"zeilen": []}
 
 
 SCHEINRECHNER = """

@@ -30,7 +30,7 @@ BEISPIEL = Path(__file__).parent.parent / "aufgaben"
 WERKSTOFFDATEI = "Myzel Werkstoffe.json"
 # Ein Bericht aus einer fremden Mycel-Datei darf sich zeigen, aber nichts nachladen und die Oberfläche nicht ansprechen
 BERICHT = dict(Content_Security_Policy="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; sandbox allow-scripts")
-STANDARD = "EN-GJS-450-18"                                      # damit fängt ein neues Projekt an
+STANDARD = "EN-GJS-450-18"                                      # Werkstoff des Beispiels
 
 
 def _gruppe(a):
@@ -238,8 +238,7 @@ class Werkstatt:
             if "geschlossen" in str(e):
                 raise ValueError("Der Körper in der Datei ist nicht geschlossen. Bitte als Volumenkörper exportieren.") from None
             raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
-        w = werkstoffe.fuer_projekt(werkstoffe.finde(STANDARD, self.db.liste()))
-        d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff=w, anschluesse=[], lasten=[], knicken=3)
+        d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff={}, fertigung={}, anschluesse=[], lasten=[], knicken=3)      # Werkstoff, Nachweis und Fertigung legt der Mensch fest
         self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True, ringe=True, behalten=True))
         self.offen = name
         return self.lade(name)
@@ -289,7 +288,7 @@ class Werkstatt:
         p = a["projekt"]
         for q in d["anschluesse"]:
             q["sitz"] = 50000
-        p["aufgabe"].update(anschluesse=d["anschluesse"], lasten=d["lasten"])
+        p["aufgabe"].update(anschluesse=d["anschluesse"], lasten=d["lasten"], werkstoff=werkstoffe.fuer_projekt(werkstoffe.finde(STANDARD, self.db.liste())), fertigung=dict(verfahren="frei"))
         self._schreibe(self.pfad(a["name"]), p)
         return self.lade(a["name"])
 
@@ -342,6 +341,18 @@ class Werkstatt:
         z = l.zeilen[ab:ab + 500]
         ende, da = l.ende, ab + len(z)                          # erst fertig melden, wenn alle Zeilen drüben sind
         return dict(zustand=ende if ende and da >= len(l.zeilen) else "rechnet", zeilen=z, n=da, projekt=l.projekt)
+
+    def protokoll(self, name=None):
+        """Was der Rechenkern beim letzten Lauf geschrieben hat, Zeile für Zeile."""
+        f = self.pfad(name) / "ergebnis" / "fortschritt.jsonl"
+        aus = []
+        for z in f.read_text(encoding="utf-8", errors="replace").splitlines() if f.is_file() else []:
+            try:
+                d = json.loads(z)
+            except ValueError:                                  # die letzte Zeile wird gerade erst geschrieben
+                continue
+            aus += [d["text"]] if d.get("text") else []
+        return aus
 
     def datei(self, name, projekt=None):
         """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts. Das Kostenblatt entsteht erst beim Holen."""
@@ -610,6 +621,8 @@ def mach_server(ordner=None, port=0):
                     return self._sende(200, dialoge[q["nr"]].stand(20))
                 if a == "stand":
                     return self._sende(200, W.stand(max(0, int(q.get("ab", 0)))))
+                if a == "protokoll":
+                    return self._sende(200, dict(zeilen=W.protokoll(p)))
                 if a == "verlauf":
                     return self._sende(200, dict(bilder=W.bilder(p)))
                 if a == "bild":

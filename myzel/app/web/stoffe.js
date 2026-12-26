@@ -14,8 +14,10 @@ export function abweichung(w, V) { const v = eintrag(w, V); return v ? { v, glei
 export function uebernimm(w, v, dicke) {
   const s = stufe(v, dicke), q = { ...v, ...s }; for (const k of RECHNET) if (q[k] != null) w[k] = q[k]; else delete w[k];
   if (s) w.dicke = s.bis; else delete w.dicke;
-  w.sicherheit ||= 1.5; w.sigma_zul = +(w.Rp / w.sicherheit).toFixed(1);
+  rechneZul(w);
 }
+// Die zulässige Spannung folgt aus Streckgrenze und Sicherheit. Ohne Streckgrenze bleibt stehen, was eingetragen ist
+export function rechneZul(w) { if (w.Rp && w.sicherheit) w.sigma_zul = +(w.Rp / w.sicherheit).toFixed(1); }
 // Nach einer Eingabe von Hand: weicht der Werkstoff vom Eintrag ab, sagt das sein Name
 export function benenne(w, V) { const a = abweichung(w, V); w.name = a ? a.v.name + (a.gleich ? '' : ANGEPASST) : grund(w) || 'Eigener Werkstoff'; }
 
@@ -47,7 +49,7 @@ export class Stoffe {
   zeige({ entwurf, name } = {}) {
     const w = this.projekt, v = name ? this.V.find(q => q.name == name) : w && eintrag(w, this.V);
     if (entwurf) this.entwurf = this.blanko(entwurf);
-    if (!this.entwurf || name) { this.wahl = (v || this.V.find(q => q.name == this.wahl) || this.V[0]).name; this.dicke = v && w && eintrag(w, this.V) === v ? w.dicke : null; this.offen.add(this.V.find(q => q.name == this.wahl).gruppe); }
+    if (!this.entwurf || name) { const da = v || this.V.find(q => q.name == this.wahl); this.wahl = da?.name ?? null; this.dicke = v && w && eintrag(w, this.V) === v ? w.dicke : null; if (da) this.offen.add(da.gruppe); }
     this.such = this.suche.value = ''; this.k.classList.toggle('zeigt', !!this.entwurf); this.malListe(); this.malBlatt();
     this.zu = false; if (!this.k.open) this.k.showModal(); this.k.classList.remove('geht');
     if (matchMedia('(hover:hover)').matches && !this.entwurf) this.suche.focus(); this.hin(true);
@@ -92,10 +94,11 @@ export class Stoffe {
   malAlles(zeigt) { this.malListe(); this.malBlatt(true); if (zeigt != null) this.k.classList.toggle('zeigt', zeigt); }
 
   /* ---------- Datenblatt ---------- */
+  malLeer() { this.kopf.replaceChildren(el('span'), el('button.klein-rund', { 'aria-label': 'Schließen', onclick: () => this.schliesse() }, kreuz())); this.rolle.replaceChildren(el('div.leerbox', null, el('p', null, 'Links einen Werkstoff wählen.'))); this.fuss.replaceChildren(); }
   malBlatt(neu) {
-    this.fehler = null; const v = this.V.find(q => q.name == this.wahl) || this.V[0]; if (neu) this.rolle.scrollTop = 0;
+    this.fehler = null; const v = this.V.find(q => q.name == this.wahl); if (neu) this.rolle.scrollTop = 0;
     if (neu) { this.rolle.classList.remove('neu'); this.rolle.offsetWidth; this.rolle.classList.add('neu'); }
-    return this.entwurf ? this.malEingabe() : this.malDaten(v);
+    return this.entwurf ? this.malEingabe() : v ? this.malDaten(v) : this.malLeer();
   }
   malKopf(titel, unter) { this.kopf.replaceChildren(el('button.klein-rund.nurschmal', { 'aria-label': 'Zur Liste', onclick: () => { this.k.classList.remove('zeigt'); } }, zurueck()), el('div', null, el('h2', null, titel), unter && el('p', null, unter)), el('button.klein-rund', { 'aria-label': 'Schließen', title: 'Schließen', onclick: () => this.schliesse() }, kreuz())); }
   malDaten(v) {

@@ -5,6 +5,7 @@ import json
 import numpy as np
 import pytest
 import trimesh
+from scipy import ndimage
 
 from myzel import fertigung as F
 from myzel import kern
@@ -231,3 +232,38 @@ def test_querschnittssprung_steht_als_offen_im_bericht(tmp_path):
     b = A.verfahren.pruefe(A, feld, A.g0, 1.0, feld, netz)
     sprung = next(p for p in b["punkte"] if p["titel"] == "Querschnittssprung")
     assert sprung["gut"] is False and b["bestanden"] is False
+
+
+def test_fraesform_hat_senkrechte_waende_und_ebene_boeden():
+    """Aus schrägen Wänden und einem buckligen Boden wird eine Tasche, wie sie ein Schaftfräser schneidet. Wiederholt ändert sich nichts mehr."""
+    block, x, y, z = quader((0, 0, 0), (26, 22, 18)), *np.moveaxis(Z, -1, 0)
+    v = verfahren("fraesen3", "al")
+    assert v.wand == pytest.approx(4.0) and v.radius == pytest.approx(20 / 3)       # zehnmal so hoch wie dick, ein Drittel der Taschentiefe
+    schraeg = np.maximum(block, -np.maximum(np.maximum(np.abs(x) - 10 - 0.3 * z, np.abs(y) - 10 - 0.3 * z), 2 + 0.05 * x - z) * 0.9)
+    loch = np.maximum(schraeg, -(np.hypot(x + 21, y) - 3)).astype(np.float32)       # enger als der Fräser: bleibt voll
+    g = v.formen(loch, h, block)
+    m = g < 0
+    assert m[int(30 - 21), 25, 20] and (block < 0)[m].all() and luecken(g, 2) == 0
+    lage = v._stufen(41, h, block < 0, block)
+    for s in np.unique(lage):                                   # je Stufe derselbe Umriss
+        t = np.nonzero((lage == s) & (block < 0).any((0, 1)))[0]
+        assert (m[:, :, t] == m[:, :, t[:1]]).all()
+    oben = m[:, :, 36]
+    assert 300 < (~oben & (block < 0)[:, :, 36]).sum() < 1400
+    frei = np.pad(~oben, 12, constant_values=True)
+    kreis = np.hypot(*np.mgrid[-5:6, -5:6]) <= 5                # der Fräser kommt in jede Ecke
+    assert (frei & ~ndimage.binary_opening(frei, kreis))[12:-12, 12:-12].sum() < 0.01 * (~oben).sum()
+    zwei = v.formen(g, h, block) < 0
+    assert (zwei ^ m).sum() < 0.01 * m.sum() and ((v.formen(v.formen(g, h, block), h, block) < 0) ^ zwei).sum() < 0.002 * m.sum()
+
+
+def test_ableitung_mit_hoehenstufen():
+    rng = np.random.default_rng(2)
+    x, d = rng.random((9, 8, 12)).astype(np.float32), rng.random((9, 8, 12))
+    fest, v = rng.random(x.shape) < 0.1, verfahren("fraesen3", "al")
+    innen = np.ones(x.shape, bool)
+    y, zurueck = v.dichte(x, fest, innen, 2.0)
+    assert (y >= x).all()
+    s, e = rng.standard_normal(x.shape) * ~fest, 1e-4
+    gerade = ((v.dichte(x + e * s, fest, innen, 2.0)[0].astype(float) - v.dichte(x - e * s, fest, innen, 2.0)[0]) * d).sum() / 2 / e
+    assert gerade == pytest.approx((zurueck(d) * s).sum(), rel=0.02)

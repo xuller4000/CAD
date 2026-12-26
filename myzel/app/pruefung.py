@@ -16,6 +16,10 @@ def pruefe(d):
 
     def sag(art, schritt, text):
         aus.append(dict(art=art, schritt=schritt, text=text))
+
+    def offen(schritt, text):
+        """Noch nicht ausgefüllt: sperrt die Rechnung, ist aber kein Fehler."""
+        aus.append(dict(art="fehler", schritt=schritt, text=text, offen=True))
     an = d.get("anschluesse", [])
     lager, last = [a for a in an if a["typ"] == "lager"], [a for a in an if a["typ"] == "last"]
     if not d.get("bauraum"):
@@ -79,10 +83,18 @@ def pruefe(d):
         if not l.get("an") or not set(l["an"]) <= namen:
             sag("fehler", "lasten", f"{l['name']}: Bitte mindestens eine Stelle auswählen, an der die Last angreift.")
     w = d.get("werkstoff", {})
-    for k, t in (("E", "E-Modul"), ("rho", "Dichte"), ("sigma_zul", "zulässige Spannung")):
-        if not float(w.get(k) or 0) > 0:
-            sag("fehler", "werkstoff", f"{t} muss größer als 0 sein.")
-    if not 0 <= float(w.get("nu", -1) or 0) < 0.5:
+    if not w.get("name") and not w.get("E"):
+        offen("werkstoff", "Bitte einen Werkstoff wählen.")
+    else:
+        for k, t in (("E", "Der E-Modul"), ("rho", "Die Dichte")):
+            if not float(w.get(k) or 0) > 0:
+                sag("fehler", "werkstoff", f"{t} muss größer als 0 sein.")
+        if not d.get("fkm") and not float(w.get("sigma_zul") or 0) > 0:
+            if not w.get("sicherheit"):
+                offen("werkstoff", "Bitte die Art des Nachweises wählen.")
+            else:
+                sag("fehler", "werkstoff", "Für die zulässige Spannung fehlt die Streckgrenze.")
+    if w.get("E") and not 0 <= float(w.get("nu", -1) or 0) < 0.5:
         sag("fehler", "werkstoff", "Die Querkontraktionszahl muss zwischen 0 und 0,5 liegen.")
     nach_fkm = d.get("fkm")
     if nach_fkm:
@@ -130,6 +142,8 @@ def pruefe(d):
     if k and float(k) < 1:
         sag("fehler", "werkstoff", "Die Knicksicherheit muss mindestens 1 sein.")
     f = d.get("fertigung") or {}
+    if d.get("fertigung") == {}:
+        offen("fertigung", "Bitte das Fertigungsverfahren wählen.")
     v = fertigung.VERFAHREN.get(f.get("verfahren") or "frei")
     if v is None:
         sag("fehler", "fertigung", "Dieses Fertigungsverfahren kennt Myzel nicht.")

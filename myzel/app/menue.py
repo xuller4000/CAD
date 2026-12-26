@@ -15,7 +15,7 @@ MENUE = (
     ("Bauteil", (*((t, str(i + 1), "seite:" + k) for i, (t, k) in enumerate(SEITEN)), STRICH, ("Berechnen", "r", "rechnen"), ("Rechnung abbrechen", ".", "stopp"), STRICH, ("Werkstoffe", "+w", "werkstoffe"))),
     ("Darstellung", (("Ansicht einpassen", "0", "einpassen"), STRICH, ("Vollbild", "^f", "toggleFullScreen:"))),
     ("Fenster", (("Im Dock ablegen", "m", "performMiniaturize:"), ("Zoomen", "", "performZoom:"), STRICH, ("Alle nach vorne bringen", "", "arrangeInFront:"))),
-    ("Hilfe", ()),
+    ("Hilfe", (("Protokoll", "+p", "protokoll"),)),
 )
 
 
