@@ -196,22 +196,31 @@ def test_abstand_parallel_gleich_seriell():
 
 
 def test_lagerachse_dreht_frei(tmp_path):
-    """Je Gitterschicht hält genau ein Knoten das Lager, auch wenn die Achse neben dem Gitter liegt."""
-    import json
-    d = json.loads(DEMO.read_text())
-    lager = [a for a in d["anschluesse"] if a["typ"] == "lager"]
+    """Ein drehbares Lager hält genau auf seiner Achse, auch wenn sie neben dem Gitter liegt oder schräg dazu steht."""
     for h in (4.0, 3.0, 2.0):
         A = Aufgabe(DEMO, h)
-        kn, _ = A.lagerung()
-        for a in (a for a in A.anschluesse if a.typ == "lager"):
-            a.p = a.p + 0.3 * h * a.s                                  # Achse aus dem Raster schieben
-        kn, _ = A.lagerung()
-        P = A.punkte().reshape(-1, 3)[kn]
-        for a in (a for a in A.anschluesse if a.typ == "lager"):
-            r, z = a.radial(P)
-            z = np.round(z[np.abs(r) < h], 3)
-            assert len(z) and len(np.unique(z)) == len(z)
-    assert lager
+        L = [a for a in A.anschluesse if a.typ == "lager"]
+        for a in L:
+            a.p, a.a = a.p + 0.3 * h * a.s, (a.a + 0.4 * a.s + 0.1 * a.t) / np.linalg.norm([1, 0.4, 0.1])
+        x, k = A.lagerung()
+        P = A.g0 + h * x
+        d = np.min([np.linalg.norm(np.cross(P - a.p, a.a), axis=1) for a in L], 0)
+        assert d.max() < 1e-9 and len(x) >= 3 * len(L) and (k > 0).all()
+
+
+def test_federn_zwischen_den_knoten():
+    """Drehung um eine schräge Achse kostet keine Kraft, wenn die Federn genau auf ihr sitzen. An den nächsten Knoten sperren sie."""
+    n = (12, 12, 6)
+    X = np.stack(np.meshgrid(*[np.arange(v + 1.0) for v in n], indexing="ij"), -1)
+    p, a = np.array([6.2, 5.9, 3.0]), np.array([1, 1, 0.2]) / np.linalg.norm([1, 1, 0.2])
+    P = p + np.linspace(-6, 6, 9)[:, None] * a
+    u = 1e-3 * np.cross(a, X - p)
+    for orte, frei in ((P, True), (np.rint(P), False)):
+        L = kern.Loeser(n, 1.0, 0.3)
+        L.federn(orte, np.full((9, 3), 1e5))
+        L.setze(np.full(n, 1e3, np.float32))
+        v = L.loese(np.zeros_like(X), u, 1e-3, 50)
+        assert (L.its == 0 and np.allclose(u, v)) == frei
 
 
 def test_lastplatte_ohne_beruehrung():

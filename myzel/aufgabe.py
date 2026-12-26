@@ -78,7 +78,7 @@ class Anschluss:
         self.R, self.L = float(d["radius"]) / m, float(d["laenge"]) / m
         self.wand = float(d.get("wand", 6 * m)) / m
         self.l = float(d.get("halblaenge", 0)) / m
-        self.kante = 0.45 * self.wand if self.R >= 15 else 1.5   # Außenradius des Auges
+        self.kante = min(1.5, 0.45 * self.wand) if self.R >= 15 else 1.5     # Außenradius des Auges, klein genug, dass die Stirn fast voll trägt
         self.fase = float(d["fase"]) / m if d.get("fase") is not None else 1.0 if self.R >= 15 else 0.8   # Einführfase; am hoch belasteten Sitz kleiner wählen
         q = d.get("sitz")
         self.sitz = float(q) * m if q else None                      # N/mm³: elastische Schicht zwischen Bohrung und Lager, None = starr
@@ -273,7 +273,7 @@ class Aufgabe:
         return fest, loch
 
     def lagerung(self):
-        """(Knotennummern, Federn): alle Knoten auf der Bohrungsachse fest, Drehung um die Achse bleibt frei."""
+        """(Orte in Zellen vom Gitterursprung, Federn): die Bohrungsachse ist fest, die Drehung um sie bleibt frei."""
         X = self.punkte()
         kn, k = [], []
         for a in self.anschluesse:
@@ -294,17 +294,13 @@ class Aufgabe:
                 kn.append(n)
                 k.append(np.full((len(n), 3), 10.0 * self.werkstoff["E"] * self.h))
                 continue
-            q = int(np.abs(a.a).argmax())
-            for tief in (0.5, 0.0, -0.6):                        # dünne Platte: ein einziger Knoten je Lager ließe das Teil kippen
-                n = np.nonzero(((r < 0.9 * self.h) & (np.abs(z) < a.L / 2 - tief * self.h)).ravel())[0]
-                # je Gitterschicht nur der achsnächste Knoten: zwei Reihen nebeneinander würden die Drehung sperren
-                n = n[np.argsort(r.ravel()[n], kind="stable")]
-                n = np.sort(n[np.unique(np.unravel_index(n, self.nk)[q], return_index=True)[1]])
-                if len(n) > 1:
-                    break
-            kn.append(n)
-            k.append(np.full((len(n), 3), 1e3 * self.werkstoff["E"] * self.h))
-        return np.concatenate(kn), np.concatenate(k)
+            # Drehbar: Punkte genau auf der Achse, nicht die nächsten Knoten. Steht die Achse schräg zum Gitter, bilden die eine Zickzackreihe, und die
+            # sperrt die Drehung: Die Suche rechnete dann mit einem eingespannten Lager, und der Nachweis fand die zehnfache Spannung
+            n = max(3, int(np.ceil(a.L / self.h)))
+            z = ((np.arange(n) + 0.5) / n - 0.5) * a.L
+            kn.append((a.p + z[:, None] * a.a - self.g0) / self.h)
+            k.append(np.full((n, 3), 30.0 * self.werkstoff["E"] * self.h))
+        return np.concatenate([q if q.ndim == 2 else np.stack(np.unravel_index(q, self.nk), -1) for q in kn]).astype(float), np.concatenate(k)
 
     def _dornzellen(self, d=None):
         """Zahl der Zellen aus d (Vorgabe: Dorn) rings um jeden Knoten."""

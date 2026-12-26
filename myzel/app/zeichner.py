@@ -70,7 +70,7 @@ class Zeichner:
     """Zeichnet nebenher im eigenen Faden. Kommt die Rechnung schneller voran, zählt der neueste Stand: verloren geht nichts,
     weil jedes Bild mit dem zuletzt gezeigten verglichen wird."""
 
-    def __init__(self, ordner, sag, zellen=1.0e6, pause=0.5):
+    def __init__(self, ordner, sag, zellen=2.0e6, pause=0.5):
         self.ordner, self.sag, self.zellen, self.pause = Path(ordner), sag, zellen, pause
         self.ordner.mkdir(parents=True, exist_ok=True)
         self.nr, self.alt, self.wartet, self.ende = 0, None, None, False

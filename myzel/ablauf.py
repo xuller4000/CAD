@@ -114,6 +114,16 @@ def straenge(norm, ordner, grob, fein, h_form, melde, merken, phase, vorschau):
     return B, z, g
 
 
+def augen_rund(A, f):
+    """Fürs Bild: Im Dichtefeld sind Ringe und Auflagen ganze Zellen und sähen angenagt aus. Hier kommen sie aus ihrem genauen Abstand, das übrige
+    Feld läuft von außen weich hinein."""
+    f = np.asarray(f, np.float32)
+    w = (~A.fest).astype(np.float32)
+    g = np.maximum(nd.gaussian_filter(w, 1.0), 1e-6)
+    f = np.where(A.fest, np.where(g > 1e-3, nd.gaussian_filter(f * w, 1.0) / g, 0.5 * A.h), f)
+    return np.maximum(np.minimum(f, A.f_fest_glatt), np.where(A.f_fest_glatt < 0.5 * A.h, A.f_bau, -1e3)).astype(np.float32)
+
+
 def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None, leicht=False):
     """leicht: mehrere Anfänge durchsuchen und mit dem leichtesten weitermachen, statt nur mit der Startmasse anteil.
     Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
@@ -146,6 +156,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         phase(titel, a)
         if stufe_ == "naehrboden":
             f = (0.5 - np.asarray(f, np.float32) / float(np.max(f))) * 8 * A.h    # Dichte steil in Abstand übersetzt: Masse gleich der gezeigten Form
+        if stufe_ in ("lastweg", "naehrboden"):
+            f = augen_rund(A, f)
         if np.shape(f) == tuple(A.n):
             vorschau(np.maximum(np.asarray(f, np.float32), -A.f_loch), A.g0 + A.h / 2, A.h, A)
     zeige = lambda g: vorschau(np.maximum(np.asarray(g, np.float32), -umlage.bohrungen(B, g.shape, z[3], float(z[4]))), z[3], float(z[4]), B)  # noqa: E731

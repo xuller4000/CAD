@@ -94,10 +94,13 @@ class Loeser:
             lib.mz_frei(self._p)
 
     def federn(self, knoten, k):
-        """knoten: flache Knotennummern, k: (n,3) Federsteifigkeiten in N/mm."""
-        kn, k = feld(knoten, np.int64), feld(k, np.float64)
-        self.feder = kn, k
-        lib.mz_federn(self._p, len(kn), zeiger(kn), zeiger(k))
+        """knoten: flache Knotennummern oder (n,3) Orte in Zellen vom Gitterursprung, auch zwischen den Knoten. k: (n,3) Federsteifigkeiten in N/mm."""
+        x = np.asarray(knoten)
+        if x.ndim == 1:
+            x = np.stack(np.unravel_index(x.astype(np.int64), self.nk), -1)
+        x, k = feld(x, np.float64).reshape(-1, 3), feld(k, np.float64)
+        self.feder = x, k
+        lib.mz_federn(self._p, len(x), zeiger(x), zeiger(k))
         if getattr(self, "_E", None) is not None:              # der Vorkonditionierer muss die Federn kennen
             self.setze(self._E)
 

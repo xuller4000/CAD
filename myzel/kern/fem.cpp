@@ -138,7 +138,7 @@ struct Loeser {
   double Hb[8][3][3];  // blockdiagonale Form
   double T[8][576];
   vector<Stufe> st;
-  struct Feder { int64_t kn; double k[3]; };
+  struct Feder { double x[3], k[3]; int m; int64_t kn[8]; double w[8]; };   // Ort in Zellen, dazu die Knoten der Zelle mit Gewicht
   vector<Feder> federn;
   vector<float> L; int nL = 0; vector<i32> Lp;  // Dichtes LDL auf der groebsten Stufe
   int grad = 3; float verh = 8;
@@ -226,8 +226,9 @@ template <class V> static void mul_fein(const Loeser& S, const Stufe& s, const t
   }
   if (!s.feder.empty())
     for (auto& fd : S.federn) {
-      i32 k = s.knoten[fd.kn];
-      if (k >= 0) for (int q = 0; q < 3; q++) y[3 * (size_t)k + q] += (R)(fd.k[q] * x[3 * (size_t)k + q]);
+      double u[3] = {0, 0, 0};
+      for (int e = 0; e < fd.m; e++) { i32 k = s.knoten[fd.kn[e]]; if (k >= 0) for (int q = 0; q < 3; q++) u[q] += fd.w[e] * x[3 * (size_t)k + q]; }
+      for (int e = 0; e < fd.m; e++) { i32 k = s.knoten[fd.kn[e]]; if (k >= 0) for (int q = 0; q < 3; q++) y[3 * (size_t)k + q] += (R)(fd.w[e] * fd.k[q] * u[q]); }
     }
 }
 
@@ -314,7 +315,7 @@ static void setze(Loeser& S, const float* E) {
     karten(s, b);
     s.E.resize(s.nc); for (size_t i = 0; i < n; i++) if (s.zelle[i] >= 0) s.E[s.zelle[i]] = E[i];
     s.feder.assign(9 * (size_t)s.nk, 0);
-    for (auto& f : S.federn) { i32 k = s.knoten[f.kn]; if (k >= 0) for (int q = 0; q < 3; q++) s.feder[9 * (size_t)k + 4 * q] += (float)f.k[q]; }
+    for (auto& f : S.federn) for (int e = 0; e < f.m; e++) { i32 k = s.knoten[f.kn[e]]; if (k >= 0) for (int q = 0; q < 3; q++) s.feder[9 * (size_t)k + 4 * q] += (float)(f.w[e] * f.w[e] * f.k[q]); }
     vector<double> D(9 * (size_t)s.nk, 0.);
     for (i32 c = 0; c < s.nc; c++) for (int a = 0; a < 8; a++) { double* d = &D[9 * (size_t)s.conn[8 * (size_t)c + a]]; for (int q = 0; q < 3; q++) for (int w = 0; w < 3; w++) d[3 * q + w] += s.E[c] * S.Ke[3 * a + q][3 * a + w]; }
     s.Di.resize(9 * (size_t)s.nk);
@@ -378,8 +379,8 @@ static void setze(Loeser& S, const float* E) {
     } });
     // Federn: P^T F P (Federmatrix auf jeder Stufe direkt aus den feinen Knoten)
     for (auto& fd : S.federn) {
-      int64_t Fy = S.nz + 1, Fx = (S.ny + 1) * Fy; if (S.st[0].knoten[fd.kn] < 0) continue;
-      double sk = 1 << S.st.size(); double c[3] = {(double)(fd.kn / Fx) / sk, (double)((fd.kn % Fx) / Fy) / sk, (double)(fd.kn % Fy) / sk};
+      { bool da = false; for (int e = 0; e < fd.m; e++) da |= S.st[0].knoten[fd.kn[e]] >= 0; if (!da) continue; }
+      double sk = 1 << S.st.size(); double c[3] = {fd.x[0] / sk, fd.x[1] / sk, fd.x[2] / sk};
       int o[3] = {std::min((int)c[0], g.nx - 1), std::min((int)c[1], g.ny - 1), std::min((int)c[2], g.nz - 1)}; i32 id[8]; double w[8];
       for (int a = 0; a < 8; a++) { int d[3] = {a >> 2, (a >> 1) & 1, a & 1}; double v = 1; for (int q = 0; q < 3; q++) { double x = c[q] - o[q]; v *= d[q] ? x : 1 - x; } w[a] = v; id[a] = g.knoten[(o[0] + d[0]) * gx + (o[1] + d[1]) * gy + o[2] + d[2]]; }
       for (int a = 0; a < 8; a++) for (int b = 0; b < 8; b++) if (id[a] >= 0 && id[b] >= 0 && w[a] * w[b] != 0) {
@@ -467,7 +468,20 @@ extern "C" {
 EXPORT void* mz_neu(int nx, int ny, int nz, double h, double nu) { auto* S = new Loeser; S->nx = nx; S->ny = ny; S->nz = nz; S->h = h; S->nu = nu; baue_elem(*S); return S; }
 EXPORT void mz_frei(void* p) { delete (Loeser*)p; }
 EXPORT void mz_param(void* p, int grad, float verh) { ((Loeser*)p)->grad = grad; ((Loeser*)p)->verh = verh; }
-EXPORT void mz_federn(void* p, int n, const int64_t* kn, const double* k) { auto& S = *(Loeser*)p; S.federn.clear(); for (int i = 0; i < n; i++) S.federn.push_back({kn[i], {k[3 * i], k[3 * i + 1], k[3 * i + 2]}}); }
+// Federn an beliebigen Punkten: x in Zellen vom Gitterursprung, die Verschiebung dort kommt linear aus den acht Knoten der Zelle
+EXPORT void mz_federn(void* p, int n, const double* x, const double* k) {
+  auto& S = *(Loeser*)p; S.federn.clear(); const int N[3] = {S.nx, S.ny, S.nz};
+  for (int i = 0; i < n; i++) {
+    Loeser::Feder f; int o[3]; f.m = 0;
+    for (int q = 0; q < 3; q++) { f.x[q] = std::min(std::max(x[3 * i + q], 0.), (double)N[q]); f.k[q] = k[3 * i + q]; o[q] = std::min((int)f.x[q], N[q] - 1); }
+    for (int a = 0; a < 8; a++) {
+      int d[3] = {a >> 2, (a >> 1) & 1, a & 1}; double w = 1;
+      for (int q = 0; q < 3; q++) { double r = f.x[q] - o[q]; w *= d[q] ? r : 1 - r; }
+      if (w > 1e-9) { f.w[f.m] = w; f.kn[f.m++] = ((int64_t)(o[0] + d[0]) * (S.ny + 1) + o[1] + d[1]) * (S.nz + 1) + o[2] + d[2]; }
+    }
+    S.federn.push_back(f);
+  }
+}
 EXPORT void mz_setze(void* p, const float* E) { setze(*(Loeser*)p, E); }
 EXPORT int mz_info(void* p, int* zellen, int* knoten) { auto& S = *(Loeser*)p; for (size_t l = 0; l < S.st.size(); l++) { zellen[l] = S.st[l].nc; knoten[l] = S.st[l].nk; } return (int)S.st.size(); }
 EXPORT void mz_ke(void* p, double* o) { memcpy(o, ((Loeser*)p)->Ke, sizeof(double) * 576); }
