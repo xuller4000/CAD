@@ -44,7 +44,7 @@ def test_hinterschnitt_wird_gefuellt():
     assert luecken(C_PROFIL, 2) > 5000
     g = v.formen(C_PROFIL, h, raum)
     assert luecken(g, 2) == 0 and (g < 0).sum() > 1.5 * (C_PROFIL < 0).sum()
-    y = verfahren("sandguss", achse=1, schraege=0.0, radius=3.0).formen(C_PROFIL, h, raum)
+    y = verfahren("sandguss", achse=1, schraege=0.0, radius=3.0, oeffnung=2.0).formen(C_PROFIL, h, raum)
     assert abs((y < 0).sum() / (C_PROFIL < 0).sum() - 1) < 0.015                # nur die beiden Innenecken bekommen ihre Kehle
 
 
@@ -267,3 +267,32 @@ def test_ableitung_mit_hoehenstufen():
     s, e = rng.standard_normal(x.shape) * ~fest, 1e-4
     gerade = ((v.dichte(x + e * s, fest, innen, 2.0)[0].astype(float) - v.dichte(x - e * s, fest, innen, 2.0)[0]) * d).sum() / 2 / e
     assert gerade == pytest.approx((zurueck(d) * s).sum(), rel=0.02)
+
+
+def test_sandballen_brauchen_platz():
+    """Enge Löcher und Schlitze gießt man nicht: Sie werden voll. Weite bleiben, auch mit ihren Ecken, tiefe Taschen müssen breiter sein als flache."""
+    n = (100, 100, 40)
+    X = [q * 2.0 for q in np.indices(n)]
+    platte = np.maximum(np.maximum(abs(X[0] - 100) - 90, abs(X[1] - 100) - 90), abs(X[2] - 40) - 12)
+
+    def rest(x, y, a, b, dick=12.0):
+        g = np.maximum(np.maximum(platte + 12 - dick, np.maximum(abs(X[0] - 100) - 90, abs(X[1] - 100) - 90)), -np.maximum(abs(X[0] - x) - a, abs(X[1] - y) - b)).astype(np.float32)
+        q = F.sandballen(g, 2.0, 2, np.full(n[:2], 20.0), 18.0, (1.0, 1.5))
+        assert (q <= g + 1e-6).all() and ((F.sandballen(q, 2.0, 2, np.full(n[:2], 20.0), 18.0, (1.0, 1.5)) < 0) ^ (q < 0)).sum() < 30
+        offen = (g[:, :, 20] >= 0) & (np.maximum(abs(X[0] - 100) - 90, abs(X[1] - 100) - 90)[:, :, 20] < 0)
+        return float((q[:, :, 20] >= 0)[offen].mean())
+    assert rest(100, 100, 7, 7) == 0 and rest(100, 100, 40, 7) == 0
+    assert rest(100, 100, 12, 12) > 0.95 and rest(100, 100, 40, 30) > 0.98
+    assert rest(100, 100, 12, 12, dick=36.0) < 0.05 and rest(100, 100, 40, 30, dick=36.0) > 0.95
+
+
+def test_enge_luecken_im_dichtefeld():
+    """Die Dichte schließt enge Lücken, und die Ableitung findet zurück zu der Zelle, von der der Wert stammt."""
+    x = np.random.default_rng(1).random((14, 12, 6))
+    y, k = F._enges_zu(x, np.arange(x.size).reshape(x.shape), 2, 2.5)
+    assert (y >= x).all() and np.array_equal(x.ravel()[k], y)
+    x = np.ones((30, 30, 4))
+    x[10:13, 5:25] = 0
+    x[17:27, 5:25] = 0
+    y = F._enges_zu(x, np.arange(x.size).reshape(x.shape), 2, 2.5)[0]
+    assert (y[10:13] == 1).all() and (y[19:25, 8:22] == 0).all()

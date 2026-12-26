@@ -153,7 +153,7 @@ def pruefe(d):
         z = f.get("zug")
         if v.get("zwang") == "zug" and isinstance(z, list) and not np.linalg.norm(z) > 0:
             sag("fehler", "fertigung", "Die Entformungsrichtung hat die Länge null.")
-        for q, t, bis in (("wand", "Mindestwand", 200), ("radius", "Mindestradius", 100), ("schraege", "Formschräge", 20)):
+        for q, t, bis in (("wand", "Mindestwand", 200), ("oeffnung", "Kleinste Öffnung", 200), ("radius", "Mindestradius", 100), ("schraege", "Formschräge", 20)):
             if f.get(q) is not None and not (0 if q == "schraege" else 1e-9) <= float(f[q]) <= bis:
                 sag("fehler", "fertigung", f"{t}: Bitte einen Wert bis {bis} eintragen.")
     if g == "gjl" and not nach_fkm and w.get("Rm") and w.get("sigma_zul") and w["sigma_zul"] > w["Rm"] / 2:

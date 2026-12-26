@@ -145,6 +145,16 @@ def loch_schliessen(T, p, a, R):
     return m.triangles
 
 
+def windung(tri, P):
+    """Wie oft das geschlossene Dreiecksnetz die Punkte umschließt: 1 innen, 0 außen."""
+    aus = []
+    for p in P:
+        a, b, c = (np.asarray(tri, float) - p).transpose(1, 0, 2)
+        la, lb, lc = (np.linalg.norm(q, axis=1) for q in (a, b, c))
+        aus.append(np.arctan2((a * np.cross(b, c)).sum(1), la * lb * lc + (a * b).sum(1) * lc + (b * c).sum(1) * la + (c * a).sum(1) * lb).sum() / (2 * np.pi))
+    return np.abs(aus)
+
+
 class Aufgabe:
     def __init__(self, pfad, h=2.0, massstab=None):
         self.pfad = Path(pfad)
@@ -173,8 +183,10 @@ class Aufgabe:
             if not a.l and not a.flaeche:
                 try:
                     self.tri_zu, a.rund = loch_schliessen(self.tri_zu, a.p, a.a, a.R), True
-                except (ValueError, KeyError, RuntimeError):      # offene Nut: bleibt Teil des Bauraums
-                    pass
+                except (ValueError, KeyError, RuntimeError):      # volles Material: wird gebohrt. Offene Nut: bleibt Teil des Bauraums
+                    w = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+                    ring = np.concatenate([a.p + z * a.L * a.a + 0.9 * a.R * (np.outer(np.cos(w), a.s) + np.outer(np.sin(w), a.t)) for z in (-0.4, 0, 0.4)])
+                    a.rund = bool((windung(self.tri, np.vstack([ring, a.p])) > 0.5).all())
         dreh = np.eye(3) if d.get("lasten_im_lokalen_kos") else self.Q
         self.lasten = [dict(name=l["name"], p=self.lokal(l["punkt"]), F=dreh @ np.array(l["kraft"], float) / m**2,
                             M=dreh @ np.array(l.get("moment", [0, 0, 0]), float) / m**3, an=l["an"],

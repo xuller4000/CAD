@@ -210,7 +210,7 @@ class Werkstatt:
         except (KeyError, ValueError, TypeError):
             return nach
         nach["ringe"] = {q["name"]: round(v.auge(float(q["radius"])), 1) for q in a["anschluesse"] if q["typ"] != "frei" and q.get("form") != "flaeche" and isinstance(q.get("radius"), (int, float))}
-        return nach if v.frei else dict(**nach, wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), rz=v.rz, quelle=v.v["quelle"])
+        return nach if v.frei else dict(**nach, wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), oeffnung=round(v.oeffnung, 1) or None, rz=v.rz, quelle=v.v["quelle"])
 
     def db_antwort(self, **dazu):
         return dict(werkstoffe=self.db.liste(), **dazu)
