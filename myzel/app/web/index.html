@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<!-- Urheber: Tristan Glas, © 2026 -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme:light)" content="#e9ebef"><meta name="theme-color" media="(prefers-color-scheme:dark)" content="#101013">
+<title>Myzel</title>
+<link rel="icon" href="zeichen.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="leer">
+<canvas id="bild" aria-label="3D-Ansicht: ziehen dreht, Umschalt oder rechte Taste verschiebt, Mausrad oder zwei Finger spreizen zoomt"></canvas>
+<div id="schilder" aria-hidden="true"></div>
+<p id="ohnebild" role="status" hidden>Die 3D-Ansicht startet auf diesem Rechner nicht. Alles andere funktioniert.</p>
+
+<header>
+  <button id="heim" class="marke" title="Projekte"><img src="zeichen.svg" alt=""><span>Myzel</span></button>
+  <nav id="schritte" role="tablist" aria-label="Schritte"></nav>
+  <button id="los" class="knopf">Berechnen</button>
+</header>
+
+<main id="tafel" aria-live="polite"></main>
+
+<section id="aufbau" aria-label="Aufbau Schritt für Schritt" hidden></section>
+<div id="blick" role="toolbar" aria-label="Ansicht"></div>
+<div id="skala" hidden></div>
+
+<section id="willkommen">
+  <div class="karte">
+    <img src="zeichen.svg" alt="" class="gross">
+    <h1>Leicht wachsen lassen</h1>
+    <p>Die leichteste Form, die hält.</p>
+    <label id="ablage" tabindex="0"><input type="file" id="datei" accept=".step,.stp,.stl">
+      <svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 4.5l11 6.2v12.6l-11 6.2-11-6.2V10.7z"/><path d="M6.3 10.9L17 17l10.7-6.1M17 17v12"/></svg>
+      <strong>Bauraum hierher ziehen</strong><span>STEP oder STL</span></label>
+    <button id="beispiel" class="knopf">Beispiel öffnen</button> <button id="stoffauf" class="knopf">Werkstoffe</button>
+    <div id="projekte"></div>
+  </div>
+</section>
+
+<div id="meldung" role="status" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

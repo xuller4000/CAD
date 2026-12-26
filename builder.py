@@ -1,3 +1,4 @@
+# Urheber: Tristan Glas, © 2026
 """Builds CadQuery 3D models from structured operation dicts and exports to STEP."""
 
 from __future__ import annotations

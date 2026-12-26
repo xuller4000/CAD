@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Urheber: Tristan Glas, © 2026
 """
 Text-to-STEP generator
 ======================

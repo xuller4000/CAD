@@ -1,0 +1,104 @@
+# Urheber: Tristan Glas, © 2026
+name: Pakete
+# Baut das fertige Programm für Windows, macOS und Linux, lässt es auf jedem System einmal komplett rechnen und alle Tests laufen.
+# Ein Durchgang kostet nach GitHub-Preisliste rund 2 $. Darum startet er nur, wenn die Versionsnummer in myzel/__init__.py steigt oder sich der Paketbau ändert.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths: ["myzel/__init__.py", "paket/**", ".github/workflows/pakete.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pakete-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bauen:
+    name: bauen (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Das Intel-Paket entsteht auf einem Apple-Rechner im Intel-Modus (Rosetta): echte Intel-Macs sind bei GitHub oft stundenlang nicht zu bekommen
+        include:
+          - { os: windows-latest, name: Myzel-Windows-x64, datei: Myzel-Windows-x64.zip, start: Myzel/Myzel.exe }
+          - { os: macos-15, name: Myzel-macOS-AppleSilicon, datei: Myzel-macOS-AppleSilicon.dmg, start: Myzel.app/Contents/MacOS/Myzel }
+          - { os: macos-15, arch: x64, shell: 'arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}', name: Myzel-macOS-Intel, datei: Myzel-macOS-Intel.dmg, start: Myzel.app/Contents/MacOS/Myzel }
+          - { os: ubuntu-22.04, name: Myzel-Linux-x64, datei: Myzel-Linux-x64.zip, start: Myzel/Myzel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: ${{ matrix.shell || 'bash' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.arch }}
+          cache: pip
+          cache-dependency-path: paket/requirements.txt
+      - name: Läuft hier wirklich die richtige Bauart?
+        run: python -c "import platform; m = platform.machine(); print(m); assert '${{ matrix.arch }}' != 'x64' or m == 'x86_64'"
+      - run: pip install -r paket/requirements.txt
+      - run: python paket/bauen.py
+      - name: Paket an einem anderen Ort auspacken
+        run: |
+          mkdir "$RUNNER_TEMP/Aus gepackt"
+          cd "$RUNNER_TEMP/Aus gepackt"
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Expand-Archive '$(cygpath -w "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip")' ."
+          elif [ "$RUNNER_OS" = macOS ]; then 
+            hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/bild" "$GITHUB_WORKSPACE/dist/${{ matrix.datei }}"
+            ls -la "$RUNNER_TEMP/bild"
+            [ "$(readlink "$RUNNER_TEMP/bild/Programme")" = /Applications ]
+            ditto "$RUNNER_TEMP/bild/Myzel.app" Myzel.app
+            hdiutil detach "$RUNNER_TEMP/bild" || (sleep 5; hdiutil detach -force "$RUNNER_TEMP/bild")
+            codesign --verify --deep --strict Myzel.app
+          else unzip -q "$GITHUB_WORKSPACE/dist/${{ matrix.name }}.zip"; fi
+          ls
+      - name: Fertiges Programm komplett rechnen lassen
+        timeout-minutes: 25
+        run: |
+          mkdir -p "$RUNNER_TEMP/test"
+          unset pythonLocation Python_ROOT_DIR Python3_ROOT_DIR PYTHONPATH
+          T="$RUNNER_TEMP/test"; [ "$RUNNER_OS" = Windows ] && T=$(cygpath -m "$T")
+          code=0; "$RUNNER_TEMP/Aus gepackt/${{ matrix.start }}" selbsttest "$T" || code=$?
+          cat "$T/selbsttest.log" || true
+          [ $code = 0 ] && grep -q "ALLES IN ORDNUNG" "$T/selbsttest.log"
+      - name: Eigenes Fenster öffnen, bedienen und schließen
+        if: runner.os != 'Linux'
+        timeout-minutes: 8
+        run: python paket/fensterprobe.py "$RUNNER_TEMP/Aus gepackt/${{ matrix.start }}" "$RUNNER_TEMP/Aus gepackt" "$RUNNER_TEMP/fenster"
+      - name: Alle Tests auf diesem System
+        timeout-minutes: 20
+        run: |
+          pip install pytest                                    # erst nach dem Bauen, sonst landet es im Paket
+          python -m pytest -q --durations=5 tests
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.os != 'Linux'
+        with:
+          name: Fensterbilder-${{ matrix.name }}
+          path: ${{ runner.temp }}/fenster/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/${{ matrix.datei }}
+          archive: false
+          retention-days: 90
+  veroeffentlichen:
+    # Ein Tag wie v1.0.0 stellt die vier geprüften Pakete unter "Releases" zum Herunterladen bereit
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: bauen
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Myzel-*
+          path: pakete
+          skip-decompress: true
+      - run: gh release create "$GITHUB_REF_NAME" $(find pakete -name 'Myzel-*' -type f) --repo "$GITHUB_REPOSITORY" --title "Myzel ${GITHUB_REF_NAME#v}" --notes-file /dev/stdin <<< "Paket für das eigene System laden und öffnen. Anleitung in LIESMICH.txt."
+        env:
+          GH_TOKEN: ${{ github.token }}
