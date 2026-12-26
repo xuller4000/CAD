@@ -94,6 +94,33 @@ def bohrungen(auf, form, o, h):
     return f
 
 
+def fasen(auf, g, loch, o, h):
+    """loch mit den Einführfasen, die der CAD-Schritt schneidet. Ohne sie sieht die Rechnung auf dem Gitter die Spitze an der Fasenkante nicht."""
+    aus, o, g = None, np.asarray(o, float), np.asarray(g)
+    for a in auf.anschluesse:
+        if not a.rund or a.fase <= 0:
+            continue
+        w = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+        kreis = np.outer(np.cos(w), a.s) + np.outer(np.sin(w), a.t)
+        for v in (-1, 1):
+            ring = np.concatenate([a.p + v * a.a * (a.L / 2 + z) + (a.R + r) * kreis for r in (0.5, a.fase, 2 * a.fase, 3 * a.fase) for z in (0.7, 2.0, 4.0)])
+            if vom_gitter(g, o, h, ring).min() < 0:             # daneben steht Material höher, dort schneidet auch der CAD-Schritt keine Fase
+                continue
+            mitte, weit = a.p + v * a.a * a.L / 2, a.R + 5 * a.fase + 3 * h
+            lo = np.clip(np.floor((mitte - weit - o) / h).astype(int), 0, g.shape)
+            hi = np.clip(np.ceil((mitte + weit - o) / h).astype(int) + 1, 0, g.shape)
+            if (hi <= lo).any():
+                continue
+            q = np.meshgrid(*[o[i] + h * np.arange(lo[i], hi[i]) - a.p[i] for i in range(3)], indexing="ij", sparse=True)
+            s, t, z = (sum(q[i] * e[i] for i in range(3)) for e in (a.s, a.t, v * a.a))
+            hoch = z - (a.L / 2 - a.fase)                       # Kegel unter 45 Grad ab der Fasenkante
+            kegel = np.where((hoch > -h) & (hoch < 4 * a.fase), (np.hypot(s, t) - a.R - hoch) / np.sqrt(2), 1e3).astype(np.float32)
+            aus = loch.copy() if aus is None else aus
+            teil = tuple(slice(*r) for r in zip(lo, hi))
+            aus[teil] = np.minimum(aus[teil], kegel)
+    return loch if aus is None else aus
+
+
 def dickste(g, loch, h):
     """Durchmesser der größten Kugel, die ins fertige Teil passt."""
     return float(2 * fertigung.tiefe(np.maximum(g, -loch), h).max())
@@ -115,7 +142,8 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
     betonung: Funktion der Knotenlage, mit der die Spannung nur für das Gefälle gewichtet wird, nicht im Ergebnis s.
     roh: jeder Knoten zählt voll, auch einzelne und die an der Lochkante, wie beim Nachweis am CAD-Körper.
     knick: geforderter Knickfaktor. Er wird am ersten Sitz gerechnet und geht als Auslastung knick / Faktor in das Gefälle ein."""
-    f = np.maximum(flaeche.bohrfeld(g, h), -loch)
+    f = flaeche.bohrfeld(g, h)
+    f = np.maximum(f, -fasen(auf, f, loch, o, h))
     X, T, satz, vol, _ = nachweis.volumennetz((f, o, h), netz, auf, melde=melde)
     fehlt = [a.name for a in auf.anschluesse if a.typ != "frei" and not len(satz[a.name])]
     if fehlt:

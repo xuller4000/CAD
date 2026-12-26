@@ -132,3 +132,21 @@ def test_feinlegen_bringt_alle_netze_unter_die_grenze(tmp_path):
     g, spitze = umlage.feinlegen(A, z, 0.97 * hoch, (5.0, 4.0), melde=texte.append)
     assert spitze <= 0.97 * hoch < hoch and (g < 0).sum() < 1.1 * (z[0] < 0).sum()
     assert texte and "2 Netzen" in texte[0]
+
+
+def test_gitter_kennt_die_einfuehrfase(tmp_path):
+    A, (g, loch, _, o, h) = kragarm(tmp_path, 8.0)
+    for a in A.anschluesse:
+        a.rund = True                                           # sonst nur, wenn die Bohrung schon im Bauraum steckt
+    A.anschluesse[0].fase = 2.0
+    A.anschluesse[1].fase = 0.0
+    mit = umlage.fasen(A, g, loch, o, h)
+    a = A.anschluesse[0]
+
+    def bei(r, z):
+        return umlage.vom_gitter(mit, o, h, np.array([a.p + r * a.s + z * a.a]))[0]
+    assert bei(a.R + 1.0, a.L / 2 - 0.3) < 0 < bei(a.R + 1.0, a.L / 2 - 2.5)    # oben weggeschnitten, darunter steht die Wand
+    assert bei(a.R + 1.0, -a.L / 2 + 0.3) < 0 < bei(a.R + 3.0, a.L / 2 - 0.3)
+    b = A.anschluesse[1]
+    k = np.linalg.norm(np.stack(np.meshgrid(*[o[i] + h * np.arange(n) - b.p[i] for i, n in enumerate(g.shape)], indexing="ij"), -1), axis=-1) < 20
+    assert (mit[k] == loch[k]).all()

@@ -68,12 +68,13 @@ EXPORT void geo_abstand(const int* n, double hh, float* f) {
   // Die Ebenenschätzung allein trägt an schmalen Rändern jedes Mal etwas ab. Nullstellen zwischen Nachbarn bleiben liegen, wenn d und f
   // beidseits im selben Verhältnis stehen: darauf wird in ein paar Schritten ausgeglichen.
   vector<int64_t> rand; for (int64_t c = 0; c < N; c++) if (fest[c]) rand.push_back(c);
-  int64_t M = (int64_t)rand.size(); vector<float> alt(M);
+  int64_t M = (int64_t)rand.size(); vector<float> alt(M), erst(M); for (int64_t m = 0; m < M; m++) erst[m] = d[rand[m]];
+  const float grenze = 0.05f * h;                              // auf einem stark verzerrten Feld stimmt das Verhältnis nicht, dort führt die Ebenenschätzung
   for (int s = 0; s < 6; s++) {
     par(M, 4096, [&](int64_t a, int64_t b) { for (int64_t m = a; m < b; m++) { int64_t c = rand[m], i = c / sx, j = c / sy % ny, k = c % nz; float v = f[c], F = 0, D = 0; int64_t st[3] = {sx, sy, 1}, q[3] = {i, j, k};
       for (int e = 0; e < 3; e++) for (int r = -1; r <= 1; r += 2) { if (q[e] + r < 0 || q[e] + r >= n[e]) continue; int64_t w = c + r * st[e]; if ((f[w] < 0) != (v < 0)) { F += fabsf(f[w]); D += d[w]; } }
       alt[m] = F > 1e-6f * h ? std::min(h * 1.7f, .5f * d[c] + .5f * fabsf(v) * D / F) : d[c]; } });
-    for (int64_t m = 0; m < M; m++) d[rand[m]] = alt[m];
+    for (int64_t m = 0; m < M; m++) d[rand[m]] = std::min(std::max(alt[m], erst[m] - grenze), erst[m] + grenze);
   }
   for (int lauf = 0; lauf < 8; lauf++) {
     int di = lauf & 1 ? -1 : 1, dj = lauf & 2 ? -1 : 1, dk = lauf & 4 ? -1 : 1;
