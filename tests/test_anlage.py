@@ -227,3 +227,38 @@ def test_knicken_mit_verteilter_last(tmp_path):
     X, T, satz, vol, rk = netz(auf, 4.0)
     q = knicken.faktoren(X, T, satz, auf, auf.lasten)[0].faktor * 1000
     assert q == pytest.approx(np.pi**2 * 210000 * 10**4 / 12 / (4 * 200**2), rel=0.06)
+
+
+def gesperrt(ordner, abstand=6.0, radius=None):
+    """Der Balken von oben mit einer Bohrung neben der Oberseite, die Oberseite ist gesperrt."""
+    aufgabe(ordner, kraft=(0, -300, 0))
+    d = json.loads((ordner / "a.json").read_text())
+    d["anschluesse"] += [dict(name="Bolzen", typ="frei", mitte=[0, 0, 5], achse=[0, 1, 0], radius=2, laenge=20, wand=2),
+                         dict(name="Sperre 1", typ="sperre", form="flaeche", mitte=[-5, 0, 10], achse=[0, 0, 1], radius=radius, wand=abstand)]
+    (ordner / "a.json").write_text(json.dumps(d))
+    return ordner / "a.json"
+
+
+def test_gesperrte_flaeche(tmp_path):
+    """Vor der gesperrten Fläche bleibt der Raum frei, aber Ringe und Auflagen der Anschlüsse schneidet sie nicht an."""
+    for m in (1.0, 2.0):                                        # der Abstand gilt in echten Millimetern, auch wenn anders skaliert gerechnet wird
+        A = Aufgabe(gesperrt(tmp_path), 1.0 / m, m)
+        assert [a.name for a in A.anschluesse] == ["Wand", "Stirn", "Bolzen"] and len(A.sperren) == 1
+        X = A.global_(A.punkte(True))
+        tief, ring = 10 - X[..., 2], np.hypot(X[..., 0], X[..., 2] - 5)
+        fern = (np.abs(X[..., 0]) < 26) & (ring > 5)            # weg von beiden Auflagen und vom Bolzen
+        assert not A.innen[fern & (tief < 5.5)].any() and A.innen[fern & (tief > 6.5) & (tief < 19) & (np.abs(X[..., 1]) < 9)].all()
+        assert A.fest[(ring > 2.6) & (ring < 3.4) & (np.abs(X[..., 1]) < 7)].all()
+        assert A.fest[(X[..., 0] < -28) & (X[..., 0] > -29.5) & (np.abs(X[..., 1]) < 7) & (tief > 3) & (tief < 17)].all()
+    X = (A := Aufgabe(gesperrt(tmp_path, 4, radius=6), 1.0)).punkte(True)      # Kreis: nur dort
+    r = np.hypot(X[..., 0] + 5, X[..., 1])
+    assert not A.innen[(r < 5) & (X[..., 2] > 6.6) & (np.hypot(X[..., 0], X[..., 2] - 5) > 5)].any() and A.innen[(r > 11) & (np.abs(X[..., 0]) < 29) & (np.abs(X[..., 1]) < 9) & (np.abs(X[..., 2]) < 9) & (np.hypot(X[..., 0], X[..., 2] - 5) > 3)].all()
+
+
+def test_gesperrte_flaeche_bei_der_suche(tmp_path):
+    from myzel import lastweg
+    p = gesperrt(tmp_path)
+    B, (g, _, _, o, h), _ = lastweg.suche(p, 0.05, 150.0, 20e3, schritte=10, runden=4, h_form=1.0, melde=lambda *_: None)
+    X = B.global_(np.stack(np.meshgrid(*[o[i] + h * np.arange(g.shape[i]) for i in range(3)], indexing="ij"), -1))
+    frei = (np.abs(X[..., 0]) < 25) & (np.hypot(X[..., 0], X[..., 2] - 5) > 7)      # weg von den Auflagen und vom Ring des Bolzens
+    assert (g < 0).any() and (g[frei & (X[..., 2] > 4.5)] > 0).all()

@@ -223,3 +223,23 @@ def test_lastplatte_ohne_beruehrung():
         P = A.punkte(True)[k]
         d = np.min([np.maximum(np.abs(a.radial(P)[0] - a.R) - 2 * h, np.abs(a.radial(P)[1]) - a.L / 2 - h) for a in A.anschluesse], 0)
         assert (d <= 0).all()
+
+
+def test_loeser_steife_lager_an_schlanken_streben():
+    """Sehr steife Lager neben dünnen Streben: Mit einfacher Genauigkeit auf den groben Stufen kippte das Mehrgitter, an echten Teilen bis zu nan."""
+    n = (300, 100, 20)
+    a, b, c = n
+    E = np.zeros(n, np.float32)
+    for y in (4, b // 2):
+        E[4:-4, y:y + 2, c // 2:c // 2 + 2] = 1.7e5
+    E[4:8, 4:b // 2 + 2, c // 2:c // 2 + 2] = 1.7e5
+    for x in (0, a - 16):
+        E[x:x + 16, b // 2 - 7:b // 2 + 9] = 30 * 1.7e5
+    L, nk = kern.Loeser(n, 1.5, 0.3), np.array(n) + 1
+    kn = [np.ravel_multi_index((x, b // 2 + 1 + y, z), nk) for x in (8, a - 8) for y in (-3, 3) for z in range(2, c - 1, 2)]
+    L.federn(kn, np.full((len(kn), 3), 2.5e8))
+    L.setze(E)
+    f = np.zeros((*nk, 3))
+    f[4:8, 5, c // 2, 1] = 100
+    u = L.loese(f, None, 1e-4, 400)
+    assert L.res < 1e-4 and L.its < 35 and (f * u).sum() == pytest.approx(11.440, rel=1e-3)     # vorher 47 Schritte

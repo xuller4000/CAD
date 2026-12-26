@@ -16,6 +16,7 @@ from scipy.spatial import cKDTree
 from . import kern
 from .kern import nd
 from .aufgabe import weich_max, weich_min
+from .umlage import sperrraum
 from .wachstum import Statik
 
 
@@ -321,6 +322,8 @@ def form(auf, netz, n=None, o=None, h=None, glatt=1.6, band=14.0, mit_loch=True,
         X = np.stack(np.meshgrid(*[o[q] + h * np.arange(n[q]) for q in range(3)], indexing="ij"), -1) if X is None else X
         fest, loch = auf.formfelder(X)
         bau = kern.netzabstand(auf.tri, n, o, h, 4 * h + 6)
+        zu = sperrraum(auf, nd.Gitter(np.asarray(o, float), h, tuple(n)))
+        bau = bau if zu is None else np.maximum(bau, zu)
         fest = weich_max(fest, bau, 1.0)
     f, lab = kern.straenge(netz.seg, netz.P, netz.R, n, o, h, band)
     # Glätten rundet jede Kehle zwischen zwei Strängen aus (Radius ~ 2-3 x glatt)

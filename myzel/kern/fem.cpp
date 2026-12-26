@@ -118,9 +118,10 @@ struct Stufe {
   vector<i32> kid;              // Knoten -> dichte Nummer
   int nc = 0, nk = 0;
   vector<float> E;              // nur feinste Stufe
-  vector<float> KE;             // 576 je Zelle (voruebergehend, grobe Stufen)
+  vector<double> KE;            // 576 je Zelle (voruebergehend, grobe Stufen)
   vector<i32> nb;               // 27 Nachbarn je Knoten (grob), -1 -> Nullknoten nk
   vector<float> A;              // 9*32 je Knoten
+  vector<double> Ad;            // dasselbe doppelt genau, nur waehrend des Aufbaus: sehr steife Lager neben duennen Streben loeschen sonst alle Stellen aus
   vector<float> Di;             // 3x3 inverse Diagonalbloecke (9 je Knoten)
   vector<float> feder;          // 9 je Knoten, Diagonalblock-Zusatz
   vector<float> x, r, p, y;
@@ -135,7 +136,7 @@ struct Loeser {
   double h, nu;
   double Ke[24][24], C[6][6];
   double Hb[8][3][3];  // blockdiagonale Form
-  float T[8][576];
+  double T[8][576];
   vector<Stufe> st;
   struct Feder { int64_t kn; double k[3]; };
   vector<Feder> federn;
@@ -175,7 +176,7 @@ static void baue_elem(Loeser& S) {
     for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) for (int q = 0; q < 3; q++) for (int w = 0; w < 3; w++) {
       double v = 0;
       for (int a = 0; a < 8; a++) for (int b = 0; b < 8; b++) v += W[a][i] * S.Ke[3 * a + q][3 * b + w] * W[b][j];
-      S.T[c][(3 * i + q) * 24 + 3 * j + w] = (float)v;
+      S.T[c][(3 * i + q) * 24 + 3 * j + w] = v;
     }
   }
 }
@@ -330,16 +331,16 @@ static void setze(Loeser& S, const float* E) {
     par(g.nx, 1, [&](int64_t a0, int64_t b0) {
       for (int64_t I = a0; I < b0; I++) for (int J = 0; J < g.ny; J++) for (int K = 0; K < g.nz; K++) {
         i32 m = g.zelle[(I * g.ny + J) * g.nz + K]; if (m < 0) continue;
-        float* M = &g.KE[576 * (size_t)m];
+        double* M = &g.KE[576 * (size_t)m];
         for (int c = 0; c < 8; c++) {
           int64_t i = 2 * I + (c >> 2); int j = 2 * J + ((c >> 1) & 1), k = 2 * K + (c & 1);
           if (i >= f.nx || j >= f.ny || k >= f.nz) continue;
           i32 z = f.zelle[(i * f.ny + j) * f.nz + k]; if (z < 0) continue;
-          if (erste) { float e = f.E[z]; const float* t = S.T[c]; for (int q = 0; q < 576; q++) M[q] += e * t[q]; }
+          if (erste) { double e = f.E[z]; const double* t = S.T[c]; for (int q = 0; q < 576; q++) M[q] += e * t[q]; }
           else {
-            const float* Q = &f.KE[576 * (size_t)z];
-            float W[8][8], t[8][8][9] = {};
-            for (int a = 0; a < 8; a++) for (int b = 0; b < 8; b++) { W[a][b] = 1; for (int q = 0; q < 3; q++) { float x = (((c >> q) & 1) + ((a >> q) & 1)) * 0.5f; W[a][b] *= ((b >> q) & 1) ? x : 1 - x; } }
+            const double* Q = &f.KE[576 * (size_t)z];
+            double W[8][8], t[8][8][9] = {};
+            for (int a = 0; a < 8; a++) for (int b = 0; b < 8; b++) { W[a][b] = 1; for (int q = 0; q < 3; q++) { double x = (((c >> q) & 1) + ((a >> q) & 1)) * 0.5; W[a][b] *= ((b >> q) & 1) ? x : 1 - x; } }
             for (int a = 0; a < 8; a++) for (int d = 0; d < 8; d++) for (int b = 0; b < 8; b++) if (W[d][b] != 0)
               for (int q = 0; q < 3; q++) for (int w = 0; w < 3; w++) t[a][b][3 * q + w] += Q[(3 * a + q) * 24 + 3 * d + w] * W[d][b];
             for (int a = 0; a < 8; a++) for (int e = 0; e < 8; e++) if (W[a][e] != 0) for (int b = 0; b < 8; b++)
@@ -348,7 +349,7 @@ static void setze(Loeser& S, const float* E) {
         }
       }
     });
-    f.KE = vector<float>();
+    f.KE = vector<double>(); f.Ad = vector<double>();
     // Transfer
     f.pi.resize(8 * (size_t)f.nk); f.pw.assign(8 * (size_t)f.nk, .125f);
     int64_t fy = f.nz + 1, fx = (f.ny + 1) * fy, gy = g.nz + 1, gx = (g.ny + 1) * gy;
@@ -364,29 +365,31 @@ static void setze(Loeser& S, const float* E) {
     f.ri.resize(f.rp[g.nk]); f.rw.resize(f.rp[g.nk]);
     { vector<i32> pos(f.rp.begin(), f.rp.end() - 1); for (size_t e = 0; e < f.pi.size(); e++) if (f.pw[e] > 0) { i32 q = pos[f.pi[e]]++; f.ri[q] = (i32)(e / 8); f.rw[q] = f.pw[e]; } }
     // Block-Stencil zusammenbauen
-    g.nb.assign(27 * (size_t)g.nk, g.nk); g.A.assign(288 * (size_t)g.nk, 0);
+    g.nb.assign(27 * (size_t)g.nk, g.nk); g.Ad.assign(288 * (size_t)g.nk, 0);
     par(g.nk, 256, [&](int64_t a0, int64_t b0) { for (int64_t k = a0; k < b0; k++) {
       int64_t id = g.kid[k]; int i = (int)(id / gx), j = (int)((id % gx) / gy), l = (int)(id % gy);
       for (int d = 0; d < 27; d++) { int x = i + d / 9 - 1, y = j + (d / 3) % 3 - 1, z = l + d % 3 - 1;
         if (x < 0 || y < 0 || z < 0 || x > g.nx || y > g.ny || z > g.nz) continue; i32 q = g.knoten[x * gx + y * gy + z]; if (q >= 0) g.nb[27 * k + d] = q; }
       for (int a = 0; a < 8; a++) { int x = i - (a >> 2), y = j - ((a >> 1) & 1), z = l - (a & 1);
         if (x < 0 || y < 0 || z < 0 || x >= g.nx || y >= g.ny || z >= g.nz) continue; i32 m = g.zelle[((int64_t)x * g.ny + y) * g.nz + z]; if (m < 0) continue;
-        const float* M = &g.KE[576 * (size_t)m];
+        const double* M = &g.KE[576 * (size_t)m];
         for (int b = 0; b < 8; b++) { int d = ((b >> 2) - (a >> 2) + 1) * 9 + (((b >> 1) & 1) - ((a >> 1) & 1) + 1) * 3 + (b & 1) - (a & 1) + 1;
-          for (int q = 0; q < 3; q++) for (int w = 0; w < 3; w++) g.A[288 * k + 32 * (3 * q + w) + d] += M[(3 * a + q) * 24 + 3 * b + w]; } }
+          for (int q = 0; q < 3; q++) for (int w = 0; w < 3; w++) g.Ad[288 * k + 32 * (3 * q + w) + d] += M[(3 * a + q) * 24 + 3 * b + w]; } }
     } });
     // Federn: P^T F P (Federmatrix auf jeder Stufe direkt aus den feinen Knoten)
     for (auto& fd : S.federn) {
       int64_t Fy = S.nz + 1, Fx = (S.ny + 1) * Fy; if (S.st[0].knoten[fd.kn] < 0) continue;
       double sk = 1 << S.st.size(); double c[3] = {(double)(fd.kn / Fx) / sk, (double)((fd.kn % Fx) / Fy) / sk, (double)(fd.kn % Fy) / sk};
-      int o[3] = {std::min((int)c[0], g.nx - 1), std::min((int)c[1], g.ny - 1), std::min((int)c[2], g.nz - 1)}; i32 id[8]; float w[8];
-      for (int a = 0; a < 8; a++) { int d[3] = {a >> 2, (a >> 1) & 1, a & 1}; double v = 1; for (int q = 0; q < 3; q++) { double x = c[q] - o[q]; v *= d[q] ? x : 1 - x; } w[a] = (float)v; id[a] = g.knoten[(o[0] + d[0]) * gx + (o[1] + d[1]) * gy + o[2] + d[2]]; }
+      int o[3] = {std::min((int)c[0], g.nx - 1), std::min((int)c[1], g.ny - 1), std::min((int)c[2], g.nz - 1)}; i32 id[8]; double w[8];
+      for (int a = 0; a < 8; a++) { int d[3] = {a >> 2, (a >> 1) & 1, a & 1}; double v = 1; for (int q = 0; q < 3; q++) { double x = c[q] - o[q]; v *= d[q] ? x : 1 - x; } w[a] = v; id[a] = g.knoten[(o[0] + d[0]) * gx + (o[1] + d[1]) * gy + o[2] + d[2]]; }
       for (int a = 0; a < 8; a++) for (int b = 0; b < 8; b++) if (id[a] >= 0 && id[b] >= 0 && w[a] * w[b] != 0) {
         int d = ((b >> 2) - (a >> 2) + 1) * 9 + (((b >> 1) & 1) - ((a >> 1) & 1) + 1) * 3 + (b & 1) - (a & 1) + 1;
-        for (int q = 0; q < 3; q++) g.A[288 * (size_t)id[a] + 32 * (4 * q) + d] += (float)(w[a] * w[b] * fd.k[q]); }
+        for (int q = 0; q < 3; q++) g.Ad[288 * (size_t)id[a] + 32 * (4 * q) + d] += w[a] * w[b] * fd.k[q]; }
     }
+    g.A.resize(g.Ad.size());
+    par(g.nk, 1024, [&](int64_t a0, int64_t b0) { for (int64_t i = 288 * a0; i < 288 * b0; i++) g.A[i] = (float)g.Ad[i]; });
     g.Di.resize(9 * (size_t)g.nk);
-    for (int k = 0; k < g.nk; k++) { double d[9]; for (int q = 0; q < 9; q++) d[q] = g.A[288 * (size_t)k + 32 * q + 13]; inv3(d, &g.Di[9 * (size_t)k]); }
+    for (int k = 0; k < g.nk; k++) { double d[9]; for (int q = 0; q < 9; q++) d[q] = g.Ad[288 * (size_t)k + 32 * q + 13]; inv3(d, &g.Di[9 * (size_t)k]); }
     S.st.push_back(std::move(g));
   }
   for (size_t l = 0; l < S.st.size(); l++) { Stufe& s = S.st[l]; for (auto* v : {&s.x, &s.r, &s.p, &s.y}) v->assign(3 * (size_t)s.nk + 3, 0.f);
@@ -395,14 +398,15 @@ static void setze(Loeser& S, const float* E) {
   Stufe& g = S.st.back(); int n = S.nL = 3 * g.nk;
   if (S.st.size() > 1) {
     vector<double> M((size_t)n * n, 0.);
-    for (int k = 0; k < g.nk; k++) for (int d = 0; d < 27; d++) { i32 m = g.nb[27 * (size_t)k + d]; if (m < g.nk) for (int q = 0; q < 3; q++) for (int w = 0; w < 3; w++) M[(size_t)(3 * k + q) * n + 3 * m + w] = g.A[288 * (size_t)k + 32 * (3 * q + w) + d]; }
-    for (int i = 0; i < n; i++) M[(size_t)i * n + i] *= 1 + 1e-6;
+    for (int k = 0; k < g.nk; k++) for (int d = 0; d < 27; d++) { i32 m = g.nb[27 * (size_t)k + d]; if (m < g.nk) for (int q = 0; q < 3; q++) for (int w = 0; w < 3; w++) M[(size_t)(3 * k + q) * n + 3 * m + w] = g.Ad[288 * (size_t)k + 32 * (3 * q + w) + d]; }
+    vector<double> diag(n); for (int i = 0; i < n; i++) diag[i] = M[(size_t)i * n + i] *= 1 + 1e-6;
+    g.Ad = vector<double>();
     const int B = 48;
     for (int k0 = 0; k0 < n; k0 += B) {
       int k1 = std::min(n, k0 + B);
       for (int k = k0; k < k1; k++) {
         double* Lk = &M[(size_t)k * n]; double d = Lk[k]; for (int j = k0; j < k; j++) d -= Lk[j] * Lk[j];
-        d = d > 0 ? sqrt(d) : 1e30; Lk[k] = d;
+        d = d > 1e-11 * diag[k] ? sqrt(d) : 1e30; Lk[k] = d;     // darunter ist nur noch Rundung: Freiheitsgrad der feineren Stufe ueberlassen
         for (int i = k + 1; i < k1; i++) { double* Li = &M[(size_t)i * n]; double v = Li[k]; for (int j = k0; j < k; j++) v -= Li[j] * Lk[j]; Li[k] = v / d; }
       }
       par(n - k1, 8, [&](int64_t a, int64_t b) { for (int64_t i = k1 + a; i < k1 + b; i++) { double* Li = &M[(size_t)i * n]; for (int k = k0; k < k1; k++) { double* Lk = &M[(size_t)k * n]; double v = Li[k]; for (int j = k0; j < k; j++) v -= Li[j] * Lk[j]; Li[k] = v / Lk[k]; } } });
@@ -450,6 +454,9 @@ static void vzyk(Loeser& S, int l) {  // Eingang st[l].r, Ausgang st[l].x
   glaetten(S, l);
 }
 
+// -ffast-math rechnet isfinite() weg, darum am Bitmuster
+static bool endlich(double x) { uint64_t b; memcpy(&b, &x, 8); return ((b >> 52) & 0x7ff) != 0x7ff; }
+
 static double dot(const vector<double>& a, const vector<double>& b) {
   int64_t n = a.size(); double t[64] = {}; int64_t T = 64;
   pool.lauf(64, [&](int i) { double s = 0; for (int64_t k = n * i / T; k < n * (i + 1) / T; k++) s += a[k] * b[k]; t[i] = s; });
@@ -474,23 +481,28 @@ EXPORT int mz_loese(void* pp, const double* f, double* u, double tol, int maxit,
   double nb = sqrt(dot(b, b)); if (nb == 0) nb = 1;
   for (size_t i = 0; i < n; i++) r[i] = b[i] - y[i];
   { double q = sqrt(dot(r, r)); if (q > nb) { std::fill(x.begin(), x.end(), 0.); r = b; } }
-  double rz = 0, res = 0, en = 1; int it = 0;
+  double rz = 0, res = 0, en = 1; int it = 0; bool einfach = false, neu = true;
   for (;; it++) {
     res = sqrt(dot(r, r)) / nb;
     if (res < tol * 1e-3 || it >= maxit) break;
     par(n, 32768, [&](int64_t a, int64_t e) { for (int64_t i = a; i < e; i++) s.r[i] = (float)(r[i] / (nb * res)); });
-    vzyk(S, 0);
+    if (einfach) par(s.nk, 8192, [&](int64_t a, int64_t e) { for (int64_t k = a; k < e; k++) { const float* D = &s.Di[9 * k]; const float* q = &s.r[3 * k]; for (int i = 0; i < 3; i++) s.x[3 * k + i] = D[3 * i] * q[0] + D[3 * i + 1] * q[1] + D[3 * i + 2] * q[2]; } });
+    else vzyk(S, 0);
     double sk = nb * res;
     par(n, 32768, [&](int64_t a, int64_t e) { for (int64_t i = a; i < e; i++) z[i] = s.x[i] * sk; });
     double rn = dot(r, z), be = 0;
     // Fehlerschaetzung in der Energienorm: |r|_M^-1 gegen die Arbeit der Last
     double arbeit = std::abs(dot(b, x)); en = arbeit > 0 ? sqrt(std::max(0., rn) / arbeit) : 1;
-    if (!(rn > 0)) { en = res; break; }                        // Vorkonditionierer nicht positiv: ehrlich melden
+    if (!endlich(rn) || !(rn > 0)) {                           // Mehrgitter nicht positiv: von hier mit Block-Jacobi weiter, langsam, aber sicher
+      if (einfach) { en = res; break; }
+      einfach = neu = true; maxit = std::max(3000, 30 * maxit); continue;
+    }
     if (en < tol) break;
-    if (it) be = std::max(0., (rn - dot(ra, z)) / rz);
+    if (!neu) be = std::max(0., (rn - dot(ra, z)) / rz);
+    neu = false;
     par(n, 32768, [&](int64_t a, int64_t e) { for (int64_t i = a; i < e; i++) p[i] = z[i] + be * p[i]; });
     mul_fein<vd>(S, s, p.data(), y.data());
-    double al = rn / dot(p, y); if (!std::isfinite(al)) break;
+    double al = rn / dot(p, y); if (!endlich(al)) break;
     par(n, 32768, [&](int64_t a, int64_t e) { for (int64_t i = a; i < e; i++) { x[i] += al * p[i]; ra[i] = r[i]; r[i] -= al * y[i]; } });
     rz = rn;
   }

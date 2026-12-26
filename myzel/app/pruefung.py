@@ -23,6 +23,7 @@ def pruefe(d):
         return aus
     if len({a["name"] for a in an}) < len(an) or any(not a["name"].strip() for a in an):
         sag("fehler", "anschluesse", "Jeder Anschluss braucht einen eigenen Namen.")
+    sperren = [a for a in an if a["typ"] == "sperre"]
     for a in an:
         flaeche = a.get("form") == "flaeche"
         for k, t in (("radius", "Radius"), ("laenge", "Länge")):
@@ -32,6 +33,8 @@ def pruefe(d):
                 sag("fehler", "anschluesse", f"{a['name']}: {t} muss größer als 0 sein.")
         if not float(a.get("wand", 6) or 0) >= 0:
             sag("fehler", "anschluesse", f"{a['name']}: Die Wandstärke darf nicht negativ sein.")
+        if a["typ"] == "sperre" and not float(a.get("wand") or 0) > 0:
+            sag("fehler", "anschluesse", f"{a['name']}: Der Abstand muss größer als 0 sein.")
         if np.linalg.norm(a.get("achse", [0, 0, 0])) < 1e-6:
             sag("fehler", "anschluesse", f"{a['name']}: Die Achse hat keine Richtung.")
     if any(m["art"] == "fehler" for m in aus):
@@ -60,6 +63,9 @@ def pruefe(d):
             if a["flaeche"] in ganz:
                 sag("fehler", "anschluesse", f"{ganz[a['flaeche']]} und {a['name']} liegen auf derselben ganzen Fläche. Bitte eines davon entfernen oder auf einen Kreis begrenzen.")
             ganz[a["flaeche"]] = a["name"]
+    for a in sperren:
+        if not a.get("radius") and a.get("flaeche") in ganz:
+            sag("fehler", "anschluesse", f"{ganz[a['flaeche']]} und {a['name']} liegen auf derselben ganzen Fläche. Eine gesperrte Fläche kann nichts halten.")
     faelle = d.get("lasten", [])
     if not faelle:
         sag("fehler", "lasten", "Es fehlt noch eine Kraft.")

@@ -360,6 +360,25 @@ def test_zeichner(tmp_path):
     assert np.allclose(d, -1, atol=0.2) and "weg" not in c
 
 
+def test_zeichner_masse_bei_grossem_raster(tmp_path):
+    """Große Raster werden fürs Bild ausgedünnt. Leere Zellen eines Dichtefelds dürfen dabei nicht als Material zählen."""
+    zeilen, A = [], _Lage()
+    f, o, h = _kugeln(1.0, ((0, 0, 0), 10), ((25, 0, 0), 6))
+    dichte = (0.5 - np.clip(0.5 - f / h, 0, 1)) * h             # so kommt die Suche nach den Lastwegen: 0 leer, 1 voll
+    wahr = 4 / 3 * np.pi * (10**3 + 6**3) * 7.85e-3
+    for i, zellen in enumerate((1e9, f.size / 8, f.size / 27)):
+        z = zeichner.Zeichner(tmp_path / str(i), lambda **k: zeilen.append(k["vorschau"]), zellen=zellen, pause=0)
+        z.zeige(dichte, o, h, A, "dichte")
+        while len(zeilen) == 2 * i and z.faden.is_alive():
+            z.faden.join(0.02)
+        z.zeige(*_kugeln(1.0, ((0, 0, 0), 10)), A, "weniger")
+        z.fertig()
+    assert len(zeilen) == 6
+    for a, b in zip(zeilen[::2], zeilen[1::2]):
+        assert abs(a["masse"] / wahr - 1) < 0.02 and abs(b["masse"] / (wahr * 1000 / 1216) - 1) < 0.02
+        assert abs(b["minus"] / (wahr * 216 / 1216) - 1) < 0.2 and b["plus"] < 0.02 * wahr
+
+
 def test_zeichner_haelt_nie_auf(tmp_path):
     """Schnelle Folge: zeige kehrt sofort zurück, der letzte Stand kommt immer, ein kaputtes Bild schadet nicht."""
     zeilen, A = [], _Lage()

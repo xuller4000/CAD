@@ -27,7 +27,7 @@ def _rechnen(a):
         ansicht.aus_nachweis(ordner / f"{name}.html", b, e["bild"], name)
     else:
         from . import ablauf
-        b, _ = ablauf.rechne(a.aufgabe, ordner, name, a.stufe, a.anteil, melde=melde)
+        b, _ = ablauf.rechne(a.aufgabe, ordner, name, a.stufe, a.anteil, melde=melde, leicht=a.leicht)
     n, spitze = b["nachweis"][-1], max(x["max"] for x in b["nachweis"])
     st = int(b["grenze"] < 100 or not b["bestanden"])           # knapp daneben muss man auch sehen
     melde(f"{'BESTANDEN' if b['bestanden'] else 'NICHT BESTANDEN'}: {b['masse']:.3f} kg, P99 {n['p99']:.0f} von {b['grenze']:.0f} MPa, "
@@ -47,7 +47,7 @@ def main(argv=None):
             s.reconfigure(encoding="utf-8", errors="replace")
     if argv[:1] == ["rechner"]:                                 # so startet die Oberfläche ihren Rechenprozess
         from .app import rechner
-        return rechner.main(*argv[1:5], float(argv[5]))
+        return rechner.main(*argv[1:5], float(argv[5]), "leicht" in argv[6:])
     if argv[:1] == ["selbsttest"]:
         from .app import selbsttest
         return selbsttest.main(argv[1:])
@@ -60,6 +60,7 @@ def main(argv=None):
     p.add_argument("--name", help="Dateiname der Ergebnisse (Standard: Name der Aufgabe)")
     p.add_argument("--stufe", choices=("entwurf", "standard", "fein"), default="standard")
     p.add_argument("--anteil", type=float, default=0.2, help="Startmasse als Anteil des vollen Bauraums")
+    p.add_argument("--leicht", action="store_true", help="mehrere Anfänge durchsuchen, mit dem leichtesten weiterrechnen")
     p.add_argument("--fein", help='Einstellungen aus feinform.FEIN als JSON, z. B. \'{"kerbziel": 200}\'. Ersetzt --stufe')
     p.add_argument("--grob", help="Einstellungen aus lauf.VOREINSTELLUNG als JSON. Ersetzt --stufe")
     p.add_argument("--port", type=int, default=0, help="Oberfläche: fester Port")

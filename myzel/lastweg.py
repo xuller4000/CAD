@@ -48,7 +48,7 @@ def auslaeufe(norm, h, melde=print):
         finally:
             tmp.unlink()
     B, vorher = Aufgabe(norm, h), None
-    for q, a in zip(d["anschluesse"], B.anschluesse):
+    for q, a in zip([q for q in d["anschluesse"] if q["typ"] != "sperre"], B.anschluesse):
         if a.typ != "lager" or a.flaeche or not a.rund or a.R < 15 or q.get("stirn"):
             continue
         vorher = vorher or grenze()
@@ -115,7 +115,7 @@ def wandstark(g, h, wand, stab=1.5):
 def bauraum(auf, X):
     """Abstandsfeld des Bauraums ohne Anschlussbohrungen, an den Lagern mit Auslauf."""
     bau = kern.netzabstand(auf.tri_zu, X.n, np.asarray(X.o), X.h, 8.0)
-    s = umlage.stirnraum(auf, X)
+    s = umlage.sperrraum(auf, X)
     return bau if s is None else np.maximum(bau, s).astype(np.float32)
 
 
@@ -156,6 +156,8 @@ def dimensionieren(auf, f, st, sigma, wand, kehle, runden=40, schritt=0.6, p=16.
         st.rechne(rho, 1.0, tol=3e-3)
         c, vm, m = st.arbeit(), st.mises(), (rho > 0.5) & st.maske & zone
         spitze, masse = float(np.quantile(vm[m], 0.998)), float(rho.sum() * kg)
+        if gut is None and not (np.isfinite(spitze) and np.isfinite(c) and c > 0):
+            raise RuntimeError("Die Form trägt die Last nicht")
         if gut is not None and not (0 < c < 1.3 * gut[1] and spitze < max(1.6 * gut[2], 1.5 * sigma)):    # ein Strang ist gerissen: zurück, kleiner weiter
             tempo *= 0.5
             melde(f"  Schritt {i}: Spitze {spitze:.0f} MPa, Nachgiebigkeit {c:.0f}, zurück auf {gut[2]:.0f} MPa und kleiner weiter")
@@ -239,8 +241,32 @@ def dichte(norm, masse, sigma, zellen, schritte=50, r_filter=None, melde=print, 
     return A, r["xf"]
 
 
+def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.5, 2.0), melde=print, merken=None, runde=None, **kw):
+    """Die Suche findet immer nur das nächstgelegene Tal, und welches, entscheidet der Anfang. Darum mehrere Anfänge, der leichteste gewinnt.
+    anfaenge: Vielfache der Startmasse. runde(k, n) meldet den Beginn von Anfang k. Rückgabe wie suche()."""
+    beste, fehler, n = None, None, len(anfaenge)
+    for k, q in enumerate(anfaenge):
+        if runde:
+            runde(k, n)
+        melde(f"Anfang {k + 1} von {n}: Start mit {q * masse:.3f} kg")
+        try:
+            z = suche(norm, q * masse, sigma, zellen, melde=melde, merken=merken, **kw)
+        except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:       # einer darf scheitern, solange ein anderer trägt
+            fehler = e
+            melde(f"Anfang {k + 1} trägt nicht: {e}")
+            continue
+        melde(f"Anfang {k + 1}: {z[2]:.3f} kg bei voller Ausnutzung")
+        if beste is None or z[2] < beste[0][2]:
+            beste = z, k
+        del z
+    if beste is None:
+        raise fehler
+    melde(f"Am leichtesten ist Anfang {beste[1] + 1} mit {beste[0][2]:.3f} kg, damit geht es weiter")
+    return beste[0]
+
+
 def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_filter=None, melde=print, merken=None):
-    """masse: Startmasse in kg. sigma: Grenzspannung in MPa. Rückgabe: (Aufgabe, (g, loch, bau, o, h))."""
+    """masse: Startmasse in kg. sigma: Grenzspannung in MPa. Rückgabe: (Aufgabe, (g, loch, bau, o, h), Masse bei voller Ausnutzung)."""
     t0 = time.time()
     # Eine dicke Mindestwand muss die Suche von Anfang an kennen. Sonst findet sie dünne Rippen, die danach nur aufgedickt werden. Zu breit
     # gefiltert bleibt von schlanken Wegen aber nur Grau übrig, dann noch einmal feiner
@@ -259,7 +285,7 @@ def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_fil
 
 
 def forme(norm, A, xf, sigma, runden=30, h_form=0.92, melde=print, merken=None, wand=None, stab=1.5, **kw):
-    """Vom Dichtefeld zur dimensionierten Form. Rückgabe: (Aufgabe, (g, loch, bau, o, h))."""
+    """Vom Dichtefeld zur dimensionierten Form. Rückgabe: (Aufgabe, (g, loch, bau, o, h), Masse bei voller Ausnutzung)."""
     M, V, h = merken or (lambda *a: None), A.verfahren, A.h
     wand, kehle = V.dicke(wand or max(WAND, 0.6 * h)), V.kehle(3.0)
     z = oberflaeche(A, xf, h_form, wand, kehle, melde)
@@ -270,7 +296,7 @@ def forme(norm, A, xf, sigma, runden=30, h_form=0.92, melde=print, merken=None, 
     st.nur_nachweis()
     z = umlage.anbinden(B, z, melde=melde, hals=wand / 1.5)
     f = stummel(B, umfuellen(z[0], (z[3], z[4]), (o, B.n, B.h)), st, sigma, melde)
-    f = dimensionieren(B, f, st, 0.95 * sigma, wand, kehle, runden, melde=melde, merken=lambda it, g, vm: M("wand", B, g), **kw)[0]
+    f, verl = dimensionieren(B, f, st, 0.95 * sigma, wand, kehle, runden, melde=melde, merken=lambda it, g, vm: M("wand", B, g), **kw)
     X = nd.Gitter(z[3], z[4], z[0].shape)
     fest = weich_max(B.formfelder(X)[0], z[2], 1.0).astype(np.float32)
 
@@ -279,4 +305,4 @@ def forme(norm, A, xf, sigma, runden=30, h_form=0.92, melde=print, merken=None, 
     g = rein(umfuellen(f, (o, B.h), (z[3], z[0].shape, z[4])))
     g = rein(haut.schliessen(wandstark(g, z[4], 0.9 * wand, 1.2), z[4], kehle))
     g = kern.abstand(umlage._groesstes(V.formen(g, z[4], z[2], fest)), z[4])
-    return B, (g, *z[1:])
+    return B, (g, *z[1:]), min(v["masse"] * max(1.0, v["spitze"] / (0.95 * sigma))**1.5 for v in verl)

@@ -22,10 +22,10 @@ def _lies(f, o, h, X):
 
 
 def wanderung(bild, X, grenze):
-    """Abstand der Punkte X zur Fläche von bild = (Feld, Ursprung, h) in mm, außen positiv, auf +-grenze gekappt.
+    """Abstand der Punkte X zur Fläche von bild = (Feld, Ursprung, h, ...) in mm, außen positiv, auf +-grenze gekappt.
 
     Durch das Gefälle geteilt, damit auch Dichtefelder ohne echte Abstände passen."""
-    f, o, h = bild
+    f, o, h = bild[:3]
     d = _lies(f, o, h, X)
     g2 = sum((_lies(f, o, h, X + e) - _lies(f, o, h, X - e))**2 for e in 0.5 * h * np.eye(3))
     return np.clip(d / np.maximum(np.sqrt(g2) / h, 0.15), -grenze, grenze)
@@ -36,16 +36,19 @@ def _fuellung(f, h):
 
 
 def unterschied(neu, alt):
-    """(Volumen neu, dazugekommen, weggefallen) in mm³."""
-    f, o, h = neu
-    a = _fuellung(f, h)
+    """(Volumen neu, dazugekommen, weggefallen) in mm³. Bilder sind (Feld, Ursprung, h, Rechenweite).
+
+    Die Füllung einer Zelle folgt der Rechenweite: Dichtefelder enden bei ihrer halben Weite, mit der Weite eines
+    ausgedünnten Rasters gemessen wäre jede leere Zelle noch zu einem Viertel voll."""
+    f, o, h, w = neu
+    a = _fuellung(f, w)
     if alt is None:
         return float(a.sum()) * h**3, None, None
     if alt[0].shape == f.shape and alt[2] == h and np.allclose(alt[1], o):
-        b = _fuellung(alt[0], h)
+        b = _fuellung(alt[0], alt[3])
     else:                                                       # anderes Raster: Zelle für Zelle nachschlagen
         x = [(o[k] + h * np.arange(f.shape[k]) - alt[1][k]) / alt[2] for k in range(3)]
-        b = _fuellung(map_coordinates(alt[0], np.meshgrid(*x, indexing="ij"), order=1, mode="nearest", prefilter=False), alt[2])
+        b = _fuellung(map_coordinates(alt[0], np.meshgrid(*x, indexing="ij"), order=1, mode="nearest", prefilter=False), alt[3])
     d = a - b
     d[np.abs(d) < 0.04] = 0                                     # Rauschen vom Umrastern
     return float(a.sum()) * h**3, float(np.maximum(d, 0).sum()) * h**3, float(np.maximum(-d, 0).sum()) * h**3
@@ -78,10 +81,11 @@ class Zeichner:
     def zeige(self, f, o, h, auf, was=""):
         """Kehrt sofort zurück; f wird kopiert."""
         s = max(1, int(np.ceil((np.prod(f.shape) / self.zellen)**(1 / 3) - 0.15)))
+        w, voll = float(h), float(_fuellung(np.asarray(f, np.float32), h).sum(dtype=float)) * float(h)**3      # Masse aus allen Zellen, nicht nur den gezeigten
         f = np.array(f[::s, ::s, ::s], np.float32)
-        h = float(h) * s
+        h = w * s
         with self.neu:
-            self.wartet = np.clip(f, -4 * h, 4 * h, out=f), np.asarray(o, float), h, auf, was
+            self.wartet = np.clip(f, -4 * h, 4 * h, out=f), np.asarray(o, float), h, w, voll, auf, was
             self.neu.notify()
 
     def fertig(self, warte=60):
@@ -106,13 +110,13 @@ class Zeichner:
             if not self.ende:
                 time.sleep(max(0.0, self.pause - (time.time() - t0)))
 
-    def _zeichne(self, f, o, h, auf, was):
+    def _zeichne(self, f, o, h, w, voll, auf, was):
         from .. import flaeche
         if not (f < 0).any() or not (f > 0).any():
             return
         V, F = flaeche.dreiecke(f, o, h, groesste=False, ausweichen=False)
-        bild, m, dm = (f, o, h), getattr(auf, "m", 1.0), 2 * h
-        voll, plus, minus = unterschied(bild, self.alt and self.alt[0])
+        bild, m, dm = (f, o, h, w), getattr(auf, "m", 1.0), 2 * h
+        _, plus, minus = unterschied(bild, self.alt and self.alt[0])
         aus = dict(dm=dm * m)
         if self.alt is None:
             aus["neu"] = _haut(auf.global_(V), F)

@@ -56,7 +56,7 @@ def _bleib_wach():
         pass
 
 
-def main(pfad, ordner, name, stufe, anteil):
+def main(pfad, ordner, name, stufe, anteil, leicht=False):
     from .. import ablauf
     _haenge_an_myzel()
     _bleib_wach()
@@ -95,7 +95,7 @@ def main(pfad, ordner, name, stufe, anteil):
     zeichner = Zeichner(ordner / "verlauf", sag)
     try:
         b, bild = ablauf.rechne(pfad, ordner, name, stufe, anteil, melde=melde, phase=phase,
-                                vorschau=lambda f, o, h, A: zeichner.zeige(f, o, h, A, schritt[0]))
+                                vorschau=lambda f, o, h, A: zeichner.zeige(f, o, h, A, schritt[0]), leicht=leicht)
         from ..aufgabe import Aufgabe
         A = Aufgabe(ordner / "aufgabe_norm.json", 50.0, 1.0)
         V, F, s = haut_mit_spannung(bild)
@@ -124,4 +124,4 @@ def main(pfad, ordner, name, stufe, anteil):
 
 
 if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:5], float(sys.argv[5])))
+    sys.exit(main(*sys.argv[1:5], float(sys.argv[5]), "leicht" in sys.argv[6:]))

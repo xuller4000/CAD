@@ -158,7 +158,8 @@ class Aufgabe:
             p = self.lokal(l["mitte"]) if "mitte" in l else np.array(l["mitte_lokal"], float) / m
             self.tri = loch_schliessen(self.tri, p, einheit(drehe(l["achse"]) if "achse" in l else l["achse_lokal"]), float(l["radius"]) / m)
         netz = anlage.verschweisst(self.tri) if any(a.get("form") == "flaeche" for a in d["anschluesse"]) else None
-        self.anschluesse = [anlage.Anlage(a, netz, self.lokal, drehe, m) if a.get("form") == "flaeche" else Anschluss(a, self.lokal, drehe, m) for a in d["anschluesse"]]
+        self.anschluesse = [anlage.Anlage(a, netz, self.lokal, drehe, m) if a.get("form") == "flaeche" else Anschluss(a, self.lokal, drehe, m) for a in d["anschluesse"] if a["typ"] != "sperre"]
+        self.sperren = [anlage.Anlage(a, netz, self.lokal, drehe, m) for a in d["anschluesse"] if a["typ"] == "sperre"]     # Flächen, vor denen kein Material stehen darf, siehe umlage.sperrraum
         # Bauraum ohne die Anschlussbohrungen: die Endform bekommt sie als exakte Zylinder
         self.tri_zu = self.tri
         for a in self.anschluesse:
@@ -232,9 +233,9 @@ class Aufgabe:
         self.f_bau = kern.netzabstand(self.tri, self.n, self.g0 + h / 2, h, 6 * h)
         self.f_bau = kern.abstand(self.f_bau, h)
         G = self.zellen()
-        if any(a.stirn for a in self.anschluesse):               # freier Raum über den Ringflächen gehört nicht zum Bauraum
-            from .umlage import stirnraum
-            self.f_bau = np.maximum(self.f_bau, stirnraum(self, G)).astype(np.float32)
+        if self.sperren or any(a.stirn for a in self.anschluesse):      # gesperrter Raum gehört nicht zum Bauraum
+            from .umlage import sperrraum
+            self.f_bau = np.maximum(self.f_bau, sperrraum(self, G)).astype(np.float32)
         self.f_fest, self.f_loch = self.formfelder(G)
         self.f_fest = np.maximum(self.f_fest, self.f_bau)
         self.innen = (self.f_bau < 0) & (self.f_loch > 0)

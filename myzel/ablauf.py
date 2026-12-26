@@ -3,6 +3,7 @@
 import json
 import shutil
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -80,7 +81,7 @@ def bohrung_bei(auf, ort):
 def voller_bauraum(B, z, grenze, sitze, netz, melde=print):
     """Findet das Umlagern keine haltende Form: Hielte wenigstens der ganze Bauraum? Rückgabe: seine Spitze, wo sie sitzt, und ob er hält."""
     bau, o, h = z[2], np.asarray(z[3], float), float(z[4])
-    stirn = umlage.stirnraum(B, nd.Gitter(o, h, bau.shape))
+    stirn = umlage.sperrraum(B, nd.Gitter(o, h, bau.shape))
     g = bau if stirn is None else np.maximum(bau, stirn)
     try:
         e = umlage.spannungen(B, kern.abstand(g.astype(np.float32), h), umlage.bohrungen(B, g.shape, o, h), o, h, netz, sitze)
@@ -113,8 +114,9 @@ def straenge(norm, ordner, grob, fein, h_form, melde, merken, phase, vorschau):
     return B, z, g
 
 
-def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None):
-    """Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
+def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None, leicht=False):
+    """leicht: mehrere Anfänge durchsuchen und mit dem leichtesten weitermachen, statt nur mit der Startmasse anteil.
+    Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
     t0, ordner = time.time(), Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
     d = json.loads(Path(pfad).read_text(encoding="utf-8"))
@@ -132,13 +134,16 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     zul = fein["grenze"]
     reihenfolge = dict(lastweg=(0.04, "Lastwege suchen"), wand=(0.30, "Wandstärken anpassen"), naehrboden=(0.03, "Nährboden"), keimung=(0.06, "Keimung"), anpassung=(0.08, "Stränge anpassen"), optimum=(0.10, "Lastwege suchen"),
                        haut=(0.22, "Form wachsen lassen"), fein=(0.38, "Feinschritt"), form=(0.46, "Glätten und dimensionieren"))
-    zaehler = {}
+    zaehler, anfang = {}, [0, 1]
 
     def merken(stufe_, A, f, *_):
         a, titel = reihenfolge.get(stufe_, (0.46, "Glätten und dimensionieren"))
         zaehler[stufe_] = zaehler.get(stufe_, 0) + 1
         ende = dict(lastweg=0.29, wand=0.45, naehrboden=0.05, keimung=0.08, anpassung=0.10, optimum=0.21, haut=0.37, fein=0.45).get(stufe_, 0.56)
-        phase(titel, a + (ende - a) * (1 - 0.93**zaehler[stufe_]))
+        a += (ende - a) * (1 - 0.93**zaehler[stufe_])
+        if stufe_ in ("lastweg", "wand", "naehrboden"):           # bei mehreren Anfängen teilen sie sich die Strecke bis 45 %
+            a = 0.03 + (anfang[0] + (a - 0.03) / 0.42) / anfang[1] * 0.42
+        phase(titel, a)
         if stufe_ == "naehrboden":
             f = (0.5 - np.asarray(f, np.float32) / float(np.max(f))) * 8 * A.h    # Dichte steil in Abstand übersetzt: Masse gleich der gezeigten Form
         if np.shape(f) == tuple(A.n):
@@ -146,12 +151,16 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     zeige = lambda g: vorschau(np.maximum(np.asarray(g, np.float32), -umlage.bohrungen(B, g.shape, z[3], float(z[4]))), z[3], float(z[4]), B)  # noqa: E731
     try:
         # Formzwänge lassen bei wenig Material keinen durchgehenden Lastweg übrig, die Suche beginnt dort schwer und nimmt ab
-        B, z = lastweg.suche(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
+        def runde(k, n):
+            anfang[:] = k, n
+            zaehler.clear()
+        weg = partial(lastweg.leichteste, runde=runde) if leicht else lastweg.suche
+        B, z, _ = weg(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
         g, ab = z[0], 0.46
         um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, strak=STUFEN[stufe]["strak"])
     except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
         melde(f"Feines Gitter ohne tragende Form ({e}), weiter mit gewachsenen Strängen")
-        ab = 0.70
+        ab, anfang[1] = 0.70, 1
         B, z, g = straenge(norm, ordner, grob, fein, voll["h_form"], melde, merken, phase, vorschau)
     zeige(g)
     # Über scharfe Kanten des Bauraums schwingt die Freiformfläche, der CAD-Schritt müsste sie dort nachträglich dünner machen. Umgelagert

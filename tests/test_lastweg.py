@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from myzel import kern, lastweg, optimum, umlage
 from myzel.aufgabe import Aufgabe
@@ -72,7 +73,7 @@ def test_kleiner_lauf_haengt_zusammen_und_bleibt_im_bauraum(tmp_path):
     p, texte = lade(tmp_path), []
     A0 = Aufgabe(p, 4.0)
     voll = A0.innen.sum() * A0.h**3 * A0.werkstoff["rho"]
-    B, z = lastweg.suche(p, 0.25 * voll, 200.0, 40e3, schritte=24, runden=10, h_form=1.4, melde=texte.append)
+    B, z, _ = lastweg.suche(p, 0.25 * voll, 200.0, 40e3, schritte=24, runden=10, h_form=1.4, melde=texte.append)
     g, loch, bau, o, h = z
     voxel = umlage.augen(B, g.shape, o, h, bau, umlage.bohrungen(B, g.shape, o, h))
     assert not umlage.lose_augen(B, g, o, h, bau, voxel, 1.0)[0]
@@ -98,3 +99,19 @@ def test_gefuelltes_loch_gehoert_zum_bauraum(tmp_path):
             pass
         volumen[name] = abs(np.einsum("ij,ij->", T.tri[:, 0], np.cross(T.tri[:, 1], T.tri[:, 2]))) / 6
     assert abs(volumen["offen"] / volumen["voll"] - (1 - 6**2 / 20**2)) < 2e-3
+
+
+def test_leichtester_anfang_gewinnt(monkeypatch):
+    """Von mehreren Anfängen geht der leichteste weiter, ein gescheiterter stört nicht, und ohne einen tragenden kommt der Fehler durch."""
+    massen, runden, texte = {1.0: 2.0, 0.5: 1.6, 2.0: None}, [], []
+
+    def suche(norm, masse, sigma, zellen, **kw):
+        m = massen[masse / 3.0]
+        if m is None:
+            raise RuntimeError("Die Form trägt die Last nicht")
+        return "B", f"z{m}", m
+    monkeypatch.setattr(lastweg, "suche", suche)
+    assert lastweg.leichteste("n", 3.0, 200.0, 1e5, anfaenge=tuple(massen), melde=texte.append, runde=lambda k, n: runden.append((k, n))) == ("B", "z1.6", 1.6)
+    assert runden == [(0, 3), (1, 3), (2, 3)] and "Anfang 2" in texte[-1]
+    with pytest.raises(RuntimeError, match="trägt die Last nicht"):
+        lastweg.leichteste("n", 3.0, 200.0, 1e5, anfaenge=(2.0,), melde=texte.append)

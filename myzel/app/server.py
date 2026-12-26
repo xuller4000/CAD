@@ -61,6 +61,11 @@ def _json(x):
         return json.dumps(rein(x), ensure_ascii=False).encode("utf-8")
 
 
+def _leicht(p):
+    """So leicht wie möglich? Projekte aus älteren Fassungen kennen die Wahl nicht, dort zählt eine selbst verstellte Startmasse."""
+    return bool(p.setdefault("leicht", p.get("anteil", 0.2) == 0.2))
+
+
 def rechenbefehl(*args):
     """Derselbe Rechner, als Unterprozess: im fertigen Programm die Programmdatei selbst, sonst python -m myzel."""
     kopf = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "myzel"]
@@ -209,7 +214,7 @@ class Werkstatt:
             raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
         w = werkstoffe.fuer_projekt(werkstoffe.finde(STANDARD, self.db.liste()))
         d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff=w, anschluesse=[], lasten=[], knicken=3)
-        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2))
+        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True))
         self.offen = name
         return self.lade(name)
 
@@ -234,6 +239,7 @@ class Werkstatt:
             _aufraeumen(o, (o / "ergebnis" / "ergebnisnetz.json").is_file())
         p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
         _gruppe(p["aufgabe"])
+        _leicht(p)
         n = self._netz(o / p["aufgabe"]["bauraum"])
         self.offen = name
         return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), werte=self._werte(o, p["aufgabe"]), ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))
@@ -258,7 +264,7 @@ class Werkstatt:
                 raise ValueError(f[0])
             e = _beiseite(o)
             (o / "aufgabe.json").write_text(json.dumps(p["aufgabe"], indent=1, ensure_ascii=False), encoding="utf-8")
-            self.lauf = Lauf(rechenbefehl(o / "aufgabe.json", e, "bauteil", p.get("stufe", "standard"), p.get("anteil", 0.2)), e, lambda gut: _aufraeumen(o, gut))
+            self.lauf = Lauf(rechenbefehl(o / "aufgabe.json", e, "bauteil", p.get("stufe", "standard"), p.get("anteil", 0.2), *(["leicht"] if _leicht(p) else [])), e, lambda gut: _aufraeumen(o, gut))
             self.lauf.projekt = o.name
         return dict(ok=True)
 

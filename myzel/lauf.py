@@ -9,6 +9,7 @@ from .aufgabe import FREI, Aufgabe, kehl_max, kehl_min, weich_max, weich_min
 from .geflecht import anpassen, form, keimen, probe
 from .naehrboden import naehrboden
 from .optimum import optimiere
+from .umlage import sperrraum
 from .wachstum import Statik
 from .kern import nd
 
@@ -63,6 +64,8 @@ def endform(auf, f, h, kehle, straken=3.0, melde=None):
         if a.rund:
             zapfen = np.minimum(zapfen, a.prisma(X, 2.0, L=a.L - 1.0))
     bau = kern.netzabstand(auf.tri_zu, n, o, h, 8.0)
+    zu = sperrraum(auf, nd.Gitter(np.asarray(o, float), h, tuple(n)))
+    bau = bau if zu is None else np.maximum(bau, zu)
     fest = weich_max(fest, bau, 1.0)
     gross = lagermantel(auf, bau, o, h)                         # Mantel der großen Lager frei von Beulen
 

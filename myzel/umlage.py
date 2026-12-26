@@ -60,6 +60,21 @@ def stirnraum(auf, X):
     return aus
 
 
+def sperrraum(auf, X):
+    """Alles, was im Bauraum frei bleiben muss, auf dem Gitter X: positiv = gesperrt. None, wenn nichts gesperrt ist.
+
+    Eine gesperrte Fläche hält Material auf Abstand (wand der Sperre). Die Ringe um Bohrungen und die Auflagen an Flächen gehen vor:
+    Eine Sperre darf keinen Anschluss anschneiden."""
+    aus = stirnraum(auf, X)
+    if auf.sperren:
+        g = np.max([-a.prisma(X, a.wand) for a in auf.sperren], 0)
+        for a in auf.anschluesse:
+            if a.wand > 0:
+                g = np.minimum(g, a.prisma(X, a.wand + 0.3))
+        aus = g if aus is None else np.maximum(aus, g)
+    return aus if aus is None else np.clip(aus, -99, 99).astype(np.float32)
+
+
 def _aufs_gitter(form, o, h, X, w, groesster=False):
     H = np.zeros(form, np.float32)
     k = np.round((X - o) / h).astype(int)
@@ -316,7 +331,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             zapfen = np.minimum(zapfen, a.prisma(raum, 2.0, L=a.L - 1.0))
     fest = np.minimum(fest, weich_max(zapfen, bau, 1.0))        # Bohrungen bleiben gefüllt, geschnitten wird am Schluss exakt
     frei = np.maximum(bau + 0.2, -1e3)
-    stirn = stirnraum(auf, raum)
+    stirn = sperrraum(auf, raum)
     if stirn is not None:
         frei = np.maximum(frei, stirn)
         fest = np.maximum(fest, stirn)

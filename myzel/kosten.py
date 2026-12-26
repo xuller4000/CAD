@@ -97,7 +97,7 @@ def _anschluesse(aufgabe, Q, tri=None):
     """Was an den Anschlüssen bearbeitet wird: Bohrungen (Durchmesser, Länge, cm²) und ebene Flächen, und aus wie vielen Richtungen."""
     aus, achsen = [], []
     for a in aufgabe.get("anschluesse") or []:
-        if a.get("typ") == "frei" and a.get("form") == "flaeche":
+        if a.get("typ") == "sperre" or a.get("typ") == "frei" and a.get("form") == "flaeche":
             continue
         n = np.asarray(a.get("achse") or [0, 0, 1.0], float)
         n = n / (np.linalg.norm(n) or 1.0)
