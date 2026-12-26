@@ -300,9 +300,10 @@ class Verfahren:
             if v.get("guss") or self.name == "schmieden":
                 sag("Teilungsebene", "eben" if eben else f"gekröpft, {de(sprung, 0)} mm Höhenunterschied", "", None, "")
         loecher = [a for a in auf.anschluesse if not a.flaeche]
+        ab = self.oeffnung or KERN_AB
         quer = [a for a in loecher if self.zwang == "zug" and abs(a.a[self.achse]) < 0.99]
         if self.zwang == "zug" and self.name != "fraesen3":
-            klein = [a.name for a in loecher if 2 * a.R * m < KERN_AB or a in quer]
+            klein = [a.name for a in loecher if 2 * a.R * m < ab or a in quer]
             if klein:
                 sag("Bohrungen", f"{len(klein)} von {len(loecher)} spanend", "", None, f"Voll gegossen und danach gebohrt: {', '.join(klein)}." if v.get("guss") else f"Nachträglich gebohrt: {', '.join(klein)}.")
         elif quer:
@@ -320,7 +321,7 @@ class Verfahren:
             sag("Öffnungen und Taschen", "weit genug" if gut else "zu eng", f"ab {de(self.oeffnung, 0)} mm" + (f", höchstens {de(b[0])} bis {de(b[1])} x so tief wie breit" if b else ""), gut,
                 "" if gut else "Dort bricht der Sand beim Ausheben des Modells ab." if b else "Dort ist für das Werkzeug kein Platz.")
         if v.get("guss"):
-            gegossen = [a for a in loecher if 2 * a.R * m >= KERN_AB and a not in quer]
+            gegossen = [a for a in loecher if 2 * a.R * m >= ab and a not in quer]
             roh = np.maximum(g, -_bohrungen(auf, g.shape, o, h, gegossen)) if gegossen else g
             knoten = waermeknoten(roh, h, max(0.75 * self.wand / m, 2.5 * h))      # bis zur anderthalbfachen Mindestwand läuft es von selbst voll (Annahme)
             for k in knoten:
@@ -449,7 +450,26 @@ def teilung(g, h, achse, weite=16.0):
     oben, unten = (ndimage.gaussian_filter(q, s, mode="nearest", truncate=6) for q in (w * (lo + hi) / 2, w))
     mitte = np.average((l + r) / 2, weights=w[hat])
     e = 1e-6 * unten.max()
-    return (oben + e * mitte) / (unten + e), False
+    # Die sanfte Fläche läuft an manchem Strang vorbei, und der würde bis zu ihr hin aufgefüllt. Sie weicht dort aus, höchstens mit 45 Grad
+    p = (oben + e * mitte) / (unten + e)
+    hoch, tief = _kegel(np.where(hat, hi, np.inf)), -_kegel(np.where(hat, -lo, np.inf))
+    nah = np.isfinite(hoch) & np.isfinite(tief)
+    return np.where(nah, np.clip(p, np.minimum(tief, (np.where(nah, tief, 0) + np.where(nah, hoch, 0)) / 2), np.maximum(hoch, (np.where(nah, tief, 0) + np.where(nah, hoch, 0)) / 2)), p), False
+
+
+def _kegel(f, schritte=64):
+    """Größte Fläche unter f, die nirgends steiler ist als 45 Grad, in Gitterschritten."""
+    f = np.asarray(f, float).copy()
+    for _ in range(schritte):
+        alt = f.copy()
+        for i, j in ((0, 1), (1, 0), (1, 1), (1, -1)):
+            for v in (1, -1):
+                hin = tuple(slice(max(0, v * q), n + min(0, v * q)) for q, n in zip((i, j), f.shape))
+                her = tuple(slice(max(0, -v * q), n + min(0, -v * q)) for q, n in zip((i, j), f.shape))
+                f[hin] = np.minimum(f[hin], alt[her] + np.hypot(i, j))
+        if np.array_equal(f, alt):
+            break
+    return f
 
 
 def entformbar(g, h, achse, tan=0.0, grenze=None, zp=None):
@@ -586,8 +606,7 @@ def sandballen(g, h, achse, zp, weite, tief=None):
         mitte = luft >= r
         if tief:                                                # wie hoch das Material rings um die Scheibe über dieser Schicht steht
             q = int(np.ceil(1.45 * r / h))
-            fuss = _kreis(q)
-            auf_, ab_ = (ndimage.grey_dilation(np.where(np.isfinite(s), s, -9 * n), footprint=fuss) for s in (spitze, -sohle))
+            auf_, ab_ = (_kreismax(np.where(np.isfinite(s), s, -9 * n), q) for s in (spitze, -sohle))
             hoehe = np.where(oben, auf_ - np.maximum(z, zp), ab_ + np.minimum(z, zp)) * h
             mitte &= hoehe <= 2 * r * np.where(oben, tief[0], tief[1])
             if r < zahl[-1]:                                    # ohne Ufer in der Nähe entscheidet die nächstgrößere Scheibe
@@ -598,9 +617,14 @@ def sandballen(g, h, achse, zp, weite, tief=None):
     return np.moveaxis(neu, 0, achse)
 
 
-def _kreis(q):
-    i = np.arange(-q, q + 1)
-    return i[:, None]**2 + i[None]**2 <= q * q
+def _kreismax(f, q):
+    """Größter Wert im Umkreis von q Zellen, zeilenweise zusammengesetzt."""
+    aus = np.full(f.shape, -np.inf)
+    for j in range(-min(q, len(f) - 1), min(q, len(f) - 1) + 1):
+        z = ndimage.maximum_filter1d(f[max(0, j):len(f) + min(0, j)], 2 * int(np.sqrt(q * q - j * j)) + 1, axis=1, mode="nearest")
+        ziel = aus[max(0, -j):len(f) + min(0, -j)]
+        np.maximum(ziel, z, out=ziel)
+    return aus
 
 
 def _ebenenweit(frei, h, feld=None):
@@ -648,8 +672,11 @@ def kleinste_wand(g, h, bis):
         offen = haut.oeffnen(g, h, d / 2)
         mitte = fest & (offen > min(0.8, 0.3 * d)) & (g <= nd.minimum_filter(g, 3) + 0.25 * h)
         if mitte.sum() > 6:
-            i = np.argwhere(mitte)
-            return float(d), i[np.argmin(g[mitte] * -1)]
+            i = np.argwhere(mitte)                              # die Mitte der Wand liegt meist zwischen den Gitterpunkten, aus den Nachbarn folgt, wo
+            vor, nach = (np.stack([g[tuple(np.clip(i + v * e, 0, np.array(g.shape) - 1).T)] for e in np.eye(3, dtype=int)], 1) for v in (1, -1))
+            t = 2 * (np.linalg.norm(np.clip(0.5 * (vor - nach), -0.5 * h, 0.5 * h), axis=1) - g[mitte])
+            if (t < d).sum() > 6:
+                return float(np.sort(t)[6]), i[t.argmin()]
     return float("inf"), None
 
 
