@@ -63,9 +63,12 @@ def pruefe(d):
             if a["flaeche"] in ganz:
                 sag("fehler", "anschluesse", f"{ganz[a['flaeche']]} und {a['name']} liegen auf derselben ganzen Fläche. Bitte eines davon entfernen oder auf einen Kreis begrenzen.")
             ganz[a["flaeche"]] = a["name"]
+    for a in [a for a in an if a["typ"] == "behalten"]:
+        if not a.get("radius") and a.get("flaeche") in ganz:
+            sag("fehler", "anschluesse", f"{ganz[a['flaeche']]} und {a['name']} liegen auf derselben ganzen Fläche. Unter einem Lager oder einer Last bleibt sie ohnehin stehen, {a['name']} kann weg.")
     for a in sperren:
         if not a.get("radius") and a.get("flaeche") in ganz:
-            sag("fehler", "anschluesse", f"{ganz[a['flaeche']]} und {a['name']} liegen auf derselben ganzen Fläche. Eine gesperrte Fläche kann nichts halten.")
+            sag("fehler", "anschluesse", f"{ganz[a['flaeche']]} und {a['name']} liegen auf derselben ganzen Fläche. Vor einer Auflage kann kein Raum frei bleiben.")
     faelle = d.get("lasten", [])
     if not faelle:
         sag("fehler", "lasten", "Es fehlt noch eine Kraft.")

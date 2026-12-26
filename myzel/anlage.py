@@ -153,6 +153,7 @@ class Anlage:
         self.wand = float(d.get("wand") or 4 * m) / m
         self.kante = 0.0
         self.sitz = float(d["sitz"]) * m if d.get("sitz") else None
+        self.verteilt = self.typ == "behalten"                   # bleibt nur stehen: keine starre Schicht davor, die das Teil versteift
         self.dreht = False                                       # eine Fläche hält immer alle Richtungen
         self.s = np.cross(self.a, np.eye(3)[np.abs(self.a).argmin()])
         self.s /= np.linalg.norm(self.s)

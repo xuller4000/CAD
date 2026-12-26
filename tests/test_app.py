@@ -659,3 +659,14 @@ def test_ringe_nach_verfahren_und_durchmesser(tmp_path):
     auf = Aufgabe(tmp_path / n / "aufgabe.json", 4.0)
     ring = {x.name: x.wand * auf.m for x in auf.anschluesse}
     assert ring[a["name"]] == pytest.approx(max(2.5, auf.verfahren.wand)) and abs(q["werte"]["ringe"][a["name"]] - ring[a["name"]]) < 0.06 and ring[b["name"]] == 4
+
+
+def test_gesperrte_flaechen_von_1_10_0_bleiben_stehen():
+    """Dort hieß „Sperren“ noch Raum freihalten. Umgestellt wird einmal, ein neu gewähltes Freihalten bleibt."""
+    from myzel.app import server
+    p = dict(aufgabe=dict(anschluesse=[dict(typ="sperre"), dict(typ="lager")]))
+    server._behalten(p)
+    assert [a["typ"] for a in p["aufgabe"]["anschluesse"]] == ["behalten", "lager"] and p["behalten"]
+    p["aufgabe"]["anschluesse"][1]["typ"] = "sperre"
+    server._behalten(p)
+    assert p["aufgabe"]["anschluesse"][1]["typ"] == "sperre"

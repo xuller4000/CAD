@@ -75,6 +75,14 @@ def _ringe(p):
     p["ringe"] = True
 
 
+def _behalten(p):
+    """In 1.10.0 hielt „Sperren“ den Raum vor der Fläche frei. Gemeint war, dass die Fläche stehen bleibt: Die gesperrten Flächen von damals bleiben jetzt stehen."""
+    for a in p["aufgabe"]["anschluesse"] if not p.get("behalten") else ():
+        if a["typ"] == "sperre":
+            a["typ"] = "behalten"
+    p["behalten"] = True
+
+
 def rechenbefehl(*args):
     """Derselbe Rechner, als Unterprozess: im fertigen Programm die Programmdatei selbst, sonst python -m myzel."""
     kopf = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "myzel"]
@@ -224,7 +232,7 @@ class Werkstatt:
             raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
         w = werkstoffe.fuer_projekt(werkstoffe.finde(STANDARD, self.db.liste()))
         d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff=w, anschluesse=[], lasten=[], knicken=3)
-        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True, ringe=True))
+        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True, ringe=True, behalten=True))
         self.offen = name
         return self.lade(name)
 
@@ -251,6 +259,7 @@ class Werkstatt:
         _gruppe(p["aufgabe"])
         _leicht(p)
         _ringe(p)
+        _behalten(p)
         n = self._netz(o / p["aufgabe"]["bauraum"])
         self.offen = name
         return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), werte=self._werte(o, p["aufgabe"]), ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))

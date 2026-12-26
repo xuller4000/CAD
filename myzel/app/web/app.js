@@ -88,13 +88,13 @@ function flaecheGewaehlt(t) {
   const drin = flaechen().filter(a => a.flaeche == t.id && (!a.radius || Math.hypot(...a.mitte.map((x, k) => x - t.p[k])) < a.radius)).sort((a, b) => (a.radius || 1e9) - (b.radius || 1e9))[0];
   S.wahl = null; S.fw = drin ? { a: drin } : { neu: t }; frisch = true;
 }
-const TYPNAME = { lager: 'Lager', last: 'Last', frei: 'Bohrung', sperre: 'Sperre' }, auflage = kante => Math.max(2, Math.min(5, Math.round(kante / 12)));
+const TYPNAME = { lager: 'Lager', last: 'Last', frei: 'Bohrung', behalten: 'Fläche', sperre: 'Freiraum' }, auflage = kante => Math.max(2, Math.min(5, Math.round(kante / 12)));
 function flaecheAnlegen(t, typ) {
   const g = S.flaechen[t.id], n = x => +x.toFixed(4), kante = Math.sqrt(g.flaeche);
   const a = { name: freierName(TYPNAME[typ]), typ, form: 'flaeche', flaeche: t.id, mitte: t.p.map(n), achse: t.n.map(x => +x.toFixed(6)), schwerpunkt: g.mitte, radius: null, wand: typ == 'sperre' ? 5 : auflage(kante) };
   auf().anschluesse.push(a); S.fw = { a }; if (typ == 'last') lastDazu(a); lastpunkte(); geaendert(true);
 }
-const FLAECHENTYP = [['aus', 'Aus'], ['lager', 'Lager'], ['last', 'Last'], ['sperre', 'Sperren']];
+const FLAECHENTYP = [['aus', 'Aus'], ['lager', 'Lager'], ['last', 'Last'], ['behalten', 'Behalten'], ['sperre', 'Freihalten']];
 function flaecheTyp(a, typ) {
   if (typ == 'aus') S.fw = { neu: { id: a.flaeche, p: a.mitte, n: a.achse } };
   typSetzen(null, a, typ);
@@ -240,11 +240,11 @@ const SEITEN = {
       return stuecke;
     };
     const da = k => auf().anschluesse.some(a => a.typ == k);
-    return [kopf('Anschlüsse', ['Lager:', 'Hier wird das Teil festgehalten.'], ['Last:', 'Hier greift die Kraft an.'], ['Frei:', 'Bleibt nur offen, etwa für eine Schraube.'], ['Füllen:', 'Das Loch zählt zum Bauraum, dort darf Material entstehen.'], ['Sperren:', 'Vor dieser Fläche bleibt der Raum frei, dort entsteht kein Material.']),
+    return [kopf('Anschlüsse', ['Lager:', 'Hier wird das Teil festgehalten.'], ['Last:', 'Hier greift die Kraft an.'], ['Frei:', 'Bleibt nur offen, etwa für eine Schraube.'], ['Füllen:', 'Das Loch zählt zum Bauraum, dort darf Material entstehen.'], ['Behalten:', 'Diese Fläche bleibt am Bauteil stehen, auch wenn sie nichts trägt.'], ['Freihalten:', 'Vor dieser Fläche bleibt der Raum leer, dort entsteht kein Material.']),
       !(da('lager') && da('last')) && el('p', null, 'Bohrung oder Fläche im Bild anklicken.'),
       (flaechen().length > 0 || S.fw) && [el('h3', null, 'Flächen'), el('div.gruppe', null, flaechen().map(a => {
         const an = S.fw?.a === a, g = gebietVon(a);
-        return [el('button.zeile.wahl' + (an ? '.an' : ''), { 'aria-expanded': String(an), onclick: () => { S.fw = an ? null : { a }; S.wahl = null; frisch = !an; male(); szene(); } }, el('span.punkt.' + a.typ), el('span', { style: 'flex:1;min-width:0' }, a.name, el('small', null, a.radius ? `Kreis Ø ${zahl(2 * a.radius, 1)} mm${g ? ', ' + (g.eben ? wohin(a.achse) : 'gewölbt') : ''}` : g ? flaechentext(g) : 'ganze Fläche')), el('em', null, a.typ == 'sperre' ? 'Gesperrt' : TYPNAME[a.typ]), pfeil()),
+        return [el('button.zeile.wahl' + (an ? '.an' : ''), { 'aria-expanded': String(an), onclick: () => { S.fw = an ? null : { a }; S.wahl = null; frisch = !an; male(); szene(); } }, el('span.punkt.' + a.typ), el('span', { style: 'flex:1;min-width:0' }, a.name, el('small', null, a.radius ? `Kreis Ø ${zahl(2 * a.radius, 1)} mm${g ? ', ' + (g.eben ? wohin(a.achse) : 'gewölbt') : ''}` : g ? flaechentext(g) : 'ganze Fläche')), el('em', null, { sperre: 'Freiraum', behalten: 'Bleibt' }[a.typ] || TYPNAME[a.typ]), pfeil()),
           an && el('div.mehr' + (frisch ? '.neu' : ''), null, wahlfeld(FLAECHENTYP, a.typ, t => flaecheTyp(a, t), 'Aufgabe der Fläche'), flaechendetails(a))];
       }), S.fw?.neu && [el('div.zeile.wahl.an', null, el('span.punkt.aus'), el('span', { style: 'flex:1;min-width:0' }, 'Gewählte Fläche', el('small', null, flaechentext(S.flaechen[S.fw.neu.id])))),
         el('div.mehr' + (frisch ? '.neu' : ''), null, wahlfeld(FLAECHENTYP, 'aus', t => { if (t != 'aus') flaecheAnlegen(S.fw.neu, t); }, 'Aufgabe der Fläche'))])],
@@ -366,9 +366,9 @@ const weiter = s => el('button.knopf.blau.breit.weiter', { onclick: () => geh(s)
 let frisch = false;
 function flaechendetails(a) {
   const ganz = () => { a.radius = null; lastpunkte(); geaendert(true); }, kreis = () => { a.radius = kreisVor(a); lastpunkte(); geaendert(true); };
-  return el('div', null, teil('Bereich', a.typ == 'sperre' ? 'Ein Kreis sperrt nur die Stelle, auf die du geklickt hast.' : 'Ein Kreis macht das Bauteil leichter, wenn nicht die ganze Fläche gebraucht wird. Er sitzt dort, wo du geklickt hast.', a.typ == 'lager' && 'Ein Lager an einer Fläche ist fest eingespannt, es hält Verschiebungen und Drehungen.'), wahlfeld([['ganz', 'Ganze Fläche'], ['kreis', 'Kreis']], a.radius ? 'kreis' : 'ganz', v => v == 'ganz' ? ganz() : kreis(), 'Bereich'),
+  return el('div', null, teil('Bereich', a.typ == 'sperre' ? 'Ein Kreis hält nur die Stelle frei, auf die du geklickt hast.' : a.typ == 'behalten' ? 'Mit einem Kreis bleibt nur die Stelle stehen, auf die du geklickt hast.' : 'Ein Kreis macht das Bauteil leichter, wenn nicht die ganze Fläche gebraucht wird. Er sitzt dort, wo du geklickt hast.', a.typ == 'lager' && 'Ein Lager an einer Fläche ist fest eingespannt, es hält Verschiebungen und Drehungen.'), wahlfeld([['ganz', 'Ganze Fläche'], ['kreis', 'Kreis']], a.radius ? 'kreis' : 'ganz', v => v == 'ganz' ? ganz() : kreis(), 'Bereich'),
     a.radius ? [el('h3', null, 'Mitte des Kreises'), vektor(a.mitte, ['X', 'Y', 'Z'], { name: 'Mitte', nach: () => { const q = gebietVon(a) && A.lot(a.flaeche, a.mitte); if (q) { a.mitte.splice(0, 3, ...q.p.map(x => +x.toFixed(4))); a.achse = q.n.map(x => +x.toFixed(6)); } lastpunkte(); }, neu: true })] : null,
-    el('div.gruppe', null, a.radius && zeile('Radius', feld(a, 'radius', 'mm', { ueber: 0, name: 'Radius', neu: true })), zeile('Name', namensfeld(a)), a.typ == 'sperre' ? zeile(mit('Abstand', 'So weit hält das Bauteil von dieser Fläche Abstand. Die Ringe um Lager und Schrauben bleiben ganz.'), feld(a, 'wand', 'mm', { ueber: 0, name: 'Abstand zur Fläche' })) : zeile(mit('Auflage', 'So viel Material bleibt unter der Fläche mindestens stehen.'), feld(a, 'wand', 'mm', { min: .5, name: 'Dicke der Auflage' }))));
+    el('div.gruppe', null, a.radius && zeile('Radius', feld(a, 'radius', 'mm', { ueber: 0, name: 'Radius', neu: true })), zeile('Name', namensfeld(a)), a.typ == 'sperre' ? zeile(mit('Abstand', 'So weit hält das Bauteil von dieser Fläche Abstand. Die Ringe um Lager und Schrauben bleiben ganz.'), feld(a, 'wand', 'mm', { ueber: 0, name: 'Abstand zur Fläche' })) : zeile(mit(a.typ == 'behalten' ? 'Dicke' : 'Auflage', 'So viel Material bleibt unter der Fläche mindestens stehen.'), feld(a, 'wand', 'mm', { min: .5, name: 'Dicke der Auflage' }))));
 }
 const namensfeld = a => el('input.text', { value: a.name, 'aria-label': 'Name', onchange: e => { const alt = a.name, n = e.target.value.trim(); if (!n || auf().anschluesse.some(x => x !== a && x.name == n)) { e.target.value = alt; return melde('Der Name ist leer oder schon vergeben.'); } a.name = n; umbenannt(alt, n); geaendert(true); } });
 function einzelheiten(a) {
@@ -424,7 +424,7 @@ function szene() {
   const knickt = fertigTeil && !leiste && !!S.zeig.knick && A.teile.has('knick'); A.zeige('knick', knickt); A.zeige('form', fertigTeil && !leiste && !knickt && !S.zeig.spannung); A.zeige('spannung', fertigTeil && !leiste && !knickt && S.zeig.spannung);
   const an = auf().anschluesse, zyl = a => Ansicht.zylinder(a.mitte, einheit(a.achse), a.radius * .985, a.laenge * 1.02, a.halblaenge ? { l: a.halblaenge, d: a.richtung } : null), z = S.zeig.lasten && !fertigTeil;
   const flach = a => a.radius ? Ansicht.zylinder(a.mitte, einheit(a.achse), a.radius, (gebietVon(a)?.eben ?? true ? .008 : .03) * A.g) : A.gebiet(a.flaeche, .003 * A.g), form3 = a => a.form == 'flaeche' ? flach(a) : zyl(a);
-  A.koerper('lager', z ? an.filter(a => a.typ == 'lager').map(form3) : [], BLAU(), .92); A.koerper('last', z ? an.filter(a => a.typ == 'last').map(form3) : [], ORANGE, .92); A.koerper('sperre', z ? an.filter(a => a.typ == 'sperre').map(form3) : [], dunkel.matches ? [.93, .30, .32] : [.77, .07, .16], .92);
+  A.koerper('lager', z ? an.filter(a => a.typ == 'lager').map(form3) : [], BLAU(), .92); A.koerper('last', z ? an.filter(a => a.typ == 'last').map(form3) : [], ORANGE, .92); A.koerper('sperre', z ? an.filter(a => a.typ == 'sperre').map(form3) : [], dunkel.matches ? [.93, .30, .32] : [.77, .07, .16], .92); A.koerper('behalten', z ? an.filter(a => a.typ == 'behalten').map(form3) : [], dunkel.matches ? [.25, .76, .45] : [.10, .55, .30], .92);
   const hell = in3 == 'anschluesse' && S.fw?.neu ? [S.fw.neu.id] : in3 == 'lasten' ? [...new Set(auf().lasten.map(l => systemVon(l)?.aus.id).filter(i => i != null))] : [];
   A.koerper('neuflaeche', hell.map(i => A.gebiet(i, .003 * A.g)), dunkel.matches ? [.55, .74, 1] : [.10, .42, .92], in3 == 'lasten' ? .35 : .75);
   const offen = in3 == 'anschluesse' ? S.P.bohrungen.filter(b => !fuellung(b) && (!anschlussZu(b) || anschlussZu(b).typ == 'frei')) : [];

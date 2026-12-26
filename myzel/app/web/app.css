@@ -106,7 +106,7 @@ select option{background:Canvas;color:CanvasText}
 .schalter:active:after,.schalter.druck:after{width:29px;transition-duration:.42s,.12s}.schalter:checked:active:after,.schalter.druck:checked:after{left:17px}
 
 .punkt{width:11px;height:11px;border-radius:50%;flex:none!important;background:var(--grau)}
-.punkt.lager{background:var(--blauschrift)}.punkt.last{background:var(--orange)}.punkt.sperre{background:var(--rot)}.punkt.aus{background:none;box-shadow:inset 0 0 0 1.5px var(--grau)}
+.punkt.lager{background:var(--blauschrift)}.punkt.last{background:var(--orange)}.punkt.sperre{background:var(--rot)}.punkt.behalten{background:var(--gruen)}.punkt.aus{background:none;box-shadow:inset 0 0 0 1.5px var(--grau)}
 .chips{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 2px}
 .chips button{height:30px;padding:0 13px;border-radius:var(--kapsel);background:var(--feld);font-size:13px;font-weight:550}.chips button:hover{background:var(--feld2)}
 .chips button[aria-pressed=true]{background:var(--blau);color:#fff}
@@ -168,7 +168,7 @@ pre{user-select:text;-webkit-user-select:text;scrollbar-width:none;font:11.5px/1
 #ohnebild{position:fixed;left:420px;right:18px;top:42%;margin:0 auto;max-width:340px;text-align:center;color:var(--leise)}.leer #ohnebild{display:none}
 #schilder{position:fixed;inset:0;overflow:hidden;pointer-events:none}
 #schilder b{position:absolute;left:0;top:0;font-size:12px;font-weight:600;padding:4px 10px;border-radius:var(--kapsel);background:var(--glas);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 0 0 .5px var(--rand),0 2px 8px rgba(0,0,0,.12);white-space:nowrap;will-change:transform;transition:opacity .18s}#schilder b.weg{opacity:0}
-#schilder b.achse{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--leise);padding:0}#schilder b.lager{color:var(--blauschrift)}#schilder b.last{color:var(--orange)}#schilder b.sperre{color:var(--rot)}#schilder b.mangel{color:var(--rot)}#schilder b.speiser{color:var(--orange)}
+#schilder b.achse{background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--leise);padding:0}#schilder b.lager{color:var(--blauschrift)}#schilder b.last{color:var(--orange)}#schilder b.sperre{color:var(--rot)}#schilder b.behalten{color:var(--gruen)}#schilder b.mangel{color:var(--rot)}#schilder b.speiser{color:var(--orange)}
 
 #willkommen{position:fixed;inset:0;display:none;place-items:center;overflow:auto;padding:70px 20px 30px;z-index:2}
 .leer #willkommen{display:grid}

@@ -72,7 +72,7 @@ class Anschluss:
     flaeche = verteilt = False                                   # verteilt: siehe Aufgabe.kopplung
 
     def __init__(self, d, zu_lokal, drehe, m=1.0):
-        self.name, self.typ = d["name"], d["typ"]          # lager | last | frei
+        self.name, self.typ = d["name"], d["typ"]          # lager | last | frei, an Flächen auch behalten: Dort bleibt Material stehen, ohne Lager oder Last
         self.p = zu_lokal(d["mitte"])
         self.a = einheit(drehe(d["achse"]))
         self.R, self.L = float(d["radius"]) / m, float(d["laenge"]) / m

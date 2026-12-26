@@ -262,3 +262,36 @@ def test_gesperrte_flaeche_bei_der_suche(tmp_path):
     X = B.global_(np.stack(np.meshgrid(*[o[i] + h * np.arange(g.shape[i]) for i in range(3)], indexing="ij"), -1))
     frei = (np.abs(X[..., 0]) < 25) & (np.hypot(X[..., 0], X[..., 2] - 5) > 7)      # weg von den Auflagen und vom Ring des Bolzens
     assert (g < 0).any() and (g[frei & (X[..., 2] > 4.5)] > 0).all()
+
+
+def behalten(ordner):
+    """Der Balken von oben, die halbe Unterseite trägt nichts, ein Kreis darauf soll trotzdem stehen bleiben."""
+    aufgabe(ordner, kraft=(0, 0, -300))
+    d = json.loads((ordner / "a.json").read_text())
+    d["anschluesse"] += [dict(name="Fläche 1", typ="behalten", form="flaeche", mitte=[5, 0, -10], achse=[0, 0, -1], radius=6, wand=3)]
+    (ordner / "a.json").write_text(json.dumps(d))
+    return ordner / "a.json"
+
+
+def test_behaltene_flaeche_ist_pflicht_aber_kein_lager(tmp_path):
+    A = Aufgabe(behalten(tmp_path), 1.0)
+    X = A.punkte(True)
+    r = np.hypot(X[..., 0] - 5, X[..., 1])
+    assert A.fest[(r < 4.5) & (X[..., 2] < -7.6) & (X[..., 2] > -10)].all() and not A.fest[(r > 9) & (np.abs(X[..., 0]) < 20) & (X[..., 2] < 0)].any()
+    assert not A.dorn[(X[..., 2] < -10) & (r < 8)].any()       # keine starre Platte davor
+
+
+def test_behaltene_flaeche_steht_am_fertigen_teil(tmp_path):
+    """Von der Suche bis zum CAD-Körper: Die Fläche ist da, plan und mit dem Teil verbunden."""
+    import trimesh
+    from myzel import ablauf
+    p = behalten(tmp_path)
+    d = json.loads(p.read_text())
+    d["werkstoff"]["sigma_zul"] = 150
+    p.write_text(json.dumps(d))
+    texte = []
+    b, _ = ablauf.rechne(p, tmp_path / "e", "t", stufe="entwurf", melde=texte.append)
+    m = trimesh.load(next((tmp_path / "e").glob("t*.stl")))
+    assert m.is_watertight and len(m.split()) == 1 and m.volume < 0.6 * 60 * 20 * 20, "\n".join(texte[-15:])
+    f = (np.abs(m.triangles[..., 2] + 10) < 0.02).all(1) & (np.hypot(m.triangles_center[:, 0] - 5, m.triangles_center[:, 1]) < 7)
+    assert m.area_faces[f].sum() > 0.7 * np.pi * 6**2, m.area_faces[f].sum()
