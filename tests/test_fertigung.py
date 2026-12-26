@@ -210,5 +210,6 @@ def test_pruefbericht_je_verfahren(name, tmp_path):
     for b in berichte:
         assert b["verfahren"] == name and len(b["punkte"]) >= 2 and all(p["titel"] and isinstance(p["wert"], str) for p in b["punkte"])
         json.dumps(b)
+        assert all(p["gut"] is None or type(p["gut"]) is bool for p in b["punkte"])      # Bericht und Oberfläche fragen nach dem echten False
     assert not any(p["titel"] == "Werkstoff" for p in erster["punkte"])
     assert [p["gut"] for p in zweiter["punkte"] if p["titel"] == "Werkstoff"] == [False] and not zweiter["bestanden"]

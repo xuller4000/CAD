@@ -181,7 +181,7 @@ class Verfahren:
         o = np.asarray(o, float)
 
         def sag(titel, wert, soll, gut, text=""):
-            punkte.append(dict(titel=titel, wert=wert, soll=soll, gut=gut, text=text))
+            punkte.append(dict(titel=titel, wert=wert, soll=soll, gut=None if gut is None else bool(gut), text=text))    # NumPys False ist nicht False
 
         def ort(i):
             return auf.global_(o + h * np.asarray(i, float)).tolist()
