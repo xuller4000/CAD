@@ -417,6 +417,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             g = v
         v = haut.straken(g, o, h, staerke, 15.0 if bis > 4 else 9.0, melde=melde, bis=bis)
         return sauber(np.minimum(v, haut.mindestdicke(v, h, P["dicke"] or V.dicke(1.6))))
+    V.boeden_lesen(g, h, frei < 0, frei)
     zp = V.teilung(g, h)                                        # die Teilung der Form bleibt ab hier, wo sie ist
     i, letzte, lam, luft, polster, breit, beifang, soll = 0, P["runden"] - 1, 0.0, 0.0, 0, 1.0, 0.0, None
     druck, strak = None, {max(1, int(a * P["runden"])): s for a, *s in P["strak"]}
@@ -495,6 +496,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if P["druck"] and breit < 1:
             alt = np.float32(1) if druck is None else druck
             druck = np.clip(alt * (np.maximum(heiss, 0.6) / P["ziel"])**(P["druck"] * (1 - breit)), 0.8, 1.25).astype(np.float32)
+        if V.v.get("taschen"):
+            V.boeden(g, h, heiss)                               # erst die Tiefe der Taschen, die Wände folgen unten
         heiss = heiss[nah]
         schonen = np.clip((0.93 - heiss) / P["schonung"], 0, 1)
         brauch = np.clip(fehlt, -0.02, max(P["senken"], 0.3 * fehlt))   # weit weg vom Ziel größere Schritte
@@ -579,6 +582,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         g, i = neu, i + 1
     wie = "Grenze nicht überall erreicht" if not beste[0][0] else "hält überall" if verlauf[beste[2]]["max"] <= grenze else "hält bis auf einzelne Knoten"
     melde(f"Umlagern: Runde {beste[2] + 1} gewählt, {wie}")
+    V.boeden_lesen(beste[1], h, frei < 0, frei)
     return wandhaltig(beste[1]), verlauf, beste[0][0]
 
 

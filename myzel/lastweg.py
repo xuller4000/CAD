@@ -106,7 +106,8 @@ def wandstark(g, h, wand, stab=1.5):
     v = haut.mindestdicke(g, h, wand)
     w = stabanteil(v, h, 2 * wand)
     dick = haut.mindestdicke(v, h, stab * wand)
-    return np.where(np.abs(v) < 4 * wand, v + nd.gaussian_filter(w, 1.0 / h) * (np.minimum(dick, v) - v), v).astype(np.float32)
+    # Nach dem Überblenden stimmen die Abstände nicht mehr, und jedes Ausrunden danach würde kräftig auftragen
+    return kern.abstand(np.where(np.abs(v) < 4 * wand, v + nd.gaussian_filter(w, 1.0 / h) * (np.minimum(dick, v) - v), v).astype(np.float32), h)
 
 
 def bauraum(auf, X):

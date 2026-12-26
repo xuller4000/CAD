@@ -106,7 +106,7 @@ class Verfahren:
             wand = wand.get(gruppe, wand.get("_", max((_stuetz(q, 300) for k, q in wand.items() if k != "_"), default=0)))
         self.richtwand = self.wand = float(d.get("wand") or _stuetz(wand, cm2 if v.get("wand") == "flaeche" else float(mass.max())))
         self._schraege, self._radius, self._eigen, self.mass = v.get("schraege", 0.0), v.get("radius", 0.0), d, mass
-        self._lagen = {}
+        self._lagen, self.hub = {}, np.zeros(0)                 # hub: Verschiebung der Taschenböden in mm
         self.oeffnung = float(d.get("oeffnung") or v.get("oeffnung") or 0) if v.get("zwang") == "zug" else 0.0      # kleinste lichte Weite von Taschen und Fenstern
         self.rz = float(v["rz"]) if v.get("rz") else None
         self.zwang = v.get("zwang")
@@ -165,7 +165,7 @@ class Verfahren:
             g = np.minimum(g, fest)
         g = hohlraeume_zu(g, h)
         if self.v.get("taschen") and self.achse is not None:
-            g = taschenform(g, h, self.achse, self._stufen(g.shape[self.achse], h, np.asarray(grenze) < 0, grenze), self.radius / self.m)
+            g = taschenform(g, h, self.achse, *self._stufen(g.shape[self.achse], h, np.asarray(grenze) < 0, grenze), r=self.radius / self.m)
         elif self.zwang == "zug" and self.achse is not None:
             g = entformbar(g, h, self.achse, self.tan, grenze, zp)
             g = kehlen(g, h, self.achse, self.kehle(3.0))
@@ -192,20 +192,65 @@ class Verfahren:
         return sandballen(g, h, self.achse, teilung(g, h, self.achse)[0] if zp is None else zp, 0.95 * self.oeffnung / self.m, self.v.get("ballen"))
 
     def _stufen(self, n, h, innen, feld=None):
-        """Nummer der Höhenstufe je Schicht. Der Bauraum wird in gleich hohe Stufen geteilt, Taschenböden liegen nur auf ihren Grenzen. Die
+        """(Nummer der Höhenstufe je Schicht, Höhe der Grenzen dazwischen in Schichten). Der Bauraum wird in gleich hohe Stufen geteilt, Taschenböden liegen nur auf ihren Grenzen. Die
         Stufen hängen am Bauraum und nicht am Gitter, damit sie beim Wechsel des Gitters bleiben, wo sie sind."""
         if (n, h) not in self._lagen:
             a = np.moveaxis(innen, self.achse, 0).reshape(n, -1)
             k = np.nonzero(a.any(1))[0]
             if not len(k):
-                return np.zeros(n, int)
+                return np.zeros(n, int), np.zeros(0)
             lo, hi = (k[0] - 0.5) * h, (k[-1] + 0.5) * h
             if feld is not None:
                 f = np.moveaxis(np.asarray(feld), self.achse, 0).reshape(n, -1)
                 lo, hi = k[0] * h + max(float(f[k[0]].min()), -h), k[-1] * h - max(float(f[k[-1]].min()), -h)
-            stufen = max(1, int((hi - lo) / max(self.wand, STUFE) * self.m + 1e-6))
-            self._lagen[n, h] = np.clip(((np.arange(n) * h - lo) / (hi - lo) * stufen).astype(int), 0, stufen - 1)
-        return self._lagen[n, h]
+            hoch = float(self.mass[self.achse]) or (hi - lo) * self.m      # Zahl der Stufen aus dem Bauraum selbst: Ein paar Zehntel Vorhalt am Rand dürfen sie nicht ändern
+            stufen = max(1, int(hoch / max(self.wand, STUFE) + 1e-3))
+            self._lagen[n, h] = lo, hi, stufen
+        lo, hi, stufen = self._lagen[n, h]
+        if len(self.hub) != stufen - 1:
+            self.hub = np.zeros(stufen - 1)
+        z = lo + (hi - lo) * np.arange(1, stufen) / stufen + self.hub
+        return np.searchsorted(z, np.arange(n) * h), z / h
+
+    def boeden_lesen(self, g, h, innen, feld=None):
+        """Lage der Taschenböden aus der Form ablesen: Mehrere Wege rechnen mit demselben Verfahren, und jeder hat seine eigenen Böden."""
+        if not self.v.get("taschen") or self.achse is None:
+            return
+        self._stufen(g.shape[self.achse], h, innen, feld)
+        a = np.moveaxis(np.asarray(g, np.float32), self.achse, 0)
+        lo, hi, stufen = self._lagen[len(a), h]
+        i, x, y = np.nonzero((a[1:] < 0) != (a[:-1] < 0))
+        z = (i + a[i, x, y] / (a[i, x, y] - a[i + 1, x, y])) * h
+        for k, soll in enumerate(lo + (hi - lo) * np.arange(1, stufen) / stufen):
+            nah = np.sort(z[np.abs(z - soll) < 0.4 * (hi - lo) / stufen])
+            voll = np.searchsorted(nah, nah + 0.3 * h) - np.arange(len(nah))      # so viele liegen auf fast derselben Höhe
+            k0 = int(voll.argmax()) if len(nah) else 0
+            eben = len(nah) and voll[k0] > max(60, 0.4 * len(nah))      # sonst sind es nur schräge Wände
+            self.hub[k] = np.clip(np.median(nah[k0:k0 + voll[k0]]) - soll, -0.35 * (hi - lo) / stufen, 0.35 * (hi - lo) / stufen) if eben else 0.0
+
+    def boeden(self, g, h, heiss):
+        """Taschenböden in der Höhe verschieben. Sie bleiben eben, jeder folgt der am höchsten belasteten Stelle, die auf ihm liegt.
+        heiss: Auslastung je Zelle. Rückgabe: größte Verschiebung in mm."""
+        a, heiss = (np.moveaxis(np.asarray(q), self.achse, 0) for q in (g, heiss))
+        lo, hi, stufen = self._lagen[len(a), h]
+        weg = np.zeros(stufen - 1)
+        for k, z in enumerate(lo + (hi - lo) * np.arange(1, stufen) / stufen + self.hub):
+            i = int(np.floor(z / h))
+            if not 1 <= i < len(a) - 2:
+                continue
+            hot, wunsch = np.zeros(2), np.zeros(2)
+            for s, (voll, leer) in enumerate(((i, i + 1), (i + 1, i))):      # Boden mit Material darunter, dann darüber
+                da = ndimage.binary_erosion((a[voll] < 0) & (a[leer] >= 0))
+                if da.sum() > 12:
+                    q = np.maximum(heiss[voll], heiss[leer])[da]
+                    hot[s] = np.sort(q)[-6]
+                    wunsch[s] = np.clip(3 * (hot[s] - 0.97), -0.15, 0.6)
+            s = int(hot.argmax())
+            if hot[s] > 0:
+                weg[k] = wunsch[s] * (1 if s == 0 else -1)
+        neu = np.clip(self.hub + weg, -0.35 * (hi - lo) / stufen, 0.35 * (hi - lo) / stufen)
+        weg, self.hub = np.abs(neu - self.hub).max(initial=0), neu
+        return float(weg)
 
     def teilung(self, g, h):
         return teilung(g, h, self.achse)[0] if self.zwang == "zug" and self.achse is not None else None
@@ -221,7 +266,7 @@ class Verfahren:
         y, k = _blockiert(np.where(fest, np.float32(1), x), r, index=True)
         if self.v.get("taschen") and innen is not None:         # innerhalb einer Höhenstufe steht eine gefräste Wand senkrecht
             y, k = (np.moveaxis(q, self.achse, 0).copy() for q in (y, k))
-            lage, drin = self._stufen(len(y), h, innen), np.moveaxis(innen, self.achse, 0)
+            lage, drin = self._stufen(len(y), h, innen)[0], np.moveaxis(innen, self.achse, 0)
             for s in np.unique(lage):
                 t = np.nonzero(lage == s)[0]
                 b = np.where(drin[t], y[t], -1).argmax(0)[None]
@@ -527,10 +572,10 @@ def _abstand2(f, h, bis):
     return aus
 
 
-def taschenform(g, h, achse, lage, r):
+def taschenform(g, h, achse, lage, hoehe, r):
     """Form, wie sie ein Schaftfräser hinterlässt: In jeder Höhenstufe stehen die Wände senkrecht, die Böden liegen eben auf den Stufengrenzen,
     und in keine Innenecke der Draufsicht passt ein kleinerer Radius als r. Engere Taschen und Löcher bleiben voll.
-    lage: Stufe je Schicht."""
+    lage: Stufe je Schicht, hoehe: Grenzen dazwischen in Schichten."""
     a = np.moveaxis(np.asarray(_saeulen(g, achse), np.float32), achse, 0)
     ebenen = []
     for s in range(int(lage.max()) + 1):
@@ -549,9 +594,13 @@ def taschenform(g, h, achse, lage, r):
     e = np.array(ebenen)                                        # das Ausrunden darf zwischen zwei Stufen keine Lücke lassen
     e = np.minimum(e, np.maximum(np.minimum.accumulate(e, 0), np.minimum.accumulate(e[::-1], 0)[::-1]))
     f = e[lage].copy()
-    sprung = (f[1:] < 0) != (f[:-1] < 0)                        # ebener Boden genau zwischen den Schichten
-    f[1:][sprung] = np.where(f[1:][sprung] < 0, -0.5 * h, 0.5 * h)
-    f[:-1][sprung] = np.where(f[:-1][sprung] < 0, -0.5 * h, 0.5 * h)
+    for z in hoehe:                                             # ebener Boden genau auf der Grenze
+        i = int(np.floor(z))
+        if 0 <= i < len(f) - 1:
+            sprung = (f[i] < 0) != (f[i + 1] < 0)
+            for k, t in ((i, z - i), (i + 1, i + 1 - z)):
+                t = max(float(t), 0.02) * h
+                f[k][sprung] = np.where(f[k][sprung] < 0, -t, t)
     return np.moveaxis(f, 0, achse)
 
 

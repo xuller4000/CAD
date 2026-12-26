@@ -448,6 +448,10 @@ def menue_probe(f, js, sag, warte, im_hauptfaden, stl):
     warte("document.querySelector('#stoffe').open", "Menü Bauteil, Werkstoffe", 15)
     warte(lambda: not frei()["Lasten"], "bei offenem Blatt sind die Seiten gesperrt", 15)
     js("document.querySelector('.stoffblatt [aria-label=\"Schließen\"]').click(); 1")
+    waehle("Hilfe", "Protokoll")
+    warte("!!document.querySelector('#protokoll')", "Menü Hilfe, Protokoll", 15)
+    js("document.querySelector('#protokoll [aria-label=\"Schließen\"]').click(); 1")
+    warte("!document.querySelector('#protokoll')", "Protokoll wieder zu", 15)
     vorher = js("JSON.stringify([myzel.S.name])")[0]
     im_hauptfaden(lambda: AppKit.NSApp().delegate().application_openFiles_(AppKit.NSApp(), [str(stl)]))
     warte(lambda: js("JSON.stringify([myzel.S.name])")[0] not in (None, vorher), "Datei aus dem Finder geöffnet", 30)

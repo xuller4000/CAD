@@ -59,7 +59,7 @@ Für deutlich niedrigere Spannungen reicht es nicht, nur `spitze` zu senken: Die
 
 Mit `"fkm": {"an": true}` gilt statt `sigma_zul` der statische FKM-Nachweis. Dazu gehören wahlweise `"selten"` (Höchstlast selten), `"js"` (Lastfaktor), `"kp"` (plastische Formzahl) und `"jges"` (Gesamtsicherheit von Hand). Schadensfolgen und Gussprüfung stehen im Block `ermuedung`: `"folgen"` hoch, mittel oder gering und `"geprueft"` nein, ja oder hochwertig. Der Werkstoff braucht `"gruppe"`, `"Rp"`, `"Rm"` und `"A"` in Prozent.
 
-Für schwingende Lasten bekommt der Lastfall `"R"` (kleinste durch größte Last, also 0 für schwellend und -1 für wechselnd) und wahlweise `"spiele"`; ohne Angabe ist dauerfest gemeint. Der Werkstoff braucht dann `"gruppe"` und `"Rm"`. `"knicken": 3` fordert den dreifachen Abstand zur Knicklast. `"fertigung": {"verfahren": "sandguss"}` schaltet den Formzwang ein, dazu wahlweise `zug` (Richtung oder `"x"`, `"y"`, `"z"`), `wand`, `radius` und `schraege`.
+Für schwingende Lasten bekommt der Lastfall `"R"` (kleinste durch größte Last, also 0 für schwellend und -1 für wechselnd) und wahlweise `"spiele"`; ohne Angabe ist dauerfest gemeint. Der Werkstoff braucht dann `"gruppe"` und `"Rm"`. `"knicken": 3` fordert den dreifachen Abstand zur Knicklast. `"fertigung": {"verfahren": "sandguss"}` schaltet den Formzwang ein, dazu wahlweise `zug` (Richtung oder `"x"`, `"y"`, `"z"`), `wand`, `radius`, `schraege` und `oeffnung` (kleinste lichte Weite von Taschen und Fenstern).
 
 ## Grenzen
 

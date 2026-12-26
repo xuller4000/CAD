@@ -244,7 +244,7 @@ def test_fraesform_hat_senkrechte_waende_und_ebene_boeden():
     g = v.formen(loch, h, block)
     m = g < 0
     assert m[int(30 - 21), 25, 20] and (block < 0)[m].all() and luecken(g, 2) == 0
-    lage = v._stufen(41, h, block < 0, block)
+    lage = v._stufen(41, h, block < 0, block)[0]
     for s in np.unique(lage):                                   # je Stufe derselbe Umriss
         t = np.nonzero((lage == s) & (block < 0).any((0, 1)))[0]
         assert (m[:, :, t] == m[:, :, t[:1]]).all()
