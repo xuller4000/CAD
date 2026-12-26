@@ -173,6 +173,7 @@ def test_nasen_gehen_weg_stege_und_waende_bleiben():
     assert 150 < weg < 600 and raus[(y > 20) & (x > 10)].sum() == (g < 0)[(y > 20) & (x > 10)].sum()
     assert not raus[(np.abs(x + 25) < 3) & (np.abs(y) < 8)].any() and not raus[y < -10].any() and ((ohne < 0) & (neu >= 0)).sum() < 0.01 * (ohne < 0).sum()
     assert umlage.nasen_weg(neu, np.full(g.shape, 99, np.float32), o, h, X, s, 200.0)[1] == 0
+    assert umlage.nasen_weg(g, np.full(g.shape, 99, np.float32), o, h, X, s, 200.0, halb=2.0)[1] == 0       # zu dick für eine Nase
     assert umlage.nasen_weg(g, np.where(y > 15, -1, 99).astype(np.float32), o, h, X, s, 200.0)[1] == 0      # was fest vorgegeben ist, bleibt
 
 

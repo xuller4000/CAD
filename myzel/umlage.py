@@ -316,9 +316,10 @@ def anbinden(auf, z, r=3.0, melde=print, hals=1.4):
         melde(f"{name} hing nicht fest genug am Bauteil und bekommt einen Steg, Länge {np.linalg.norm(np.diff(P, axis=0), axis=1).sum() * h:.0f} mm")
 
 
-def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15):
+def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15, halb=np.inf):
     """Tote Enden abnehmen: kalte Vorsprünge, die nur an einer Stelle hängen. Über so ein Ende kann keine Kraft fließen, egal bei welcher Last.
     Das Abtragen allein schafft das nicht, denn bis auf die Mindestwand geschrumpft gelten sie als dünne Wand und sind geschützt.
+    halb: größte halbe Dicke, die noch als Nase gilt. Kalte Ecken eines dicken Klotzes trägt das Umlagern Schritt für Schritt ab.
     X, s: Knoten und ihre Spannung. Rückgabe: (Feld, abgenommenes Volumen in mm³)."""
     from scipy import ndimage
     from scipy.spatial import cKDTree
@@ -332,7 +333,7 @@ def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15):
         lo = np.array([max(q.start - 6, 0) for q in sl])
         sl = tuple(slice(a, q.stop + 6) for a, q in zip(lo, sl))
         m = lab[sl] == i
-        if m.sum() * h**3 < 25:
+        if m.sum() * h**3 < 25 or -g[sl][m].min() > halb:
             continue
         ansatz = ndimage.binary_dilation(m, voll, iterations=3) & innen[sl] & ~ndimage.binary_dilation(m)
         if ndimage.label(ansatz, voll)[1] != 1:                 # hängt frei oder verbindet zwei Seiten
@@ -530,7 +531,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if teil < 1:
             melde(f"  Schritt auf {100 * teil:.0f} % verkleinert, sonst verliert ein Auge seinen Halt")
         soll = inhalt + teil * (soll - inhalt)
-        v, weg = nasen_weg(neu, fest, o, h, e.X, e.s, grenze)
+        v, weg = nasen_weg(neu, fest, o, h, e.X, e.s, grenze, halb=2 * (P["dicke"] or V.dicke(1.6)))
         if weg:
             v = sauber(v)
             if ganz(v):
