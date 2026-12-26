@@ -127,3 +127,20 @@ def test_ring_kuerzen_wird_nur_kalt_vorgeschlagen():
     voll = np.pi * (26**2 - 20**2) * 46 * 7.1e-6
     assert r["kurz"] == 30 and r["masse"] == pytest.approx(voll, rel=0.03) and r["spart"] == pytest.approx(r["masse"] * 16 / 46)
     assert ablauf.ringe(auf, X, T, np.full(len(X), 200.0), 233.0, 2.0) == []
+
+
+def test_leichterer_weg_gewinnt_nur_wenn_er_haelt():
+    from myzel import ablauf
+    z = (None, np.full((10, 10, 10), 9.0), None, np.zeros(3), 1.0)
+    form = lambda n: np.where(np.arange(1000).reshape(10, 10, 10) < n, -1.0, 1.0)  # noqa: E731
+    wege = ablauf.glaettungen(((0.4, 10.0),))
+    assert wege == [((0.4, 10.0),), ((0.4, 10.0, 2.0),)] and len(ablauf.glaettungen(((0.4, 10.0, 2.0),))) == 1 and len(ablauf.glaettungen(())) == 1
+    for erste, zweite, soll in (((500, True), (400, True), 400), ((500, True), (600, True), 500), ((500, True), (400, False), 500), ((500, False), (600, True), 600)):
+        verlauf, stand, antworten = [], [0, 1], iter((erste, zweite))
+
+        def los(strak, **_):
+            n, haelt = next(antworten)
+            verlauf.append(n)
+            return form(n), [], haelt
+        g, _, haelt = ablauf.leichterer(los, wege, {}, z, 1.0, verlauf, stand, lambda *_: None)
+        assert (g < 0).sum() == soll and verlauf == [soll] and haelt and stand == [0, 1]

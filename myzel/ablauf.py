@@ -145,6 +145,29 @@ def ringe(auf, X, T, vm, zul, masse):
     return aus
 
 
+def glaettungen(strak):
+    """Zweimal dieselben Runden: einmal wie vorgesehen über alles geglättet, einmal nur die kurzen Wellen. Das kräftige Glätten ebnet auch
+    Dickenunterschiede ein, die der Kraftfluss braucht. Welches am Ende leichter ist, hängt vom Teil ab und zeigt erst die Rechnung."""
+    fein = tuple((a, s, 2.0) for a, s, *_ in strak)
+    return [strak] if fein == tuple(strak) else [strak, fein]
+
+
+def leichterer(los, wege, um, z, rho, verlauf, stand, melde):
+    """Jeden Weg umlagern und den leichtesten nehmen, der hält. verlauf behält nur die Runden des genommenen."""
+    beste, stand[1] = None, len(wege)
+    for k, strak in enumerate(wege):
+        stand[0], n = k, len(verlauf)
+        melde(f"Glätten {k + 1} von {len(wege)}: {'nur kurze Wellen' if k else 'über das ganze Teil'}")
+        g, v, haelt = los(**{**um, "strak": strak})
+        kg = float((np.maximum(g, -z[1]) < 0).sum()) * float(z[4])**3 * rho
+        melde(f"Glätten {k + 1}: {kg:.3f} kg{'' if haelt else ', hält noch nicht'}")
+        if beste is None or (not haelt, kg) < beste[0]:
+            beste = (not haelt, kg), (g, v, haelt), verlauf[n:], k
+    verlauf[:], stand[:] = beste[2], [0, 1]
+    melde(f"Weiter mit Glätten {beste[3] + 1}, {beste[0][1]:.3f} kg")
+    return beste[1]
+
+
 def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None, leicht=False):
     """leicht: mehrere Anfänge durchsuchen und mit dem leichtesten weitermachen, statt nur mit der Startmasse anteil.
     Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
@@ -204,11 +227,11 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     # wird darum gleich in einem Bauraum mit runden Kanten, geprüft wird gegen den echten
     rund = np.maximum(z[2], haut.oeffnen(np.asarray(z[2], np.float32), float(z[4]), 3.0))
     rund = (rund + np.minimum(rund - z[2], 0.15)).astype(np.float32)
-    verlauf = []
+    verlauf, stand = [], [0, 1]                                 # stand: der wievielte von wie vielen Wegen gerade umgelagert wird
 
     def runde(i, g, e):
         verlauf.append(dict(masse=e.masse, max=float(e.s.max()), **({"knick": e.knick} if np.isfinite(e.knick) else {})))
-        phase("Umlagern bis jeder Knoten hält", ab + (0.90 - ab) * min(1, (i + 1) / um["runden"]))
+        phase("Umlagern bis jeder Knoten hält", ab + (0.90 - ab) * (stand[0] + min(1, (i + 1) / um["runden"])) / stand[1])
         zeige(g)
     weich = any(a.sitz for a in B.anschluesse)
     sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
@@ -226,7 +249,12 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         if B.fkm:
             B.fkm.setze_wand(m * umlage.dickste(g, z[1], float(z[4])))
         if not umgelagert:
-            g, v, haelt = umlage.umlagern(B, (g, z[1], rund, *z[3:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich, **{"sitze": sitze, **um})
+            wege = glaettungen(um["strak"]) if leicht and not versuch else [um["strak"]]
+            los = partial(umlage.umlagern, B, (g, z[1], rund, *z[3:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich)
+            if len(wege) > 1:
+                g, v, haelt = leichterer(los, wege, {"sitze": sitze, **um}, z, B.werkstoff["rho"], verlauf, stand, melde)
+            else:
+                g, v, haelt = los(**{"sitze": sitze, **um})
             if haelt and fein["kontrolle"]:
                 phase("Letzter Schliff", 0.90 + 0.01 * versuch)
                 g, _ = umlage.feinlegen(B, (g, z[1], rund, *z[3:]), 0.985 * zul, (*fein["netze"], fein["kontrolle"]), sitze[0][0], melde=melde, merken=zeige)
