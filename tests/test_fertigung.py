@@ -213,3 +213,21 @@ def test_pruefbericht_je_verfahren(name, tmp_path):
         assert all(p["gut"] is None or type(p["gut"]) is bool for p in b["punkte"])      # Bericht und Oberfläche fragen nach dem echten False
     assert not any(p["titel"] == "Werkstoff" for p in erster["punkte"])
     assert [p["gut"] for p in zweiter["punkte"] if p["titel"] == "Werkstoff"] == [False] and not zweiter["bestanden"]
+
+
+def test_querschnittssprung_steht_als_offen_im_bericht(tmp_path):
+    """Dicke Kugel an dünnem Hals: Die Prüfung muss mit dem echten False scheitern, sonst melden Bericht und App „erfüllt“."""
+    from myzel.aufgabe import Aufgabe
+    netz = trimesh.creation.box((60, 40, 30))
+    netz.export(tmp_path / "b.stl")
+    lager = dict(name="A", typ="lager", mitte=[-26, 0, 0], achse=[0, 0, 1], radius=1, laenge=30, wand=2)
+    d = dict(name="t", bauraum="b.stl", werkstoff=dict(name="Probe", gruppe="gjs", E=169000, nu=0.275, rho=7.1e-6, Rp=310, Rm=450, sigma_zul=233), fertigung=dict(verfahren="feinguss"),
+             lasten=[dict(name="F", punkt=[26, 0, 0], kraft=[0, 0, 100], an=["B"])], anschluesse=[lager, {**lager, "name": "B", "typ": "last", "mitte": [26, 0, 0]}])
+    (tmp_path / "a.json").write_text(json.dumps(d))
+    A = Aufgabe(tmp_path / "a.json", 1.0)
+    P = A.punkte()
+    kugeln = np.minimum(*[np.linalg.norm(P - np.array([x, 0, 0]), axis=-1) - 12 for x in (-15, 15)])
+    feld = np.minimum(kugeln, np.maximum(np.hypot(P[..., 1], P[..., 2]) - 2.5, np.abs(P[..., 0]) - 15)).astype(np.float32)
+    b = A.verfahren.pruefe(A, feld, A.g0, 1.0, feld, netz)
+    sprung = next(p for p in b["punkte"] if p["titel"] == "Querschnittssprung")
+    assert sprung["gut"] is False and b["bestanden"] is False
