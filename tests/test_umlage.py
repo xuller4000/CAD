@@ -215,3 +215,21 @@ def test_rippe_darf_niedriger_werden_aber_nicht_duenner():
     assert not kante[seite].any(), "die Flanken nicht"
     s = np.asarray(stab, np.float32)
     assert not umlage.wandkanten(s, h, 3.2)[(np.abs(s) < 0.6) & (z > 12) & (z < 38)].any(), "ein Stab hat keine Kante"
+
+
+def test_nase_an_einem_fast_kalten_stab_geht_weg_der_stab_bleibt():
+    """Der Stab ist bis auf einen Streifen kalt. Früher galt entweder die Nase als tragend oder der ganze Stab als Nase."""
+    h = 1.0
+    x, y, z = np.meshgrid(np.arange(100) * h, np.arange(60) * h, np.arange(30) * h, indexing="ij")
+    stab = np.hypot(y - 20, z - 15) - 6
+    nase = np.maximum(np.hypot(x - 50, z - 15) - 5, np.maximum(20 - y, y - 44))
+    g = np.minimum(stab, nase).astype(np.float32)
+    fest = np.where((x < 6) | (x > 93), 0, 9).astype(np.float32)
+    X = np.argwhere(g < 0) * h
+    s = np.where((X[:, 1] < 16), 60.0, 12.0)                        # nur eine Faser trägt
+    s[X[:, 1] > 30] = 1.0
+    neu, weg = umlage.nasen_weg(g, fest, np.zeros(3), h, X, s, 200.0, halb=8)
+    assert weg > 500
+    assert not (neu[:, 36:] < 0).any(), "die Nase ist weg"
+    a, b = ((q[:, :26] < 0).sum((1, 2)) for q in (g, neu))
+    assert (b[8:92] > 0.9 * a[[20]]).all(), "der Stab hat überall noch seinen Querschnitt"

@@ -357,13 +357,19 @@ def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15, halb=np.inf):
             if m.sum() * h**3 < 25 or -g[sl][m].min() > halb:
                 continue
             ansatz = ndimage.binary_dilation(m, voll, iterations=3) & innen[sl] & ~aus[sl] & ~ndimage.binary_dilation(m)
-            n, _ = ndimage.label(ansatz, voll)
-            n = np.bincount(n[n > 0], minlength=2)[1:]          # Krümel aus ein paar Zellen am Rand sind keine zweite Verbindung
+            teile, _ = ndimage.label(ansatz, voll)
+            n = np.bincount(teile[teile > 0], minlength=2)[1:]          # Krümel aus ein paar Zellen am Rand sind keine zweite Verbindung
             if (n > max(8, 0.05 * n.max())).sum() != 1:         # hängt frei oder verbindet zwei Seiten
                 continue
             # Ein kalter Fleck mitten in einer Wand hat seinen Rand rundherum, ein Vorsprung hat ihn auf einer Seite
+            ansatz = teile == n.argmax() + 1
             laenge = m.sum() / max(ansatz.sum() / 2, 1)         # Volumen durch Querschnitt am Ansatz, in Zellen
-            if np.linalg.norm(np.argwhere(m).mean(0) - np.argwhere(ansatz).mean(0)) > max(0.3 * laenge, 1.5):
+            q, unten = np.argwhere(m), np.argwhere(ansatz)
+            if np.linalg.norm(q.mean(0) - unten.mean(0)) <= max(0.3 * laenge, 1.5):
+                continue
+            # Ein schwach belasteter Stab ist oft bis auf einen Streifen kalt, und dieser Streifen läuft als ein einziger Ansatz an ihm entlang.
+            # Eine Nase ragt dagegen heraus: Ihre Spitze ist weit vom Ansatz weg, gemessen an dessen Breite
+            if cKDTree(unten).query(q)[0].max() > 0.4 * np.linalg.norm(np.ptp(unten, 0)):
                 aus[sl] |= m
     weg = float(aus.sum()) * h**3
     if weg:
