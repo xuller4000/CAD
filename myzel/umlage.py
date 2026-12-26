@@ -316,6 +316,41 @@ def anbinden(auf, z, r=3.0, melde=print, hals=1.4):
         melde(f"{name} hing nicht fest genug am Bauteil und bekommt einen Steg, Länge {np.linalg.norm(np.diff(P, axis=0), axis=1).sum() * h:.0f} mm")
 
 
+def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15):
+    """Tote Enden abnehmen: kalte Vorsprünge, die nur an einer Stelle hängen. Über so ein Ende kann keine Kraft fließen, egal bei welcher Last.
+    Das Abtragen allein schafft das nicht, denn bis auf die Mindestwand geschrumpft gelten sie als dünne Wand und sind geschützt.
+    X, s: Knoten und ihre Spannung. Rückgabe: (Feld, abgenommenes Volumen in mm³)."""
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+    innen, warm = g < 0, np.zeros(g.shape, np.float32)
+    k = np.argwhere(innen)
+    warm[innen] = s[cKDTree(X).query(np.asarray(o, float) + h * k, workers=-1)[1]]
+    kalt = innen & (nd.maximum_filter(warm, int(round(3 / h)) | 1) < anteil * grenze) & (fest > 1.5)
+    lab, _ = ndimage.label(ndimage.binary_opening(kalt))
+    aus, voll = np.zeros(g.shape, bool), np.ones((3, 3, 3), bool)
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        lo = np.array([max(q.start - 6, 0) for q in sl])
+        sl = tuple(slice(a, q.stop + 6) for a, q in zip(lo, sl))
+        m = lab[sl] == i
+        if m.sum() * h**3 < 25:
+            continue
+        ansatz = ndimage.binary_dilation(m, voll, iterations=3) & innen[sl] & ~ndimage.binary_dilation(m)
+        if ndimage.label(ansatz, voll)[1] != 1:                 # hängt frei oder verbindet zwei Seiten
+            continue
+        # Ein kalter Fleck mitten in einer Wand hat seinen Rand rundherum, ein Vorsprung hat ihn auf einer Seite
+        laenge = m.sum() / max(ansatz.sum() / 2, 1)             # Volumen durch Querschnitt am Ansatz, in Zellen
+        if np.linalg.norm(np.argwhere(m).mean(0) - np.argwhere(ansatz).mean(0)) > max(0.3 * laenge, 1.5):
+            aus[sl] |= m
+    weg = float(aus.sum()) * h**3
+    if weg:
+        neu = kern.abstand(np.where(aus, np.maximum(g, 0.5 * h), g).astype(np.float32), h)
+        a = nd.gaussian_filter(neu, 1.8 / h)                    # den Ansatz verrunden, der Rest der Fläche bleibt, wie er ist
+        a = a + 0.9 * (a - nd.gaussian_filter(a, 1.8 / h))
+        w = np.clip(1.6 * nd.gaussian_filter(ndimage.binary_dilation(aus, iterations=4).astype(np.float32), 2 / h), 0, 1)
+        g = haut.faeden_raus(kern.abstand((neu + w * (a - neu)).astype(np.float32), h), h, 1.4)
+    return g, weg
+
+
 def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **kw):
     """z: (g, loch, bau, o, h) wie aus endform(). Rückgabe: (g der leichtesten haltenden Form, Verlauf, gehalten).
     moeglich: wird vor jeder Verlängerung gefragt, ob die Grenze überhaupt erreichbar ist."""
@@ -495,6 +530,14 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if teil < 1:
             melde(f"  Schritt auf {100 * teil:.0f} % verkleinert, sonst verliert ein Auge seinen Halt")
         soll = inhalt + teil * (soll - inhalt)
+        v, weg = nasen_weg(neu, fest, o, h, e.X, e.s, grenze)
+        if weg:
+            v = sauber(v)
+            if ganz(v):
+                melde(f"  {weg * auf.werkstoff['rho'] * 1000:.0f} g tote Enden abgenommen")
+                grund = np.where(v > neu + 0.3, 99, grund).astype(np.float32)      # sonst wachsen sie als geschützter Steg gleich wieder nach
+                soll -= weg
+                neu = v
         if i in strak:
             v = gestrakt(neu, *strak[i])
             if ganz(v):                                         # ab hier zählt nur noch, was nach dem Straken kommt, sonst gewinnt am Ende eine wellige Form

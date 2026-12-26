@@ -14,6 +14,7 @@ from . import haut, kern, nachweis
 from .kern import nd
 from .aufgabe import kehl_max, kehl_min, weich_max
 from .lauf import lagermantel
+from .umlage import nasen_weg
 
 
 def _still(*_):
@@ -26,39 +27,6 @@ def riefen_weg(g, fest, mantel, bau, o, h, staerke=0.12):
     g = haut.augen_saeubern(np.minimum(g, mantel), mantel, h, film=1.0)
     g = kehl_max(kehl_min(g, fest, 5.0, h), bau, 3.0, h)
     return kern.abstand(np.asarray(g, np.float32), h)
-
-
-def nasen_weg(auf, g, o, h, K, vm, sigma, bau, anteil=0.22, melde=print):
-    """Endkontrolle: Vorsprünge ohne Spannung (Stummel, Nasen) abnehmen, wenn dabei kein Strang verloren geht."""
-    n = g.shape
-    X = nd.Gitter(o, h, n)
-    fest = weich_max(auf.formfelder(X)[0], bau, 1.0)
-    innen = g < 0
-    s = np.zeros(n, np.float32)
-    s[innen] = vm[cKDTree(K).query(X.punkte(innen), workers=-1)[1]]
-    kalt = innen & (nd.maximum_filter(s, int(round(3 / h)) | 1) < anteil * sigma) & (fest > 3)
-    lab, k = ndimage.label(ndimage.binary_opening(kalt))
-    weg, ganz = 0, ndimage.generate_binary_structure(3, 3)
-    aus = np.zeros(n, bool)
-    for i, sl in enumerate(ndimage.find_objects(lab), 1):
-        sl = tuple(slice(max(q.start - 6, 0), q.stop + 6) for q in sl)
-        m = lab[sl] == i
-        if m.sum() * h**3 < 15:
-            continue
-        rest = innen[sl] & ~ndimage.binary_dilation(m, iterations=1)
-        # Eine Nase hängt nur an einer Stelle; was zwei Seiten verbindet, bleibt für die Strangprüfung
-        ring = ndimage.binary_dilation(m, ganz, iterations=3) & rest
-        if ndimage.label(ring, ganz)[1] == 1:
-            aus[sl] |= m
-            weg += m.sum()
-    if weg:
-        neu = kern.abstand(np.where(aus, np.maximum(g, 0.5 * h), g).astype(np.float32), h)
-        a = nd.gaussian_filter(neu, 1.8 / h, truncate=3)
-        a = a + 0.9 * (a - nd.gaussian_filter(a, 1.8 / h, truncate=3))
-        w = np.clip(1.6 * nd.gaussian_filter(ndimage.binary_dilation(aus, iterations=4).astype(np.float32), 2 / h), 0, 1)
-        g = haut.faeden_raus(kern.abstand((neu + w * (a - neu)).astype(np.float32), h), h, 1.4)
-    melde(f"Endkontrolle: {weg * h**3 * auf.werkstoff['rho'] * 1000:.1f} g Nasen abgenommen")
-    return g
 
 
 def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.5, kante=1.8, rmin=2.7, ordner="ccx",
@@ -131,5 +99,6 @@ def kerbwachstum(auf, g, loch, bau, o, h, sigma, runden=6, h_netz=4.0, breite=4.
         D = np.maximum(D + weich.solve(fl * schritt), np.where(frei > 0.5, unten, 0))
         g = form(D)
     melde(f"Bester Stand: Runde {best[2]}")
-    g = nasen_weg(auf, best[1], o, h, best[3], best[4], sigma, bau, melde=melde)
+    g, weg = nasen_weg(best[1], weich_max(auf.formfelder(nd.Gitter(o, h, best[1].shape))[0], bau, 1.0), o, h, best[3], best[4], sigma, anteil=0.22)
+    melde(f"Endkontrolle: {weg * auf.werkstoff['rho'] * 1000:.1f} g Nasen abgenommen")
     return auf.verfahren.formen(g, h, bau, fest), verl, best[2]

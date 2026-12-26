@@ -150,3 +150,38 @@ def test_gitter_kennt_die_einfuehrfase(tmp_path):
     b = A.anschluesse[1]
     k = np.linalg.norm(np.stack(np.meshgrid(*[o[i] + h * np.arange(n) - b.p[i] for i, n in enumerate(g.shape)], indexing="ij"), -1), axis=-1) < 20
     assert (mit[k] == loch[k]).all()
+
+
+def test_nasen_gehen_weg_stege_und_waende_bleiben():
+    """Ein toter Ast und ein breiter Klotz am Rand fallen weg. Ein kalter Steg zwischen zwei Gurten und ein kalter Fleck mitten in einer Wand bleiben stehen."""
+    h, o = 1.0, np.array([-50.0, -30.0, -20.0])
+    P = nd.Gitter(o, h, (101, 61, 41)).punkte(np.ones((101, 61, 41), bool)).reshape(101, 61, 41, 3)
+    x, y, z = np.moveaxis(P, -1, 0)
+    quader = lambda m, b: np.max(np.abs(P - np.array(m)) - np.array(b) / 2, -1)  # noqa: E731
+    stab = lambda a, b, r: np.linalg.norm(P - (np.array(a) + np.clip(((P - a) @ (np.subtract(b, a, dtype=float))) / np.sum(np.subtract(b, a, dtype=float)**2), 0, 1)[..., None] * np.subtract(b, a, dtype=float)), axis=-1) - r  # noqa: E731
+    gurte = np.minimum(quader((0, -12, 0), (90, 6, 24)), quader((0, 12, 0), (90, 6, 24)))
+    steg = quader((-25, 0, 0), (6, 24, 6))
+    enden = np.minimum(quader((-42, 0, 0), (6, 24, 24)), quader((42, 0, 0), (6, 24, 24)))
+    nase = stab((20, 12, 0), (24, 27, 6), 3.0)
+    ohne = np.minimum(np.minimum(gurte, enden), steg).astype(np.float32)
+    g = np.minimum(ohne, nase).astype(np.float32)
+    X = P[g < 1.5] + 0.2
+    kalt = ((X[:, 1] > 16) & (X[:, 0] > 10)) | ((np.abs(X[:, 0] + 25) < 5) & (np.abs(X[:, 1]) < 8)) | ((np.hypot(X[:, 0] - 5, X[:, 2]) < 8) & (X[:, 1] < -7))
+    s = np.where(kalt, 5.0, 150.0)
+    neu, weg = umlage.nasen_weg(g, np.full(g.shape, 99, np.float32), o, h, X, s, 200.0)
+    raus = (g < 0) & (neu >= 0)
+    assert 150 < weg < 600 and raus[(y > 20) & (x > 10)].sum() == (g < 0)[(y > 20) & (x > 10)].sum()
+    assert not raus[(np.abs(x + 25) < 3) & (np.abs(y) < 8)].any() and not raus[y < -10].any() and ((ohne < 0) & (neu >= 0)).sum() < 0.01 * (ohne < 0).sum()
+    assert umlage.nasen_weg(neu, np.full(g.shape, 99, np.float32), o, h, X, s, 200.0)[1] == 0
+    assert umlage.nasen_weg(g, np.where(y > 15, -1, 99).astype(np.float32), o, h, X, s, 200.0)[1] == 0      # was fest vorgegeben ist, bleibt
+
+
+def test_umlagern_nimmt_tote_enden_ab(tmp_path):
+    """Auch bis auf die Mindestwand geschrumpft bleibt am Ende keine Nase stehen."""
+    B, (g, loch, bau, o, h) = kragarm(tmp_path, 7.0)
+    P = nd.Gitter(o, h, g.shape).punkte(np.ones(g.shape, bool)).reshape(*g.shape, 3)
+    nase = np.hypot(P[..., 0], P[..., 2]) - 2.5
+    g = np.minimum(g, np.maximum(nase, np.maximum(-P[..., 1], P[..., 1] - 17))).astype(np.float32)
+    texte = []
+    neu, _, _ = umlage.umlagern(B, (g, loch, bau, o, h), 200.0, melde=texte.append, sitze=((None, 1.0),), runden=4, netz=4.0, dicke=2.4)
+    assert any("tote Enden" in t for t in texte) and not (neu[(P[..., 1] > 13) & (np.abs(P[..., 0]) < 8)] < 0).any(), texte
