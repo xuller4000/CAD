@@ -43,3 +43,64 @@ def test_zulegen_nur_an_der_spitze_und_im_bauraum():
     zu = (g - neu)[:, 20, 15]
     assert 0.3 < zu[10] < 0.45                                  # bis an den Bauraum, nicht darüber
     assert abs(zu[50]) < 0.05                                   # die ferne Stelle bleibt, die Spitze ist woanders
+
+
+def test_cad_abweichung_wirkt_nur_dort_wo_sie_gemessen_ist():
+    from types import SimpleNamespace
+    h, o, g = 1.0, np.zeros(3), np.zeros((60, 40, 30), np.float32)
+    X = np.array([[10.0, 20, 15], [50, 20, 15]])
+    k = umlage.abweichung(g, o, h, SimpleNamespace(X=X, s=np.array([200.0, 200])), X, np.array([240.0, 100]), 220.0)
+    assert abs(k[10, 20, 15] - 1.2) < 0.02 and abs(k[50, 20, 15] - 1) < 1e-3
+    assert umlage.abweichung(g, o, h, SimpleNamespace(X=X, s=np.array([240.0, 200])), X, np.array([240.0, 100]), 220.0, k)[10, 20, 15] > 1.19
+
+
+def test_duenne_stege_werden_auch_unter_einer_halben_zelle_erkannt():
+    h = 1.5
+    z = (np.indices((30, 30, 24))[2] - 11.5) * h                # Wand zwischen zwei Zellschichten, 1,6 mm dick
+    wand = (np.abs(z) - 0.8).astype(np.float32)
+    assert umlage.duenne_waende(wand, h, 1.25)[15, 15, 11:13].all()
+    assert not umlage.duenne_waende((np.abs(z) - 6).astype(np.float32), h, 1.25)[10:20, 10:20].any()
+
+
+def test_straken_glaettet_und_haelt(tmp_path):
+    """Ein Stab mit Beulen: nach dem Umlagern mit Straken hält er, und die Beulen sind weg."""
+    trimesh.creation.box((90, 40, 24)).export(tmp_path / "b.stl")
+    auge = dict(achse=[0, 0, 1], radius=5, laenge=24, wand=4)
+    d = dict(name="t", bauraum="b.stl", werkstoff=dict(E=210000, nu=0.3, rho=7.85e-6, sigma_zul=200), lasten=[dict(name="F", punkt=[33, 0, 0], kraft=[0, 1500, 0], an=["B"])],
+             anschluesse=[dict(name="A", typ="lager", mitte=[-33, 0, 0], **auge), dict(name="B", typ="last", mitte=[33, 0, 0], **auge)])
+    d["anschluesse"][0]["dreht"] = False
+    (tmp_path / "a.json").write_text(json.dumps(d))
+    B = Aufgabe(tmp_path / "a.json", 2.0)
+    haut.vorbereiten(B)
+    h, o = 1.0, B.g0
+    raum = nd.Gitter(o, h, tuple(2 * n + 1 for n in B.n))
+    P = raum.punkte(np.ones(raum.n, bool)).reshape(*raum.n, 3)
+    q = np.abs(P) - np.array([45, 20, 12])
+    bau = (np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0)).astype(np.float32)
+    x = np.clip(P[..., 0], -33, 33)
+    r = 8.0 + 1.2 * np.sin(2 * np.pi * P[..., 0] / 11)
+    stab = (np.sqrt((P[..., 0] - x)**2 + P[..., 1]**2 + P[..., 2]**2) - r).astype(np.float32)
+    g = np.minimum(stab, np.minimum(*[np.maximum(np.hypot(P[..., 0] - m, P[..., 1]) - 9, np.abs(P[..., 2]) - 12) for m in (-33, 33)])).astype(np.float32)
+
+    def welle(g):                                               # Streuung der Querschnitte gegen ihren gleitenden Verlauf, im freien Mittelteil
+        a = (g < 0).sum((1, 2)).astype(float)[(np.abs(P[:, 0, 0, 0]) < 20)]
+        s = np.arange(len(a))
+        return float(np.std(a - np.polyval(np.polyfit(s, a, 3), s)) / a.mean())
+    neu, verlauf, haelt = umlage.umlagern(B, (g, umlage.bohrungen(B, g.shape, o, h), bau, o, h), 200.0, melde=print, sitze=((None, 1.0),), runden=8, netz=4.0, strak=((0.4, 10.0),))
+    print(welle(g), welle(neu))
+    assert haelt and welle(neu) < 0.35 * welle(g)
+
+
+def test_einzelner_knoten_ist_keine_spitze():
+    T = np.array([[0, 1, 2, 3], [1, 2, 3, 4]])
+    assert umlage.gestuetzt(np.array([300.0, 200, 190, 180, 100]), T).tolist() == [200, 200, 190, 180, 100]
+    assert umlage.gestuetzt(np.array([300.0, 295, 190, 180, 100]), T).max() == 295
+
+
+def test_nachlegen_dosiert_nach_der_ueberschreitung():
+    h, o = 1.0, np.zeros(3)
+    z = np.indices((90, 40, 30))[2].astype(np.float32)
+    X = np.array([[10.0, 20, 15], [45, 20, 15], [80, 20, 15]])
+    neu = umlage.nachlegen(z - 15, z - 25, o, h, X, np.array([192.0, 205, 150]), 200.0)
+    zu = (z - 15 - neu)[:, 20, 15]
+    assert 0.1 < zu[10] < zu[45] < 0.5 and abs(zu[80]) < 0.02

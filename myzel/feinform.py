@@ -237,11 +237,17 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     if auf.fkm:
         auf.fkm.setze_wand(auf.m * umlage.dickste(G, loch, h))
     stufen, bild, knick = [], None, None
+
+    def merke(X, vm):                                           # Knoten nahe der Grenze aus allen Netzen, zum Nachlegen
+        if P.get("heiss") is not None:
+            heiss = vm > 0.85 * P["grenze"]
+            P["heiss"].append((X[heiss], vm[heiss]))
     for w in P["netze"]:
         e, X, E, vm, rk = nachweis.rechne_sicher(ordner / "ccx", f"{name}_h{w:g}", m, w, auf, auf.nachweise, melde, knick=bool(auf.knicken) and w == P["netze"][-1])
         knick = e.pop("knicken", None)
         stufen.append(dict(netz=w, **e))
         bild = X, E, vm, rk
+        merke(X, vm)
     probe = None
     if stufen[0]["loeser"] != "CalculiX" and not nachweis.finde_ccx():
         melde("Gegenprobe entfällt, CalculiX ist auf diesem Rechner nicht installiert")
@@ -258,7 +264,8 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
         w = max(P["kontrolle"], stufen[-1]["netz"] * (stufen[-1]["knoten"] / 3e5)**0.45)     # nicht mehr, als in den Speicher passt
         n = m.copy()                                            # ohne das gröbere Abstandsfeld, das schon am Netz hängt
         try:
-            e = nachweis.rechne_sicher(ordner / "ccx", f"{name}_fein", n, w, auf, auf.nachweise, melde, feld=0.5)[0]
+            e, X, _, vm, _ = nachweis.rechne_sicher(ordner / "ccx", f"{name}_fein", n, w, auf, auf.nachweise, melde, feld=0.5)
+            merke(X, vm)
             fein = dict(netz=w, **{q: e[q] for q in ("max", "p99", "u", "ort", "knoten")}, aenderung=e["max"] / stufen[-1]["max"] - 1)
             melde(f"Netzkontrolle: Spitze {100 * fein['aenderung']:+.1f} %, Verschiebung {100 * (e['u'] / stufen[-1]['u'] - 1):+.2f} % gegen das {stufen[-1]['netz']:.1f}-mm-Netz")
         except (RuntimeError, MemoryError) as x:

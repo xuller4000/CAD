@@ -10,6 +10,7 @@ export const ERKLAERT = {
   'Keimung': 'Entlang der Kraftwege sprießen die ersten Stränge.',
   'Stränge anpassen': 'Die Stränge wandern dorthin, wo die Kraft fließt.',
   'Lastwege suchen': 'Material wandert von schwach belasteten Stellen zu den Lastwegen.',
+  'Wandstärken anpassen': 'Jede Wand und jeder Stab bekommt die Dicke, die seine Spannung verlangt.',
   'Form wachsen lassen': 'Heiße Stellen wachsen, kalte schrumpfen. Überflüssige Stränge werden gekappt.',
   'Feinschritt': 'Dasselbe auf feinerem Raster.',
   'Glätten und dimensionieren': 'Die Oberfläche wird glatt gezogen, jeder Strang bekommt seine Dicke.',

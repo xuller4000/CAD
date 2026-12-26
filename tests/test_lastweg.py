@@ -1,0 +1,100 @@
+# Urheber: Tristan Glas, © 2026
+"""Lastwege auf feinem Gitter: Ableitung des Spitzenmaßes, Mindestdicken, ein kleiner Lauf bis zur dimensionierten Form."""
+import json
+from pathlib import Path
+
+import numpy as np
+
+from myzel import kern, lastweg, optimum, umlage
+from myzel.aufgabe import Aufgabe
+from myzel.kern import nd
+from myzel.wachstum import Statik
+
+AUFGABE = Path(lastweg.__file__).parent / "aufgaben" / "kragarm.json"
+
+
+def lade(tmp_path, **neu):
+    d = json.loads(AUFGABE.read_text(encoding="utf-8"))
+    d["bauraum"] = str(AUFGABE.parent / d["bauraum"])
+    d.update(neu)
+    p = tmp_path / "norm.json"
+    p.write_text(json.dumps(d), encoding="utf-8")
+    return p
+
+
+def test_ableitung_des_spitzenmasses_bei_mehreren_lastfaellen(tmp_path):
+    eins = json.loads(AUFGABE.read_text(encoding="utf-8"))["lasten"][0]
+    zwei = {**eins, "name": "quer", "kraft": [500, 3000, 9000]}
+    A = Aufgabe(lade(tmp_path, lasten=[eins, zwei]), 6.0)
+    st = Statik(A)
+    st.nur_nachweis()
+    assert len(st.haupt) == 2
+    r = np.random.default_rng(1)
+    rho = (A.innen * (0.4 + 0.5 * r.random(A.n))).astype(np.float32)
+    zone = A.innen & ~A.fest
+
+    def mass(x):
+        st.vergiss()
+        st.adj = None
+        st.rechne(x.astype(np.float32), 3.0, tol=1e-6, maxit=500)
+        return optimum.spannungsmass(st, x, 200.0, 8.0, zone, tol=1e-6, maxit=500)
+    d = mass(rho)[1]
+    v = (r.random(A.n) - 0.5) * zone
+    e = 2e-3
+    soll = (mass(rho + e * v)[0] - mass(rho - e * v)[0]) / 2 / e
+    assert abs((d * v).sum() / soll - 1) < 0.02
+
+
+def test_waende_duerfen_duenner_sein_als_staebe():
+    h = 0.5
+    X = np.stack(np.meshgrid(*[h * np.arange(-45, 46)] * 3, indexing="ij"), -1)
+    platte = np.maximum(np.abs(X[..., 2]) - 1.0, np.abs(X[..., :2]).max(-1) - 18).astype(np.float32)
+    stab = np.maximum(np.hypot(X[..., 1], X[..., 2]) - 1.0, np.abs(X[..., 0]) - 18).astype(np.float32)
+
+    def halb(f):
+        g = kern.abstand(lastweg.wandstark(kern.abstand(f, h), h, 1.5), h)
+        return -float(g[40:51, 45, 45].mean())
+    assert 1.2 < halb(platte) < 1.8
+    assert 2.0 < halb(stab) < 2.6
+
+
+def test_auslauf_nur_wo_der_bauraum_ueber_das_lager_ragt(tmp_path):
+    p = lade(tmp_path)
+    lastweg.auslaeufe(p, 5.0, lambda *_: None)
+    A = Aufgabe(p, 5.0)
+    X = nd.Gitter(A.g0 + A.h / 2, A.h, A.n)
+    s = umlage.stirnraum(A, X)
+    if s is not None:                                           # der freie Raum gehört dann nicht mehr zum Bauraum
+        assert not (A.innen & (s > 0.5)).any()
+
+
+def test_kleiner_lauf_haengt_zusammen_und_bleibt_im_bauraum(tmp_path):
+    p, texte = lade(tmp_path), []
+    A0 = Aufgabe(p, 4.0)
+    voll = A0.innen.sum() * A0.h**3 * A0.werkstoff["rho"]
+    B, z = lastweg.suche(p, 0.25 * voll, 200.0, 40e3, schritte=24, runden=10, h_form=1.4, melde=texte.append)
+    g, loch, bau, o, h = z
+    voxel = umlage.augen(B, g.shape, o, h, bau, umlage.bohrungen(B, g.shape, o, h))
+    assert not umlage.lose_augen(B, g, o, h, bau, voxel, 1.0)[0]
+    assert (g[bau > 0.5] > 0).all()                             # nichts außerhalb des Bauraums
+    masse = np.clip(0.5 - np.maximum(g, -loch) / h, 0, 1).sum() * h**3 * B.werkstoff["rho"]
+    assert 0.05 * voll < masse < 0.6 * voll, texte
+
+
+def test_gefuelltes_loch_gehoert_zum_bauraum(tmp_path):
+    import trimesh
+    m = trimesh.creation.annulus(6, 20, 20, sections=64)
+    m.apply_translation((10, 5, 0))
+    m.export(tmp_path / "platte.stl")
+    d = dict(name="Platte", bauraum="platte.stl", werkstoff=dict(name="S235", E=210000, nu=0.3, rho=7.85e-6, Rp=235, sigma_zul=150),
+             kos=dict(ursprung=[5, 0, 0], x=[0, 1, 0], z=[0, 0, 1]), anschluesse=[], lasten=[])
+    volumen = {}
+    for name, extra in (("offen", {}), ("voll", dict(sperrzonen_loeschen=[dict(mitte=[10, 5, 0], achse=[0, 0, 1], radius=6, bohrung=0)]))):
+        T = Aufgabe.__new__(Aufgabe)
+        (tmp_path / f"{name}.json").write_text(json.dumps({**d, **extra}), encoding="utf-8")
+        try:
+            Aufgabe.__init__(T, tmp_path / f"{name}.json", 2.0)
+        except (IndexError, ValueError):                        # ohne Lasten bricht der Aufbau nach dem Einlesen ab, das Netz steht dann schon
+            pass
+        volumen[name] = abs(np.einsum("ij,ij->", T.tri[:, 0], np.cross(T.tri[:, 1], T.tri[:, 2]))) / 6
+    assert abs(volumen["offen"] / volumen["voll"] - (1 - 6**2 / 20**2)) < 2e-3

@@ -20,6 +20,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 | Schritt | Datei | Was passiert |
 |---|---|---|
 | Nährboden | `naehrboden.py` | Konvexe Optimierung, liefert die Dichteverteilung und eine untere Schranke für die Nachgiebigkeit |
+| Lastwege | `lastweg.py` | Topologie auf feinem Gitter (rund 300 000 Zellen), daraus eine glatte Fläche, darauf Wanddicken nach dem Gefälle des Spitzenmaßes. Findet offene Schalen und schlanke Stäbe |
 | Keimung | `geflecht.py` | Stränge wachsen entlang der Hauptspannungslinien |
 | Topologie | `optimum.py` | SIMP mit MMA, Start aus Nährboden und Geflecht |
 | Haut | `haut.py: wachsen` | Material wandert zu heißen Stellen und weg von kalten |
@@ -38,7 +39,7 @@ Im Ergebnisordner liegen STEP, STL, die INP-Dateien für CalculiX, eine JSON mit
 | Fertigung | `fertigung.py` | Formzwang je Verfahren (Hinterschnitte füllen, Schräge, Gusskehlen, Mindestwand) und die Prüfung am fertigen Körper |
 | Kosten | `kosten.py` | Merkmale am fertigen Netz messen, Posten je Verfahren mit Spanne, Kurven über der Stückzahl, Kostenblatt. Jeder Posten mit Quelle oder als Annahme gekennzeichnet |
 
-`ablauf.py` ruft das alles auf und leitet die Einstellungen aus Bauraumgröße, zulässiger Spannung und Stufe ab. Sehr kleine und sehr große Teile rechnet es auf Normalgröße umskaliert.
+`ablauf.py` geht vom Nährboden über die Lastwege direkt zum Umlagern. Die Schritte von Keimung bis Kerbschleife sind der ältere Weg mit dickeren Strängen, er springt nur ein, wenn das feine Gitter keine tragende Form liefert. `ablauf.py` leitet auch die Einstellungen aus Bauraumgröße, zulässiger Spannung und Stufe ab. Sehr kleine und sehr große Teile rechnet es auf Normalgröße umskaliert.
 
 ## Oberfläche
 

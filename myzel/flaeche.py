@@ -81,7 +81,7 @@ def dreiecksnetz(V, F, kante, feld=None, melde=print):
         k = kante * faktor
         g = None if feld is None else (feld.f, feld.o, feld.h)
         v, f = netz.vernetze(V, F, 0.5 * k, 4, g)
-        v, f = netz.vernetze(v, f, k, 6, g, eng=1.0, fein=0.55)  # enge Radien brauchen kürzere Patches
+        v, f = netz.vernetze(v, f, k, 6, g, eng=1.0, fein=0.4)  # enge Radien brauchen kürzere Patches
         if euler(f) == chi and geschlossen(f):
             return (feld.projiziere(v, 6) if feld is not None else v), f
         melde(f"Dreiecksnetz {k:.1f} mm verworfen (Euler {euler(f)} statt {chi})")
@@ -334,9 +334,10 @@ def kruemmung(B, feld, n=4):
 
 
 def freiform(V, F, feld, kante, melde=print):
-    """Dreiecksnetz -> Bézier-Patches. Prüft Durchdringungen und Knicke, entspannt Problemstellen, wechselt sonst die Netzweite."""
+    """Dreiecksnetz -> Bézier-Patches. Prüft Durchdringungen, Knicke und die größte Abweichung vom Feld, entspannt Problemstellen, wechselt
+    sonst die Netzweite. An dünnen Wänden zählt jedes Zehntel, dort trägt die Fläche sonst weniger als die gerechnete Form."""
     best = None
-    for faktor in (1, 0.93, 1.07, 0.86, 0.8):
+    for faktor in (1, 0.93, 0.86, 1.07, 0.8):
         C, Q = quadnetz(*dreiecksnetz(V, F, kante * faktor, feld, melde))
         H = Haut(C, Q).anpassen(feld)
         for versuch in range(4):
@@ -348,15 +349,16 @@ def freiform(V, F, feld, kante, melde=print):
                 schlecht[np.nonzero(selbstschnitte(p2, d2))[0] // 32] = True
             schnitt = int(schlecht.sum())
             schlecht |= H.knick_je_patch(w) > 6
-            guete = (schnitt, float(w.max()))
+            guete = (schnitt, max(float(w.max()) / 8, float(np.abs(feld(P)).max()) / (0.05 * kante)))
             if best is None or guete < best[0]:
                 best = guete, B, Q, w, P
             if not schlecht.any():
                 break
             H.entspannen(schlecht, feld)
-        if best[0][0] == 0 and best[0][1] < 8:
+        if best[0][0] == 0 and best[0][1] < 1:
             break
-    (schnitt, knick), B, Q, w, P = best
+    (schnitt, _), B, Q, w, P = best
+    knick = float(w.max())
     ab = np.abs(feld(P))
     k, _, a = kruemmung(B, feld)
     o = np.argsort(-k[:, 0])

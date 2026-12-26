@@ -88,12 +88,13 @@ def _radius(f, o, h, V, N):
     return np.clip(r, 1.5, 9.0)
 
 
-def straken(f, o, h, staerke=3.0, breite=9.0, runden=2, kante=1.7, melde=None):
+def straken(f, o, h, staerke=3.0, breite=9.0, runden=2, kante=1.7, melde=None, bis=9.0):
     """Beulen aus der Fläche nehmen, ohne die Stränge dünner zu machen.
 
     Löst (M + L M^-1 q L) x = M x0 (dünne Platte, L = Kotangens-Laplace, q = staerke * Radius der Umgebung hoch 4).
     Kurze Wellen verschwinden mit der vierten Potenz der Wellenzahl. Der Dickenverlust wird entlang der Fläche über
-    `breite` mm gemittelt und normal zur Fläche zurückgegeben: Die mittlere Dicke bleibt, die Beule nicht."""
+    `breite` mm gemittelt und normal zur Fläche zurückgegeben: Die mittlere Dicke bleibt, die Beule nicht.
+    bis: größter Radius in mm, nach dem sich die Stärke richtet. Klein gewählt gehen nur kurze Wellen weg, dicke Naben bleiben, wie sie sind."""
     import scipy.sparse as sp
     from . import flaeche
     V, F = _netz(f, o, h, kante)
@@ -105,7 +106,7 @@ def straken(f, o, h, staerke=3.0, breite=9.0, runden=2, kante=1.7, melde=None):
         weich = _loese(M + breite**2 * L)
         # Radius der Umgebung, nicht des Punkts: Ein Pickel auf einem Strang soll verschwinden, nicht geschützt werden
         rn = weich.solve(fl * r) if rn is None else rn
-        lam = staerke * (0.9 * rn).clip(1.5, 9)**4
+        lam = staerke * (0.9 * rn).clip(1.5, bis)**4
         X = _loese(M + L @ sp.diags(lam / fl) @ L).solve(fl[:, None] * V)
         for _ in range(4):
             N = _normalen(X, F)
@@ -131,6 +132,13 @@ def faeden_raus(f, h, r=2.0):
     if n > 1:
         g = np.where((lab > 0) & (lab != 1 + np.argmax(np.bincount(lab.ravel())[1:])), h, g)
     return kern.abstand(g.astype(np.float32), h) if ((f < 0) & (g >= 0)).any() else f
+
+
+def rillen_fuellen(f, h, r):
+    """Wie schliessen(), aber nur, wo wirklich eine Rille ist. Das Schließen hebt auch glatte Flächen um ein paar Mikrometer an. Bei einer
+    großen Haut sind das in jeder Runde einer Schleife zwei Dutzend Gramm."""
+    d = f - schliessen(f, h, r)
+    return (f - d * np.clip((d / h - 0.1) / 0.2, 0, 1)).astype(np.float32)
 
 
 def mindestdicke(f, h, r=2.4):
@@ -272,10 +280,11 @@ def wachsen(auf, f, sigma, schritte=40, kern_f=None, tempo=0.9, glatt=2.5, tol=5
     return f, verl, st, vm, druck
 
 
-def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=None, tol=4e-3, melde=print, merken=None):
+def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=None, tol=4e-3, melde=print, merken=None, filme=True):
     """Feinform auf der gestrakten Fläche: Die Fläche bleibt stehen, nur ein glattes Dickenfeld wächst darauf.
 
-    Damit entstehen beim Dimensionieren weder Gitterstufen noch neue Beulen."""
+    Damit entstehen beim Dimensionieren weder Gitterstufen noch neue Beulen. filme=False: dünne Schichten an den
+    Augen sind gewollte Wände und bleiben."""
     import scipy.sparse as sp
     st = statik or Statik(auf)
     st.nur_nachweis()
@@ -295,8 +304,9 @@ def formen(auf, f, sigma, schritte=8, breite=8.0, rmin=2.8, kante=1.7, statik=No
 
     def form(D):
         f = kern.netzabstand((V0 + D[:, None] * N0)[F], auf.n, o, h, 8 * h)
-        f = augen_saeubern(kern.abstand(f, h), auf.f_fest_glatt, h)
-        f = augen_saeubern(f, auf.f_gross, h, film=4.5)
+        f = kern.abstand(f, h)
+        if filme:
+            f = augen_saeubern(augen_saeubern(f, auf.f_fest_glatt, h), auf.f_gross, h, film=4.5)
         return kern.abstand(einspannen(auf, f).astype(np.float32), h)
     for it in range(schritte + 1):
         rho = np.clip(0.5 - np.maximum(f, -auf.f_loch) / h, 0, 1) * auf.innen

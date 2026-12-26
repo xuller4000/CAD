@@ -22,7 +22,7 @@ def naehrboden(auf, anteil=0.2, schritte=30, rmin=0.03, r_filter=3.0, tol=1e-2, 
     c0 = None
     for it in range(schritte):
         st.rechne(np.maximum(x, 0.021 * auf.innen), 1.0, tol=tol)
-        e = glatt(st.energie_nachweis().astype(np.float64))[frei]
+        e = glatt(np.maximum(st.energie_nachweis(), 0).astype(np.float64))[frei]
         c = st.arbeit()
         if not 0 < c < np.inf:
             raise ValueError("Das Teil ist so nicht gehalten: Entweder kann es sich noch bewegen, oder Lager und Last hängen über den Bauraum nicht zusammen.")

@@ -9,37 +9,41 @@ import time
 import numpy as np
 
 from . import kern
-from .wachstum import Faltung, Statik
+from .wachstum import Faltung, Huelle, Statik
 
 MI = np.array([[1, -.5, -.5, 0, 0, 0], [-.5, 1, -.5, 0, 0, 0], [-.5, -.5, 1, 0, 0, 0], [0, 0, 0, 3, 0, 0], [0, 0, 0, 0, 3, 0], [0, 0, 0, 0, 0, 3]], np.float32)
 
 
-def spannungsmass(st, rho, grenze, p, zone, tol=1e-3, maxit=200):
-    """(P-Norm von sqrt(rho)*vM/grenze, Ableitung nach rho, vM). Löst ein adjungiertes System."""
-    if len(st.basis) > 1:
-        raise NotImplementedError("Phase 2 (Masse bei begrenzter Spannung) kennt nur einen Nachweis-Lastfall")
-    E = st.auf.werkstoff["E"]
-    u = st.ub[0]
-    S = st.L.spannung(u) * E
-    vm = np.maximum(kern.mises(S), 1e-6)
-    r = np.where(zone & st.maske, rho, 0)
-    q = np.sqrt(r) * vm / grenze
-    M = zone.sum()
-    z = q**p
-    pn = (z.sum(dtype=np.float64) / M)**(1 / p)
-    dq = (pn**(1 - p) * q**(p - 1) / M).astype(np.float32)              # dP/dq
-    g = (dq * np.sqrt(r) / grenze / vm)[..., None] * (S @ MI) * E       # dP/dS * E
-    fa = st.L.spannung_t(g)
-    if getattr(st, "adj", None) is None:
-        st.adj = None
-    st.adj = st.L.loese(fa, st.adj, tol, maxit)
-    dK = 3 * np.maximum(rho, 1e-3)**2 * E * st.L.energie(u, st.adj) * st.maske
-    d = dq * 0.5 * vm / grenze / np.sqrt(np.maximum(r, 1e-3)) * (r > 0) - dK
-    return pn, d, vm
+def spannungsmass(st, rho, grenze, p, zone, tol=1e-3, maxit=200, penal=3.0):
+    """(P-Norm von sqrt(rho)*vM/grenze über alle Nachweis-Lastfälle, Ableitung nach rho, größte vM). Löst je Lastfall ein adjungiertes System.
+    Ermüdung und FKM sind örtlich ein fester Faktor auf die Vergleichsspannung und wandern als Gewicht mit."""
+    auf, E = st.auf, np.float32(st.auf.werkstoff["E"])
+    huelle = Huelle(auf) if getattr(auf, "ermuedung", None) or getattr(auf, "fkm", None) else None
+    r, M, faelle, gross = np.where(zone & st.maske, rho, 0), zone.sum(), [], None
+    for i in st.haupt:
+        S = st.L.spannung(st.u(i)) * E
+        vm = np.maximum(kern.mises(S), 1e-6)
+        w = np.maximum(huelle.dazu(auf.lasten[i], S), 1e-6) if huelle else vm
+        gross = w if gross is None else np.maximum(gross, w)
+        q = np.sqrt(r) * w / grenze
+        faelle.append((i, S, vm, np.clip(w / vm, 0, 50), q, (q**p).sum(dtype=np.float64)))
+    pn = (sum(f[-1] for f in faelle) / M)**(1 / p)
+    adj, d = getattr(st, "adj", None) or {}, 0
+    for i, S, vm, fak, q, z in faelle:
+        if z < 1e-6 * M * pn**p:                                # redet nicht mit
+            continue
+        dq = (pn**(1 - p) * q**(p - 1) / M).astype(np.float32)          # dP/dq
+        g = (dq * fak * np.sqrt(r) / grenze / vm)[..., None] * (S @ MI) * E     # dP/dS * E
+        adj[i] = st.L.loese(st.L.spannung_t(g), adj.get(i), tol, maxit)
+        dK = penal * np.maximum(rho, 1e-3)**(penal - 1) * E * st.L.energie(st.u(i), adj[i]) * st.maske
+        d = d + dq * 0.5 * fak * vm / grenze / np.sqrt(np.maximum(r, 1e-3)) * (r > 0) - dK
+    st.adj = adj
+    return pn, d, gross
 
 
-def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0, melde=print, merken=None, statik=None, ganz=False):
-    """start: Dichtefeld (0..1). masse: kg für Phase 1. grenze: Zielwert für das 99 %-Quantil in MPa (Phase 2)."""
+def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0, melde=print, merken=None, statik=None, ziel=None):
+    """start: Dichtefeld (0..1). masse: kg für Phase 1. grenze: Zielwert für das 99 %-Quantil in MPa (Phase 2).
+    ziel: Damit stellt sich die Masse schon in Phase 1 so ein, dass das 99 %-Quantil hier landet. masse ist dann nur der Startwert."""
     t0, h = time.time(), auf.h
     st = statik or Statik(auf)
     st.nur_nachweis()
@@ -80,6 +84,12 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
             st.adj = None
             mma = kern.MMA(np.zeros(n), np.ones(n))
             continue
+        if not zwei and gut is not None and it < N1 - 1 and not 0 < c < 4 * verl[-1]["c"] and v1 < 0.6 * innen.sum():     # gerissen: zurück und mit mehr Material weiter
+            v1 *= 1.15
+            x[entwurf] = np.clip(1.1 * gut[entwurf] + 0.02, 0, 1)
+            st.vergiss()
+            mma = kern.MMA(np.zeros(n), np.ones(n))
+            continue
         gut = x.copy()
         V = float(rho[innen].sum())
         dV = H.T(auf_x(dr * innen))[entwurf]
@@ -100,6 +110,8 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
             merken(it, xf, rho, vm)
         if melde and (it % 10 == 0 or it in (N1 - 1, N - 1)):
             melde(f"Optimum {it + 1}/{N}  {V * kg:.3f} kg  P99 {p99:.0f}  max {verl[-1]['max']:.0f} MPa  Nachgiebigkeit {c:.0f}  CG {st.its}  {time.time() - t0:.0f} s")
+        if ziel and not zwei and N1 / 3 < it < N1 - 6:                # die letzten Schritte bei fester Masse, damit die Form zur Ruhe kommt
+            v1 = float(np.clip(v1 * np.clip((p99 / ziel)**0.25, 0.96, 1.04), 1.2 * fest.sum(), 0.9 * innen.sum()))
         if it < N - 1:
             x[entwurf], _ = mma.schritt(x[entwurf], df, g, np.array(dg), move=(0.2 if it < 0.6 * N1 else 0.1) if not zwei else zug)
     return dict(xf=xf, rho=rho, vm=vm, verlauf=verl, statik=st)

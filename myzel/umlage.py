@@ -22,12 +22,18 @@ UMLAGE = dict(
     sitze=((1.0, 1.0), (0.4, 1.0)),   # (Faktor auf Anschluss.sitz oder je Name, Gewicht der Spannung); None = starr, zählt ab 3 mm
     schritt=0.35,       # größte Dickenänderung je Runde in mm
     weite=3.5,          # Einflussweite eines Knotens in mm
-    p=24.0,             # Schärfe des Spitzenmaßes
+    p=16.0,             # Schärfe des Spitzenmaßes
+    druck=0.5,          # wie schnell eine Stelle an Gewicht gewinnt, die Runde für Runde über der Grenze bleibt, 0 = alle gleich
     dicke=1.6,          # Wände unter 2 x dicke werden nicht weiter abgetragen, None = nicht prüfen
     kehle=2.5,          # kein Kehlradius darunter
-    rate=0.007,         # höchstens dieser Massenanteil geht je Runde netto weg
+    rate=0.012,         # höchstens dieser Massenanteil geht je Runde netto weg
     senken=0.015,       # höchstens so viel Spannungsabnahme (relativ) je Runde ansetzen
+    tausch=0.03,        # größter Anteil der Masse, der je Runde den Platz wechselt, sobald nur noch einzelne Spitzen übrig sind
+    zuwachs=0.03,       # so viel von rate darf die Form je Runde wachsen, wenn nur noch einzelne Spitzen übrig sind
+    schonung=0.4,       # ab dieser Entfernung zur Grenze (Anteil) wird mit voller Geschwindigkeit abgenommen
     glatt=1.0,          # Glättung je Runde in mm
+    strak=(),           # ((Anteil der Runden, Stärke[, größter Radius in mm]), ...): dort wird die ganze Fläche gestrakt, danach beginnt das Umlagern von vorn
+    hals=1.4,           # ein Auge gilt als angebunden, wenn sein Hals dicker als 2 x hals ist
     nur_halten=False,   # mit der ersten haltenden Runde aufhören statt weiter abzunehmen
     knicken=0.0,        # geforderter Abstand zur Knicklast, 0 = nicht rechnen
 )
@@ -61,6 +67,11 @@ def _aufs_gitter(form, o, h, X, w, groesster=False):
     return H
 
 
+def vom_gitter(F, o, h, X):
+    k = np.clip(np.round((X - o) / h).astype(int), 0, np.array(F.shape) - 1)
+    return F[tuple(k.T)]
+
+
 def _randflaeche(X, T):
     """Oberfläche je Knoten in mm² (Mittelknoten tragen je ein Drittel ihres Dreiecks)."""
     f = np.concatenate([T[:, [0, 2, 1]], T[:, [0, 1, 3]], T[:, [1, 2, 3]], T[:, [0, 3, 2]]])
@@ -87,8 +98,20 @@ def dickste(g, loch, h):
     return float(2 * fertigung.tiefe(np.maximum(g, -loch), h).max())
 
 
-def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambda *_: None, knick=0.0):
+def gestuetzt(s, T):
+    """Spannung je Knoten, höchstens so groß wie am heißesten Nachbarn im selben Element. Ein einzelner Knoten, der auf dem groben Netz
+    herausragt, ist Rauschen: Er wandert mit jeder Vernetzung und schwankt um 4 %. Eine echte Spitze tragen mehrere Knoten. Der Nachweis
+    am CAD-Körper rechnet feiner und zählt jeden Knoten voll."""
+    w = np.sort(s[T], 1)
+    andere = np.where(s[T] >= w[:, -1:], w[:, -2:-1], w[:, -1:])
+    t = np.zeros(len(s))
+    np.maximum.at(t, T.ravel(), andere.ravel())
+    return np.minimum(s, t)
+
+
+def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambda *_: None, knick=0.0, betonung=None):
     """Netz, Masse, gewichtete Hüllspannung s je Knoten, je Sitz (größte Spannung, Verschiebung). Mit grenze dazu das Gefälle G.
+    betonung: Funktion der Knotenlage, mit der die Spannung nur für das Gefälle gewichtet wird, nicht im Ergebnis s.
     knick: geforderter Knickfaktor. Er wird am ersten Sitz gerechnet und geht als Auslastung knick / Faktor in das Gefälle ein."""
     f = np.maximum(flaeche.bohrfeld(g, h), -loch)
     X, T, satz, vol, _ = nachweis.volumennetz((f, o, h), netz, auf, melde=melde)
@@ -112,6 +135,8 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
             if callable(gewicht):                               # örtliches Gewicht: Funktion der Knotenlage
                 w0, gewicht = 1.0, np.asarray(gewicht(X), float)
                 gew *= gewicht[T].mean(1)**p
+            if betonung is not None:
+                gew *= np.asarray(betonung(X), float)[T].mean(1)**p
             huelle, umax = Huelle(auf, (X, T)), 0.0
             for last in auf.nachweise:
                 if y is None or last["an"] != zuletzt["an"] or not np.allclose(last["p"], zuletzt["p"]) or last["verteilt"] != zuletzt["verteilt"]:
@@ -147,25 +172,26 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
     if faelle:
         w = np.array([(q[0] / max(f[0] for f in faelle))**20 for q in faelle])
         G = sum(a * q[1] for a, q in zip(w / w.sum(), faelle))
-    return SimpleNamespace(X=X, T=T, satz=satz, masse=float(vol.sum() * auf.werkstoff["rho"]), s=s, sitze=liste, G=G, knick=lam)
+    return SimpleNamespace(X=X, T=T, satz=satz, masse=float(vol.sum() * auf.werkstoff["rho"]), s=gestuetzt(s, T), sitze=liste, G=G, knick=lam)
 
 
 def duenne_waende(g, h, r):
     """Umgebung aller Stellen, in die keine Kugel mit Radius r passt. Gezählt wird erst ab 0,6 h Tiefe: gekrümmte Oberflächen
     verlieren beim Öffnen auf dem Gitter immer ein paar Zehntel, ohne dünn zu sein."""
-    kern_weg = (g < -0.6 * h) & (haut.oeffnen(g, h, r) > 0)
+    offen = haut.oeffnen(g, h, r) > 0
+    grat = (g < 0) & (g < nd.minimum_filter(np.asarray(g, np.float32), 3) + 0.25 * h)     # Mitte eines Stegs, auch wenn sie keine 0,6 h tief liegt
+    kern_weg = ((g < -0.6 * h) | grat) & offen
     return kern.abstand(np.where(kern_weg, -0.5 * h, 0.5 * h).astype(np.float32), h) < r + h if kern_weg.any() else kern_weg
 
 
-def glaetten(g, weite, h):
-    """Feld glätten. Ein zweiter Durchgang gibt die Schrumpfung dünner Wände zurück, genau so viel, dass das Volumen bleibt."""
-    def volumen(f):
-        return float(np.clip(0.5 - f / h, 0, 1).sum())
+def glaetten(g, weite, h, umkreis=4.0):
+    """Feld glätten und das Volumen dabei örtlich erhalten: Buckel und Kerben gehen weg, aber ein schlanker Stab wird nicht dünner."""
     a = nd.gaussian_filter(np.clip(g, -12, 12).astype(np.float32), weite / h)
-    b = 2 * a - nd.gaussian_filter(a, weite / h)
-    soll, va, vb = volumen(g), volumen(a), volumen(b)
-    c = float(np.clip((soll - va) / (vb - va), 0, 1.5)) if abs(vb - va) > 1e-6 * soll else 1.0
-    return np.where(np.abs(g) < 8, a + c * (b - a), g).astype(np.float32)
+    for _ in range(2):
+        fehlt = nd.gaussian_filter((np.clip(0.5 - g / h, 0, 1) - np.clip(0.5 - a / h, 0, 1)).astype(np.float32), umkreis / h)
+        flaeche_ = nd.gaussian_filter((np.abs(a) < 0.5 * h).astype(np.float32), umkreis / h)
+        a = a - np.clip(h * fehlt / np.maximum(flaeche_, 1e-3), -0.3, 0.3)
+    return np.where(np.abs(g) < 8, a, g).astype(np.float32)
 
 
 def augen(auf, form, o, h, bau, loch):
@@ -202,7 +228,7 @@ def lose_augen(auf, g, o, h, bau, voxel, hals=1.4):
     return lose, t == haupt
 
 
-def anbinden(auf, z, r=3.0, melde=print):
+def anbinden(auf, z, r=3.0, melde=print, hals=1.4):
     """Augen, die nicht mehr am Bauteil hängen, mit einem Steg auf dem kürzesten Weg durch den Bauraum anschließen. Das kommt vor, wenn
     mehrere Bohrungen dieselbe Last tragen und eine davon rechnerisch genügt."""
     from scipy.ndimage import distance_transform_edt
@@ -213,7 +239,7 @@ def anbinden(auf, z, r=3.0, melde=print):
     voxel, raum = augen(auf, g.shape, o, h, bau, loch), nd.Gitter(o, h, g.shape)
     fertig = set()
     while True:
-        lose, haupt = lose_augen(auf, g, o, h, bau, voxel)
+        lose, haupt = lose_augen(auf, g, o, h, bau, voxel, hals)
         lose = sorted(lose - fertig)
         if not lose:
             return g, loch0, bau, o, h
@@ -222,19 +248,27 @@ def anbinden(auf, z, r=3.0, melde=print):
         a = next(a for a in auf.anschluesse if a.name == name)
         auge = weich_max(a.prisma(raum, max(a.wand, 1.5 * h), rund=min(a.kante, a.wand)), bau, 1.0)
         kosten = np.where((bau > -h) | (loch < h), 1e4, 1 + 8 * np.clip((bau + r + 1) / r, 0, 1) + 8 * np.clip((r + 1 - loch) / r, 0, 1))
-        ziel = np.argwhere(haupt & (loch > h) & (a.prisma(raum, max(a.wand, 1.5 * h) + 2) > 0))
-        weg = MCP_Geometric(kosten, fully_connected=True)
-        summe = weg.find_costs(np.c_[voxel[name]])[0]
-        q = ziel[np.argmin(summe[tuple(ziel.T)])]
+        ziel = haupt & (loch > h) & (a.prisma(raum, max(a.wand, 1.5 * h) + 2) > 0)
+        # Den Weg sucht jeder zweite Gitterpunkt, das ist zehnmal so schnell. Der Steg entsteht danach in voller Auflösung
+        grob = (slice(None, None, 2),) * 3
+        start = np.zeros(g.shape, bool)
+        start[voxel[name]] = True
+        start, orte = np.argwhere(start[grob]), np.argwhere(ziel[grob])
+        if not len(start) or not len(orte):
+            continue
+        weg = MCP_Geometric(kosten[grob], fully_connected=True)
+        summe = weg.find_costs(start)[0]
+        q = orte[np.argmin(summe[tuple(orte.T)])]
         if summe[tuple(q)] > 1e4:
             raise RuntimeError(f"{name} lässt sich im Bauraum nicht mit dem Bauteil verbinden")
-        P = np.array(weg.traceback(q))
+        P = 2 * np.array(weg.traceback(q))
+        s = np.unique(np.rint(np.concatenate([np.linspace(a_, b_, 5) for a_, b_ in zip(P[:-1], P[1:])] or [P])).astype(int), axis=0)
         frei = np.ones(g.shape, bool)
-        frei[tuple(P.T)] = False
+        frei[tuple(np.minimum(s, np.array(g.shape) - 1).T)] = False
         steg = nd.gaussian_filter((distance_transform_edt(frei) * h - r).astype(np.float32), 1.5)
         g = np.minimum(kehl_min(kehl_min(g, auge, 4.0, h), np.maximum(steg, bau), 4.0, h), auge)
         g = kern.abstand(np.maximum(g, bau).astype(np.float32), h)
-        melde(f"{name} hing nicht fest genug am Bauteil und bekommt einen Steg, Länge {len(P) * h:.0f} mm")
+        melde(f"{name} hing nicht fest genug am Bauteil und bekommt einen Steg, Länge {np.linalg.norm(np.diff(P, axis=0), axis=1).sum() * h:.0f} mm")
 
 
 def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **kw):
@@ -261,7 +295,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
 
     def ganz(g):
         """Hängen alle Augen fest genug am größten Körper?"""
-        return not lose_augen(auf, g, o, h, bau, voxel)[0]
+        return not lose_augen(auf, g, o, h, bau, voxel, P["hals"])[0]
 
     V, zp = auf.verfahren, None
     if P["dicke"]:
@@ -271,24 +305,31 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     def sauber(g, dick=False):
         g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)
         if dick:                                                # nur einmal am Anfang: in jeder Runde kerbt es die Stellen wieder ein, die gerade ausheilen
-            g = haut.mindestdicke(kern.abstand(g, h), h, V.dicke(1.6))
-        g = np.maximum(haut.schliessen(g, h, P["kehle"]), frei)  # wo zwei Stränge zusammenwachsen, bleibt sonst eine scharfe Rille stehen
+            g = haut.mindestdicke(kern.abstand(g, h), h, P["dicke"] or V.dicke(1.6))
+        g = np.maximum(haut.rillen_fuellen(g, h, P["kehle"]), frei)     # wo zwei Stränge zusammenwachsen, bleibt sonst eine scharfe Rille stehen
         if not V.frei:
             g = V.formen(g, h, frei, fest, zp)
         return kern.abstand(_groesstes(g), h)
+
+    def gestrakt(g, staerke, bis=9.0):
+        """Wellen und ausgefranste Ränder aus der ganzen Fläche nehmen, die mittlere Dicke bleibt."""
+        v = haut.straken(kern.abstand(g, h), o, h, staerke, 15.0 if bis > 4 else 9.0, melde=melde, bis=bis)
+        return sauber(np.minimum(v, haut.mindestdicke(v, h, P["dicke"] or V.dicke(1.6))))
     zp = V.teilung(g, h)                                        # die Teilung der Form bleibt ab hier, wo sie ist
-    i, letzte, lam, luft, polster = 0, P["runden"] - 1, 0.0, 0.0, 0
+    i, letzte, lam, luft, polster, breit, beifang, soll = 0, P["runden"] - 1, 0.0, 0.0, 0, 1.0, 0.0, None
+    druck, strak = None, {max(1, int(a * P["runden"])): s for a, *s in P["strak"]}
+    ab, bis = 0, min([*strak, P["runden"]])
     t0, verlauf, beste, grund = time.time(), [], None, np.full(g.shape, 99, np.float32)
     g = sauber(g, dick=not V.frei)
     if not ganz(g):
-        g = sauber(anbinden(auf, (g, z[1], bau, o, h), melde=melde)[0])
+        g = sauber(anbinden(auf, (g, z[1], bau, o, h), melde=melde, hals=P["hals"])[0])
         if not ganz(g):
             melde("Umlagern: ein Auge hängt nur über einen dünnen Hals am Bauteil")
             voxel = {}
     while True:
         # Weit weg von der Knickgrenze genügt es, jede vierte Runde nachzusehen: so schnell ändert sich die Form nicht
         knick = 1.02 * P["knicken"] if P["knicken"] and (lam < 2 * P["knicken"] or i % 4 == 0 or i == letzte) else 0.0
-        e = spannungen(auf, g, loch, o, h, P["netz"], P["sitze"], grenze, P["p"], knick=knick)
+        e = spannungen(auf, g, loch, o, h, P["netz"], P["sitze"], grenze, P["p"], knick=knick, betonung=None if druck is None else lambda X: vom_gitter(druck, o, h, X))
         smax, ort = float(e.s.max()), e.X[e.s.argmax()]
         lam = e.knick if knick else lam
         text = f"Spitze {smax:.0f} von {grenze:.0f} MPa bei {np.round(ort).astype(int).tolist()}, {int((e.s > grenze).sum())} Knoten darüber"
@@ -307,6 +348,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             q = [e_["max"] for e_ in verlauf]                   # noch nicht am Ziel, aber es geht voran: weitermachen
             if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze) and moeglich():
                 letzte += 3
+        if i == letzte and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"]:
+            letzte += 3                                         # hält und wird noch deutlich leichter
         if i == letzte or haelt and P["nur_halten"]:
             break
         # Liegt ein großer Teil der Form weit über der Grenze, ist ein Strang gerissen oder alles viel zu dünn. Umschichten hilft da nicht,
@@ -315,9 +358,13 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             neu = sauber(g - np.float32(0.5))
             if (neu < 0).sum() > 1.01 * (g < 0).sum() and ganz(neu):
                 melde("  Weit über der Grenze: die Form wird rundum 0,5 mm dicker")
-                g, polster, i, letzte = neu, polster + 1, i + 1, letzte + 1
+                g, polster, i, letzte, soll = neu, polster + 1, i + 1, letzte + 1, None
                 continue
-        ruhe = max(0.35, 1 - i / P["runden"]) * P["schritt"]    # gegen Ende kleinere Schritte
+        inhalt = e.masse / auf.werkstoff["rho"]
+        if soll is not None:                                    # Glätten und Ausrunden bringen selbst Material mit: gemessen und beim Abtragen verrechnet
+            beifang = 0.5 * beifang + 0.5 * float(np.clip(inhalt - soll, -0.01 * inhalt, 0.01 * inhalt))
+        teilweg = (i - ab) / max(bis - ab, 1)                   # Fortschritt seit dem letzten Straken
+        ruhe = takt = max(0.35, 1 - teilweg) * P["schritt"]     # gegen Ende kleinere Schritte
         A = _randflaeche(e.X, e.T)
         fl = nd.gaussian_filter(_aufs_gitter(g.shape, o, h, e.X, A), P["weite"] / h)
         G = nd.gaussian_filter(_aufs_gitter(g.shape, o, h, e.X, A * e.G), P["weite"] / h) / np.maximum(fl, 1e-6)
@@ -332,9 +379,16 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         # Dicht über der Grenze streut die Spitze von Netz zu Netz um ein paar Prozent. Wer da hängen bleibt, muss etwas tiefer zielen
         luft = 0.5 * luft if haelt else min(luft + 0.012, 0.07) if i > 4 and smax < 1.1 * grenze else luft
         fehlt = float(np.log(smax / ((P["ziel"] - luft) * grenze)))
-        # Wo es örtlich schon heiß ist, bleibt das Material, auch wenn es der Spitze anderswo nichts nützt
-        heiss = nd.maximum_filter(_aufs_gitter(g.shape, o, h, e.X, e.s, True), 2 * int(np.ceil(P["netz"] / h)) + 1)[nah] / grenze
-        schonen = np.clip((0.95 - heiss) / 0.15, 0, 1)
+        # Je näher eine Stelle an der Grenze liegt, desto langsamer wird dort abgenommen. Sonst pendelt jeder schlanke Stab: heiß, aufgedickt,
+        # kühl, wieder abgetragen. Irgendwo ist dann immer eine Spitze
+        heiss = nd.maximum_filter(_aufs_gitter(g.shape, o, h, e.X, e.s, True), 2 * int(np.ceil(P["netz"] / h)) + 1) / grenze
+        # Das Spitzenmaß drückt auf alles, was nahe an der Grenze liegt. Für die letzten Spitzen würde so die halbe Form dicker. Darum sammelt
+        # jede Stelle eigenes Gewicht: was über der Grenze bleibt, zählt mit jeder Runde mehr, was hält, zählt weniger
+        if P["druck"] and breit < 1:
+            alt = np.float32(1) if druck is None else druck
+            druck = np.clip(alt * (np.maximum(heiss, 0.6) / P["ziel"])**(P["druck"] * (1 - breit)), 0.8, 1.25).astype(np.float32)
+        heiss = heiss[nah]
+        schonen = np.clip((0.93 - heiss) / P["schonung"], 0, 1)
         brauch = np.clip(fehlt, -0.02, max(P["senken"], 0.3 * fehlt))   # weit weg vom Ziel größere Schritte
         ruhe *= np.clip(1 + 2 * (fehlt - 0.1), 1, 2)
 
@@ -345,37 +399,86 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         for _ in range(30):                                     # Schwelle so, dass die Spitze um den gewünschten Betrag sinkt
             m = (a + b) / 2
             a, b = (m, b) if (bewegung(np.exp(m)) * Gn * haut_).sum() * h * h > brauch else (a, m)
+        # Sitzt die Spitze dort, wo kein Platz zum Verdicken ist, rutscht diese Schwelle ganz nach unten, und alles würde dicker. Sobald nur
+        # noch einzelne Stellen über der Grenze liegen, darf die Form darum kaum zunehmen: Was dazukommt, muss anderswo weg
+        breit = float(np.clip((A * (e.s > grenze)).sum() / A.sum() / 0.01, 0, 1))
+        eng = 1.02 * P["knicken"] / lam - 1 if P["knicken"] else 0.0
+        mehr = P["rate"] * (P["zuwachs"] + breit / max(1 - breit, 1e-3) + np.clip(eng / 0.05, 0, 1)) * (g < 0).sum() * h**3 - beifang
+        netto = lambda tau: (bewegung(tau) * haut_).sum() * h * h  # noqa: E731
+        if netto(np.exp(a)) > mehr:
+            b = np.log(max(np.abs(Gn).max(), 1e-11))
+            for _ in range(20):
+                m = (a + b) / 2
+                a, b = (m, b) if netto(np.exp(m)) > mehr else (a, m)
         d = np.zeros(g.shape, np.float32)
         v = bewegung(np.exp(a))
         # Liegt noch viel Oberfläche über der Grenze, zusätzlich überall dort auftragen, nicht nur für die Spitze
-        breit = float(np.clip((A * (e.s > grenze)).sum() / A.sum() / 0.01, 0, 1))
         v = np.where(heiss > 1, np.maximum(v, breit * 1.2 * np.clip(np.log(np.maximum(heiss, 1)), 0, 0.7) * kann_zu), v)
         plus, minus = (v * haut_)[v > 0].sum() * h * h, -(v * haut_)[v < 0].sum() * h * h
-        # Über der Grenze wird nur umgeschichtet, die Masse sinkt erst wieder, wenn die Spitze passt. Weit darüber fehlt schlicht Material.
-        grenzrate = P["rate"] * np.clip((1.06 - smax / grenze) / 0.05, 0, 1) * (g < 0).sum() * h**3
+        # Kaltes Material geht auch dann weg, wenn anderswo noch einzelne Spitzen über der Grenze liegen: Was nahe an der Grenze arbeitet, ist
+        # geschont. Das gilt in der ersten Hälfte, danach wird nur noch umgeschichtet, bis es hält. Weit darüber fehlt schlicht Material.
+        grenzrate = P["rate"] * max(np.clip((1.03 - smax / grenze) / 0.03, 0, 1), (1 - 0.7 * breit) * max(0, 1 - 2 * teilweg)) * (g < 0).sum() * h**3
         grenzrate -= plus * breit * np.clip((smax / grenze - 1.2) / 0.2, 0, 0.8)
-        if not haelt and not beste[0][0] and i >= 0.6 * P["runden"]:
-            grenzrate = min(grenzrate, -0.5 * P["rate"] * (g < 0).sum() * h**3)     # gegen Ende zählt nur noch, dass es hält: die Form darf nicht mehr leichter werden
+        if not haelt and not beste[0][0] and bis == P["runden"] and teilweg >= 0.8:
+            # gegen Ende zählt nur noch, dass es hält. Fehlt es an vielen Stellen, wächst die Form, für ein paar Knoten genügt Umschichten
+            grenzrate = min(grenzrate, -P["rate"] * max(breit, np.clip((smax / grenze - 1.05) / 0.3, 0, 0.5)) * (g < 0).sum() * h**3)
+        grenzrate += beifang
+        hub = P["tausch"] / max(1 - breit, 1e-3) * (g < 0).sum() * h**3 / max(plus, minus, 1e-9)
+        if hub < 1:                                             # nur wenig auf einmal umschichten, sonst kippt bei schlanken Formen der Kraftfluss
+            v, plus, minus = v * hub, plus * hub, minus * hub
         if minus - plus > grenzrate:                            # sonst springen die Lastwege, und die Ableitung stimmt nicht mehr
             v = np.where(v < 0, v * max(0.0, grenzrate + plus) / max(minus, 1e-12), v)
         verlauf[-1].update(zu=plus * auf.werkstoff["rho"], weg=float(-(v * haut_)[v < 0].sum() * h * h * auf.werkstoff["rho"]), schwelle=float(np.exp(a)),
                            kalt=float((haut_ & (Gn < np.exp(a))).sum() / haut_.sum()), gesperrt=float((haut_ & (Gn < np.exp(a)) & ~kann_weg).sum() / haut_.sum()))
+        soll = inhalt + float((v * haut_).sum()) * h * h
         d[nah] = v
-        d = nd.gaussian_filter(d, 1.5 / h)
+        # Der Schritt schwankt von Knoten zu Knoten so stark wie die Spannung auf dem groben Netz. Ungefiltert wird daraus mit den Runden eine
+        # Welle in jeder Strebe. Gemittelt wird entlang der Oberfläche über eine Netzweite, der größte Teil des Rauschens hebt sich dort weg
+        rand = (np.abs(g) < h).astype(np.float32)
+        weit = P["netz"] / h
+        d = 0.7 * nd.gaussian_filter(d * rand, weit) / np.maximum(nd.gaussian_filter(rand, weit), 1e-3) + 0.3 * nd.gaussian_filter(d, 1.5 / h)
         for teil in (1.0, 0.5, 0.25, 0.0):                      # reißt ein Auge ab, die Runde mit kleinerem Schritt wiederholen
             neu = np.where(nah, g - teil * d, g).astype(np.float32)
-            if P["glatt"] and teil:
-                neu = glaetten(neu, P["glatt"], h)
+            if P["glatt"] and teil:                             # im Takt mit der Schrittweite, sonst dünnt das Glätten am Ende mehr aus, als nachgelegt wird
+                neu = glaetten(neu, P["glatt"] * min(1.0, takt / 0.35)**0.5, h)
             neu = np.where(grund < 50, np.minimum(neu, grund), neu)     # dünne Stege dürfen wachsen, aber nie unter ihre erste Lage
             neu = sauber(neu)
             if ganz(neu):
                 break
         if teil < 1:
             melde(f"  Schritt auf {100 * teil:.0f} % verkleinert, sonst verliert ein Auge seinen Halt")
+        soll = inhalt + teil * (soll - inhalt)
+        if i in strak:
+            v = gestrakt(neu, *strak[i])
+            if ganz(v):                                         # ab hier zählt nur noch, was nach dem Straken kommt, sonst gewinnt am Ende eine wellige Form
+                neu, soll, beste, druck, luft, breit, grund = v, None, None, None, 0.0, 1.0, np.full(g.shape, 99, np.float32)
+            else:
+                melde("  Straken hätte ein Auge gelöst und bleibt aus")
+            ab, bis = i + 1, min([k for k in strak if k > i] + [P["runden"]])
         verlauf[-1].update(halten=float((grund[nah] < 50)[haut_].mean()))
         g, i = neu, i + 1
     melde(f"Umlagern: Runde {beste[2] + 1} gewählt, {'hält überall' if beste[0][0] else 'Grenze nicht überall erreicht'}")
     return beste[1], verlauf, beste[0][0]
+
+
+def abweichung(g, o, h, e, X, vm, grenze, bisher=None, umkreis=8.0, hoechstens=1.3):
+    """Wo misst der CAD-Körper mehr als das Gitter? Feld mit dem örtlichen Verhältnis der Spitzen, sonst 1. e: Rechnung am Gitter aus
+    spannungen(), X, vm: Knoten und Vergleichsspannung am CAD-Körper. Als Gewicht der Spannung lässt es das Umlagern genau dort tiefer zielen."""
+    n = 2 * int(np.ceil(umkreis / h)) + 1
+    cad, gitter = (nd.maximum_filter(_aufs_gitter(g.shape, o, h, np.asarray(P), np.asarray(s), True), n) for P, s in ((X, vm), (e.X, e.s)))
+    k = np.where(cad > 0.96 * grenze, np.clip(cad / np.maximum(gitter, 0.5 * grenze), 1, hoechstens), 1).astype(np.float32)
+    k = nd.gaussian_filter(k, 2.0 / h)
+    return k if bisher is None else np.maximum(k, bisher)
+
+
+def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=4.0, hoechstens=0.5):
+    """Wenige Prozent zu viel am CAD-Körper: genau dort Zehntel auftragen, im Bauraum, alles andere bleibt unberührt. Je weiter eine Stelle
+    über ziel * grenze liegt, desto mehr. X, vm: Knoten und ihre Vergleichsspannung."""
+    heiss = vm > ziel * grenze
+    mm = np.clip(4 * (vm[heiss] / (ziel * grenze) - 1), 0, hoechstens)
+    beule = nd.maximum_filter(_aufs_gitter(g.shape, o, h, X[heiss], mm, True), 2 * int(np.ceil(weite / h)) + 1)
+    beule = nd.gaussian_filter(beule, 0.6 * weite / h)
+    return kern.abstand(np.minimum(g, np.maximum(g - beule, bau)).astype(np.float32), h)
 
 
 def zulegen(g, bau, o, h, X, vm, grenze, ort, dick=0.8, weite=6.0, umkreis=25.0):

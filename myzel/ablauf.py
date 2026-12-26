@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ansicht, feinform, fertigung, kern, nachweis, umlage
+from . import ansicht, feinform, fertigung, haut, kern, lastweg, nachweis, umlage
 from .aufgabe import Aufgabe, lade_netz
 from .fkm import Statik
 from .kerben import kerbwachstum
@@ -15,11 +15,11 @@ from .kern import nd
 from .lauf import VOREINSTELLUNG, lauf
 from .naehrboden import naehrboden
 
-# raster: Faktor auf alle Gitterweiten, danach Rundenzahlen
+# raster: Faktor auf alle Gitterweiten, zellen: Gitter der Lastwegsuche, danach Rundenzahlen
 STUFEN = dict(
-    entwurf=dict(raster=1.5, grob=dict(optimum=18, anpassung=8, haut=5, runden=2, haut_fein=8), schritte=5, ziele=1, kerbrunden=2, umlage=14, netze=1),
-    standard=dict(raster=1.15, grob=dict(optimum=26, anpassung=14, haut=7, runden=3, haut_fein=16), schritte=8, ziele=2, kerbrunden=4, umlage=14, netze=2),
-    fein=dict(raster=1.0, grob={}, schritte=9, ziele=2, kerbrunden=6, umlage=30, netze=2),
+    entwurf=dict(raster=1.5, zellen=120e3, grob=dict(optimum=18, anpassung=8, haut=5, runden=2, haut_fein=8), schritte=5, ziele=1, kerbrunden=2, umlage=16, strak=((0.4, 10.0),), netze=1),
+    standard=dict(raster=1.15, zellen=300e3, grob=dict(optimum=26, anpassung=14, haut=7, runden=3, haut_fein=16), schritte=8, ziele=2, kerbrunden=4, umlage=33, strak=((0.37, 10.0), (0.67, 10.0, 2.0)), netze=2),
+    fein=dict(raster=1.0, zellen=550e3, grob={}, schritte=9, ziele=2, kerbrunden=6, umlage=45, strak=((0.3, 10.0), (0.52, 10.0), (0.75, 10.0, 2.0)), netze=2),
 )
 
 
@@ -91,6 +91,28 @@ def voller_bauraum(B, z, grenze, sitze, netz, melde=print):
     return dict(max=float(e.s[i]), ort=e.X[i].tolist(), masse=float(e.masse), haelt=bool(e.s[i] <= grenze))
 
 
+def straenge(norm, ordner, grob, fein, h_form, melde, merken, phase, vorschau):
+    """Der Weg über gewachsene Stränge: gröberes Gitter, dicke Glieder. Springt ein, wenn das feine Gitter keine tragende Form liefert.
+    Rückgabe: (Aufgabe, (g, loch, bau, o, h), g nach dem Ausheilen der Kerben)."""
+    r = lauf(norm, melde=melde, merken=merken, **grob)
+    B, f, _ = feinform.feinform(norm, r, melde=melde, merken=merken, **{k: fein[k] for k in ("h", "ziele", "schritte")})
+    phase("Oberfläche straken", 0.57)
+    z = feinform.nachstraken(B, feinform.feine_endform(B, f, h_form, 5.0, 0, melde), melde=melde)
+    zeige = lambda g: vorschau(np.maximum(np.asarray(g, np.float32), -umlage.bohrungen(B, g.shape, z[3], float(z[4]))), z[3], float(z[4]), B)  # noqa: E731
+    z = umlage.anbinden(B, z, melde=melde)
+    zeige(z[0])
+    phase("Kerben ausheilen", 0.60)
+
+    def kerbe(i, g):
+        phase("Kerben ausheilen", 0.60 + 0.10 * i / max(1, fein["kerbrunden"]))
+        zeige(g)
+    g, kerben, _ = kerbwachstum(B, *z, fein["kerbziel"], fein["kerbrunden"], ordner=str(ordner / "ccx"), melde=melde, merken=kerbe)
+    phase("Wellen ausgleichen", 0.695)
+    g = feinform.ausgleichen(B, (g, *z[1:]), melde=melde)
+    zeige(g)
+    return B, z, g
+
+
 def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None):
     """Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
     t0, ordner = time.time(), Path(ordner)
@@ -108,41 +130,39 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     voll = {**VOREINSTELLUNG, **grob}
     zugrichtung(norm, echt, m, 1.6 * voll["h"], melde)
     zul = fein["grenze"]
-    reihenfolge = dict(naehrboden=(0.03, "Nährboden"), keimung=(0.06, "Keimung"), anpassung=(0.08, "Stränge anpassen"), optimum=(0.10, "Lastwege suchen"),
+    reihenfolge = dict(lastweg=(0.04, "Lastwege suchen"), wand=(0.30, "Wandstärken anpassen"), naehrboden=(0.03, "Nährboden"), keimung=(0.06, "Keimung"), anpassung=(0.08, "Stränge anpassen"), optimum=(0.10, "Lastwege suchen"),
                        haut=(0.22, "Form wachsen lassen"), fein=(0.38, "Feinschritt"), form=(0.46, "Glätten und dimensionieren"))
     zaehler = {}
 
     def merken(stufe_, A, f, *_):
         a, titel = reihenfolge.get(stufe_, (0.46, "Glätten und dimensionieren"))
         zaehler[stufe_] = zaehler.get(stufe_, 0) + 1
-        ende = dict(naehrboden=0.05, keimung=0.08, anpassung=0.10, optimum=0.21, haut=0.37, fein=0.45).get(stufe_, 0.56)
+        ende = dict(lastweg=0.29, wand=0.45, naehrboden=0.05, keimung=0.08, anpassung=0.10, optimum=0.21, haut=0.37, fein=0.45).get(stufe_, 0.56)
         phase(titel, a + (ende - a) * (1 - 0.93**zaehler[stufe_]))
         if stufe_ == "naehrboden":
             f = (0.5 - np.asarray(f, np.float32) / float(np.max(f))) * 8 * A.h    # Dichte steil in Abstand übersetzt: Masse gleich der gezeigten Form
         if np.shape(f) == tuple(A.n):
             vorschau(np.maximum(np.asarray(f, np.float32), -A.f_loch), A.g0 + A.h / 2, A.h, A)
-    r = lauf(norm, melde=melde, merken=merken, **grob)
-    B, f, _ = feinform.feinform(norm, r, melde=melde, merken=merken, **{k: fein[k] for k in ("h", "ziele", "schritte")})
-    phase("Oberfläche straken", 0.57)
-    z = feinform.nachstraken(B, feinform.feine_endform(B, f, voll["h_form"], 5.0, 0, melde), melde=melde)
     zeige = lambda g: vorschau(np.maximum(np.asarray(g, np.float32), -umlage.bohrungen(B, g.shape, z[3], float(z[4]))), z[3], float(z[4]), B)  # noqa: E731
-    z = umlage.anbinden(B, z, melde=melde)
-    zeige(z[0])
-    phase("Kerben ausheilen", 0.60)
-
-    def kerbe(i, g):
-        phase("Kerben ausheilen", 0.60 + 0.10 * i / max(1, fein["kerbrunden"]))
-        zeige(g)
-    g, kerben, _ = kerbwachstum(B, *z, fein["kerbziel"], fein["kerbrunden"], ordner=str(ordner / "ccx"), melde=melde, merken=kerbe)
-    phase("Wellen ausgleichen", 0.695)
-    g = feinform.ausgleichen(B, (g, *z[1:]), melde=melde)
+    try:
+        # Formzwänge lassen bei wenig Material keinen durchgehenden Lastweg übrig, die Suche beginnt dort schwer und nimmt ab
+        B, z = lastweg.suche(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
+        g, ab = z[0], 0.46
+        um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, strak=STUFEN[stufe]["strak"])
+    except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
+        melde(f"Feines Gitter ohne tragende Form ({e}), weiter mit gewachsenen Strängen")
+        ab = 0.70
+        B, z, g = straenge(norm, ordner, grob, fein, voll["h_form"], melde, merken, phase, vorschau)
     zeige(g)
-    np.savez_compressed(ordner / f"{name}_feld.npz", g=np.clip(g, -20, 20).astype(np.float16), loch=z[1].astype(np.float16), bau=z[2].astype(np.float16), o=z[3], h=z[4])
+    # Über scharfe Kanten des Bauraums schwingt die Freiformfläche, der CAD-Schritt müsste sie dort nachträglich dünner machen. Umgelagert
+    # wird darum gleich in einem Bauraum mit runden Kanten, geprüft wird gegen den echten
+    rund = np.maximum(z[2], haut.oeffnen(np.asarray(z[2], np.float32), float(z[4]), 3.0))
+    rund = (rund + np.minimum(rund - z[2], 0.15)).astype(np.float32)
     verlauf = []
 
     def runde(i, g, e):
         verlauf.append(dict(masse=e.masse, max=float(e.s.max()), **({"knick": e.knick} if np.isfinite(e.knick) else {})))
-        phase("Umlagern bis jeder Knoten hält", 0.70 + 0.20 * min(1, (i + 1) / um["runden"]))
+        phase("Umlagern bis jeder Knoten hält", ab + (0.90 - ab) * min(1, (i + 1) / um["runden"]))
         zeige(g)
     weich = any(a.sitz for a in B.anschluesse)
     sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
@@ -155,27 +175,40 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         if not pruefung:
             pruefung.append(voller_bauraum(B, z, zul, sitze, um["netz"], melde))
         return not pruefung[0] or pruefung[0]["haelt"]
-    for versuch in range(4):
+    mehr, umgelagert, v = None, False, []
+    for versuch in range(6):
         if B.fkm:
             B.fkm.setze_wand(m * umlage.dickste(g, z[1], float(z[4])))
-        g, v, haelt = umlage.umlagern(B, (g, *z[1:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich, sitze=sitze, **um)
-        phase("CAD-Körper und Nachweis", 0.91 + 0.02 * versuch)
+        if not umgelagert:
+            g, v, haelt = umlage.umlagern(B, (g, z[1], rund, *z[3:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich, **{"sitze": sitze, **um})
+        phase("CAD-Körper und Nachweis", 0.91 + 0.01 * versuch)
         zeige(g)
-        b, _, bild = feinform.abliefern(B, (g, *z[1:]), ordner, name, melde, **fein)
+        heiss = []
+        b, _, bild = feinform.abliefern(B, (g, *z[1:]), ordner, name, melde, heiss=heiss, **fein)
         nachweise = b["nachweis"] + ([b["feinnetz"]] if b["feinnetz"] else [])
         spitze = max(n["max"] for n in nachweise)
         if b["knicken"]:                                        # Auslastung auf Knicken als Spannung ausgedrückt, damit beides an einer Grenze hängt
             spitze = max(spitze, B.knicken / b["knicken"]["faktor"] * zul)
-        if spitze <= zul or versuch == 3 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" and versuch else 1e9) * zul:
+        if spitze <= zul or versuch == 5 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" and versuch else 1e9) * zul:
             break
-        reserve *= max(0.94, 0.99 * zul / spitze)
-        um = {**um, "runden": 6, "rate": 0.0, "nur_halten": True}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
-        melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde mit mehr Reserve")
         n = max(nachweise, key=lambda n: n["max"])
-        if n["max"] > zul:                                      # genau dort zulegen, wo der CAD-Körper die Spitze hat: die Gitterform sieht sie oft nicht
-            g = umlage.zulegen(g, z[2], z[3], float(z[4]), bild[0], bild[2], zul, n["ort"])
+        umgelagert = haelt and spitze <= 1.12 * zul and spitze == n["max"]
+        if umgelagert:                                          # nur einzelne Stellen, und Knicken passt: der Kraftfluss bleibt, wie er ist
+            melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, an diesen Stellen kommen ein paar Zehntel dazu")
+            g = umlage.nachlegen(g, rund, np.asarray(z[3], float), float(z[4]), np.vstack([X for X, _ in heiss]), np.concatenate([s for _, s in heiss]), zul)
+            continue
+        reserve *= 0.99
+        um = {**um, "runden": 6, "schritt": 0.12, "tausch": 0.008, "rate": 0.004, "nur_halten": True, "strak": ()}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
+        melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde für diese Stellen")
+        if n["max"] > zul:                                      # nur dort tiefer zielen, wo der CAD-Körper mehr misst als das Gitter
+            o, h = np.asarray(z[3], float), float(z[4])
+            e = umlage.spannungen(B, g, umlage.bohrungen(B, g.shape, o, h), o, h, um["netz"], sitze)
+            mehr = umlage.abweichung(g, o, h, e, bild[0], bild[2], zul, mehr)
+            um["sitze"] = tuple((f, lambda X, w=w, k=mehr: w * umlage.vom_gitter(k, o, h, X)) for f, w in sitze)
+            g = umlage.zulegen(g, rund, z[3], float(z[4]), bild[0], bild[2], zul, n["ort"], dick=0.4)
     b["bestanden"] = bool(spitze <= zul)
     phase("Dateien schreiben", 0.98)
+    np.savez_compressed(ordner / f"{name}_feld.npz", g=np.clip(g, -20, 20).astype(np.float16), loch=z[1].astype(np.float16), bau=z[2].astype(np.float16), o=z[3], h=z[4])
     X, E, vm, rk, form = bild
     w = fein["netze"][-1]
     satz = nachweis.saetze(X, rk, w, B)

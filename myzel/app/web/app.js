@@ -97,6 +97,8 @@ function flaecheTyp(a, typ) {
   if (typ == 'aus') S.fw = { neu: { id: a.flaeche, p: a.mitte, n: a.achse } };
   typSetzen(null, a, typ);
 }
+// Gefüllte Löcher: gehören zum Bauraum, dort darf Material entstehen
+const fuellung = b => (auf().sperrzonen_loeschen || []).find(l => l.bohrung === S.P.bohrungen.indexOf(b));
 const kreisVor = a => Math.max(1, Math.round(Math.min(.3 * Math.sqrt(gebietVon(a)?.flaeche || 1e4), .12 * A.g)));
 function freierName(b) { const n = auf().anschluesse.map(a => a.name); let i = 1; while (n.includes(`${b} ${i}`)) i++; return `${b} ${i}`; }
 const wandVon = b => Math.max(1, Math.round(Math.min(6, .4 * b.radius + 1.5) * 2) / 2);
@@ -108,6 +110,12 @@ function anlegen(b, typ) {
 }
 function umbenannt(alt, neu) { for (const l of auf().lasten) l.an = l.an.map(n => n == alt ? neu : n); for (const { aus } of systeme()) for (const k of ['name', 'von', 'nach']) if (aus[k] == alt) aus[k] = neu; }
 function typSetzen(b, a, typ) {
+  if (b) {
+    const rest = (auf().sperrzonen_loeschen || []).filter(l => l !== fuellung(b));
+    if (typ == 'zu') rest.push({ mitte: [...b.mitte], achse: [...b.achse], radius: b.radius, bohrung: S.P.bohrungen.indexOf(b) });
+    if (rest.length) auf().sperrzonen_loeschen = rest; else delete auf().sperrzonen_loeschen;
+  }
+  if (typ == 'zu') { if (!a) { geaendert(true); return; } typ = 'aus'; }
   if (typ == 'aus') { auf().anschluesse = auf().anschluesse.filter(x => x !== a); auf().lasten.forEach(l => l.an = l.an.filter(n => n != a.name)); }
   else if (!a) a = anlegen(b, typ);
   else {
@@ -218,12 +226,12 @@ const SEITEN = {
     const L = S.P.bohrungen.map((b, i) => ({ b, i, a: anschlussZu(b) })), fremd = auf().anschluesse.filter(a => !bohrungZu(a) && a.form != 'flaeche');
     const reihe = ({ b, i, a }) => {
       const an = S.wahl == i, form = { bohrung: 'Bohrung', langloch: 'Langloch', nut: 'Offene Nut' }[b.form], stuecke = [el('button.zeile.wahl' + (an ? '.an' : ''), { 'aria-expanded': String(an), onclick: () => { S.wahl = an ? null : i; S.fw = null; frisch = !an; male(); szene(); } },
-        el('span.punkt.' + (a ? a.typ : 'aus')), el('span', { style: 'flex:1;min-width:0' }, a ? a.name : form, el('small', null, `${a ? form + ', ' : ''}Ø ${zahl(2 * b.radius, 2)} × ${zahl(b.laenge, 1)} mm`)), el('em', null, a ? { lager: 'Lager', last: 'Last', frei: 'Frei' }[a.typ] : ''), pfeil())];
-      if (an) stuecke.push(el('div.mehr' + (frisch ? '.neu' : ''), null, wahlfeld([['aus', 'Aus'], ['lager', 'Lager'], ['last', 'Last'], ['frei', 'Frei']], a ? a.typ : 'aus', t => typSetzen(b, a, t), 'Aufgabe der Bohrung'), a && einzelheiten(a)));
+        el('span.punkt.' + (a ? a.typ : 'aus')), el('span', { style: 'flex:1;min-width:0' }, a ? a.name : form, el('small', null, `${a ? form + ', ' : ''}Ø ${zahl(2 * b.radius, 2)} × ${zahl(b.laenge, 1)} mm`)), el('em', null, a ? { lager: 'Lager', last: 'Last', frei: 'Frei' }[a.typ] : fuellung(b) ? 'Gefüllt' : ''), pfeil())];
+      if (an) stuecke.push(el('div.mehr' + (frisch ? '.neu' : ''), null, wahlfeld([['aus', 'Aus'], ['lager', 'Lager'], ['last', 'Last'], ['frei', 'Frei'], ...(b.form == 'bohrung' ? [['zu', 'Füllen']] : [])], a ? a.typ : fuellung(b) ? 'zu' : 'aus', t => typSetzen(b, a, t), 'Aufgabe der Bohrung'), a && einzelheiten(a)));
       return stuecke;
     };
     const da = k => auf().anschluesse.some(a => a.typ == k);
-    return [kopf('Anschlüsse', ['Lager:', 'Hier wird das Teil festgehalten.'], ['Last:', 'Hier greift die Kraft an.'], ['Frei:', 'Bleibt nur offen, etwa für eine Schraube.']),
+    return [kopf('Anschlüsse', ['Lager:', 'Hier wird das Teil festgehalten.'], ['Last:', 'Hier greift die Kraft an.'], ['Frei:', 'Bleibt nur offen, etwa für eine Schraube.'], ['Füllen:', 'Das Loch zählt zum Bauraum, dort darf Material entstehen.']),
       !(da('lager') && da('last')) && el('p', null, 'Bohrung oder Fläche im Bild anklicken.'),
       (flaechen().length > 0 || S.fw) && [el('h3', null, 'Flächen'), el('div.gruppe', null, flaechen().map(a => {
         const an = S.fw?.a === a, g = gebietVon(a);
@@ -409,7 +417,8 @@ function szene() {
   A.koerper('lager', z ? an.filter(a => a.typ == 'lager').map(form3) : [], BLAU(), .92); A.koerper('last', z ? an.filter(a => a.typ == 'last').map(form3) : [], ORANGE, .92);
   const hell = in3 == 'anschluesse' && S.fw?.neu ? [S.fw.neu.id] : in3 == 'lasten' ? [...new Set(auf().lasten.map(l => systemVon(l)?.aus.id).filter(i => i != null))] : [];
   A.koerper('neuflaeche', hell.map(i => A.gebiet(i, .003 * A.g)), dunkel.matches ? [.55, .74, 1] : [.10, .42, .92], in3 == 'lasten' ? .35 : .75);
-  const offen = in3 == 'anschluesse' ? S.P.bohrungen.filter(b => !anschlussZu(b) || anschlussZu(b).typ == 'frei') : [];
+  const offen = in3 == 'anschluesse' ? S.P.bohrungen.filter(b => !fuellung(b) && (!anschlussZu(b) || anschlussZu(b).typ == 'frei')) : [];
+  A.koerper('gefuellt', (S.P?.bohrungen || []).filter(b => z && fuellung(b)).map(b => zyl(b)), GRAU, 1);
   A.koerper('offen', offen.map(b => zyl({ ...b, radius: b.radius * 1.005 })), GRAU, .55);
   const w = in3 == 'anschluesse' && S.wahl != null ? S.P.bohrungen[S.wahl] : null; A.koerper('gewaehlt', w ? [-1, 1].map(r => Ansicht.reif(w.mitte.map((x, k) => x + r * w.achse[k] * w.laenge * .51), w.achse, w.radius + .012 * A.g, .005 * A.g, w.halblaenge ? { l: w.halblaenge, d: w.richtung } : null)) : [], dunkel.matches ? [.55, .74, 1] : [.10, .42, .92]);
   const P = [], schild = [], g = A.g, fmax = Math.max(1e-9, ...auf().lasten.map(l => Math.hypot(...l.kraft)));
