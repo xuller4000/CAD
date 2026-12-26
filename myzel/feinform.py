@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import trimesh
 from scipy import ndimage
 
 from . import haut, kern, pruefen
@@ -207,7 +208,7 @@ def freiform_im_bauraum(g, bau, o, h, kante, melde=print, aufmass=None):
 
 def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     """Freiformkörper mit exakten Bohrungen als STEP und STL, dazu der CalculiX-Nachweis am CAD-Körper."""
-    from . import flaeche, nachweis, umlage
+    from . import nachweis, umlage
     P = {**FEIN, **kw}
     ordner = Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
@@ -217,20 +218,13 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     B, Q, bericht, G = freiform_im_bauraum(g, bau, o, h, P["kante"], melde, zu)
     if zu is not None:
         bau = np.minimum(bau, zu)
-    roh = flaeche.koerper(B, Q)
-    K = flaeche.bohre(roh, auf, flaeche.Feld(G, o, h), melde)
-    k = flaeche.pruefe_koerper(K)
-    if not k["gueltig"] or k["koerper"] != 1:
-        raise RuntimeError(f"CAD-Körper ungültig: {k}")
-    flaeche.schreibe_step(flaeche.in_ursprung(K, auf), ordner / f"{name}.step")
-    m = nachweis.cad_netz(K)
+    k, V, F = getrennt(cad_koerper, B, Q, auf, (G, o, h), str(ordner / name), melde=melde)
+    m = trimesh.Trimesh(V, F, process=False)
     aus = m.copy()
     aus.vertices = auf.global_(m.vertices)
     aus.export(ordner / f"{name}.stl")
     masse = k["volumen"] * auf.werkstoff["rho"]
     melde(f"CAD: {k['flaechen']} Flächen, 1 Körper, gültig, {masse:.3f} kg")
-    if auf.verfahren.zwang == "zug":                            # Guss, Schmiedestück oder Rohling, die Bohrungen kommen danach
-        flaeche.schreibe_step(flaeche.in_ursprung(roh, auf), ordner / f"{name}_rohteil.step")
     fertig = auf.verfahren.pruefe(auf, G, o, h, bau, m)
     for p in fertig["punkte"] if fertig else ():
         melde(f"{fertig['titel']}: {p['titel']} {p['wert']}{', Vorgabe ' + p['soll'] if p['soll'] else ''}{'' if p['gut'] is None else ' (gut)' if p['gut'] else ' (offen)'}")
@@ -278,6 +272,52 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
              stand=time.strftime("%Y-%m-%d %H:%M"))
     (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     return b, m, (*bild, form)
+
+
+def cad_koerper(B, Q, auf, feld, pfad, melde=print):
+    """Patches -> gebohrter CAD-Körper als STEP. Rückgabe: (Prüfung, Knoten, Dreiecke des Oberflächennetzes)."""
+    from . import flaeche, nachweis
+    roh = flaeche.koerper(B, Q)
+    K = flaeche.bohre(roh, auf, flaeche.Feld(*feld), melde)
+    k = flaeche.pruefe_koerper(K)
+    if not k["gueltig"] or k["koerper"] != 1:
+        raise RuntimeError(f"CAD-Körper ungültig: {k}")
+    flaeche.schreibe_step(flaeche.in_ursprung(K, auf), pfad + ".step")
+    if auf.verfahren.zwang == "zug":                            # Guss, Schmiedestück oder Rohling, die Bohrungen kommen danach
+        flaeche.schreibe_step(flaeche.in_ursprung(roh, auf), pfad + "_rohteil.step")
+    m = nachweis.cad_netz(K)
+    return k, np.asarray(m.vertices), np.asarray(m.faces)
+
+
+def _drueben(f, args, rohr):
+    try:
+        rohr.send(("fertig", f(*args, melde=lambda t: rohr.send(("text", t)))))
+    except Exception as e:
+        rohr.send(("fehler", f"{e}" or type(e).__name__))
+
+
+def getrennt(f, *args, melde=print):
+    """f in einem eigenen Prozess ausführen. Der CAD-Kern belegt für ein großes Teil 5 GB und gibt sie erst mit dem Prozess zurück."""
+    import multiprocessing as mp
+    c = mp.get_context("spawn")
+    ein, aus = c.Pipe(False)
+    p = c.Process(target=_drueben, args=(f, args, aus), daemon=True)
+    p.start()
+    aus.close()
+    try:
+        while True:
+            was, wert = ein.recv()
+            if was == "fertig":
+                return wert
+            if was == "fehler":
+                raise RuntimeError(wert)
+            melde(wert)
+    except EOFError:
+        raise RuntimeError("Der CAD-Kern ist abgestürzt, vermutlich reicht der Arbeitsspeicher nicht") from None
+    finally:
+        p.kill()
+        p.join()
+        ein.close()
 
 
 def alles(pfad, ordner, name="myzel", melde=print, merken=None, grob=None, **kw):

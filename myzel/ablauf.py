@@ -166,7 +166,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         zeige(g)
     weich = any(a.sitz for a in B.anschluesse)
     sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
-    um["knicken"] = B.knicken
+    um.update(knicken=B.knicken, rest=1.06)
     reserve = 0.975                                             # der CAD-Körper weicht in der dritten Stelle vom Gitter ab
     pruefung = []
 
@@ -175,12 +175,15 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         if not pruefung:
             pruefung.append(voller_bauraum(B, z, zul, sitze, um["netz"], melde))
         return not pruefung[0] or pruefung[0]["haelt"]
-    mehr, umgelagert, v = None, False, []
-    for versuch in range(6):
+    mehr, umgelagert, v, orte = None, False, [], []
+    for versuch in range(8):
         if B.fkm:
             B.fkm.setze_wand(m * umlage.dickste(g, z[1], float(z[4])))
         if not umgelagert:
             g, v, haelt = umlage.umlagern(B, (g, z[1], rund, *z[3:]), reserve * zul, melde=melde, merken=runde, moeglich=moeglich, **{"sitze": sitze, **um})
+            if haelt and fein["kontrolle"]:
+                phase("Letzter Schliff", 0.90 + 0.01 * versuch)
+                g, _ = umlage.feinlegen(B, (g, z[1], rund, *z[3:]), 0.985 * zul, (*fein["netze"], fein["kontrolle"]), sitze[0][0], melde=melde, merken=zeige)
         phase("CAD-Körper und Nachweis", 0.91 + 0.01 * versuch)
         zeige(g)
         heiss = []
@@ -189,16 +192,19 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         spitze = max(n["max"] for n in nachweise)
         if b["knicken"]:                                        # Auslastung auf Knicken als Spannung ausgedrückt, damit beides an einer Grenze hängt
             spitze = max(spitze, B.knicken / b["knicken"]["faktor"] * zul)
-        if spitze <= zul or versuch == 5 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" and versuch else 1e9) * zul:
+        if spitze <= zul or versuch == 7 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" and versuch else 1e9) * zul:
             break
         n = max(nachweise, key=lambda n: n["max"])
-        umgelagert = haelt and spitze <= 1.12 * zul and spitze == n["max"]
+        # Kommt dieselbe Stelle zum dritten Mal, ist dort kein Platz zum Auftragen. Dann muss die Kraft einen anderen Weg nehmen
+        schon = sum(np.linalg.norm(np.subtract(n["ort"], q)) < 12 for q in orte) > 1
+        orte = [] if schon else orte + [n["ort"]]
+        umgelagert = haelt and not schon and spitze <= 1.12 * zul and spitze == n["max"]
         if umgelagert:                                          # nur einzelne Stellen, und Knicken passt: der Kraftfluss bleibt, wie er ist
             melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, an diesen Stellen kommen ein paar Zehntel dazu")
-            g = umlage.nachlegen(g, rund, np.asarray(z[3], float), float(z[4]), np.vstack([X for X, _ in heiss]), np.concatenate([s for _, s in heiss]), zul)
+            g = umlage.nachlegen(g, rund, np.asarray(z[3], float), float(z[4]), np.vstack([X for X, _ in heiss]), np.concatenate([s for _, s in heiss]), zul, ziel=max(0.92 - 0.015 * versuch, 0.86))   # jede Runde etwas früher ansetzen
             continue
         reserve *= 0.99
-        um = {**um, "runden": 6, "schritt": 0.12, "tausch": 0.008, "rate": 0.004, "nur_halten": True, "strak": ()}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
+        um = {**um, "rest": 1.03, "runden": 6, "schritt": 0.12, "tausch": 0.008, "rate": 0.004, "nur_halten": True, "strak": ()}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
         melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde für diese Stellen")
         if n["max"] > zul:                                      # nur dort tiefer zielen, wo der CAD-Körper mehr misst als das Gitter
             o, h = np.asarray(z[3], float), float(z[4])

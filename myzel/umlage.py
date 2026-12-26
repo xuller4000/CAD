@@ -34,6 +34,7 @@ UMLAGE = dict(
     glatt=1.0,          # Glättung je Runde in mm
     strak=(),           # ((Anteil der Runden, Stärke[, größter Radius in mm]), ...): dort wird die ganze Fläche gestrakt, danach beginnt das Umlagern von vorn
     hals=1.4,           # ein Auge gilt als angebunden, wenn sein Hals dicker als 2 x hals ist
+    rest=1.0,           # so weit dürfen einzelne Knoten am Ende noch über der Grenze liegen (Vielfaches davon)
     nur_halten=False,   # mit der ersten haltenden Runde aufhören statt weiter abzunehmen
     knicken=0.0,        # geforderter Abstand zur Knicklast, 0 = nicht rechnen
 )
@@ -109,9 +110,10 @@ def gestuetzt(s, T):
     return np.minimum(s, t)
 
 
-def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambda *_: None, knick=0.0, betonung=None):
+def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambda *_: None, knick=0.0, betonung=None, roh=False):
     """Netz, Masse, gewichtete Hüllspannung s je Knoten, je Sitz (größte Spannung, Verschiebung). Mit grenze dazu das Gefälle G.
     betonung: Funktion der Knotenlage, mit der die Spannung nur für das Gefälle gewichtet wird, nicht im Ergebnis s.
+    roh: jeder Knoten zählt voll, auch einzelne und die an der Lochkante, wie beim Nachweis am CAD-Körper.
     knick: geforderter Knickfaktor. Er wird am ersten Sitz gerechnet und geht als Auslastung knick / Faktor in das Gefälle ein."""
     f = np.maximum(flaeche.bohrfeld(g, h), -loch)
     X, T, satz, vol, _ = nachweis.volumennetz((f, o, h), netz, auf, melde=melde)
@@ -124,7 +126,7 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
         for faktor, gewicht in sitze:
             zaehlt = np.ones(len(X), bool)
             for a, q in zip(auf.anschluesse, alt):
-                if a.verteilt:                                  # nichts versteift den Rand, dort zählt jeder Knoten
+                if a.verteilt or roh and a.sitz:                                  # nichts versteift den Rand, dort zählt jeder Knoten
                     continue
                 k = faktor.get(a.name, 1.0) if isinstance(faktor, dict) else faktor
                 a.sitz = q * k if q and k else None
@@ -172,7 +174,7 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
     if faelle:
         w = np.array([(q[0] / max(f[0] for f in faelle))**20 for q in faelle])
         G = sum(a * q[1] for a, q in zip(w / w.sum(), faelle))
-    return SimpleNamespace(X=X, T=T, satz=satz, masse=float(vol.sum() * auf.werkstoff["rho"]), s=gestuetzt(s, T), sitze=liste, G=G, knick=lam)
+    return SimpleNamespace(X=X, T=T, satz=satz, masse=float(vol.sum() * auf.werkstoff["rho"]), s=s if roh else gestuetzt(s, T), sitze=liste, G=G, knick=lam)
 
 
 def duenne_waende(g, h, r):
@@ -341,16 +343,18 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         melde(f"Umlagern {i + 1}/{letzte + 1}: {e.masse:.3f} kg, {text} ({time.time() - t0:.0f} s)")
         if merken:
             merken(i, g, e)
-        wert = (haelt, -e.masse if haelt else -smax)
+        # Ein paar Knoten knapp darüber genügen, wenn danach am CAD-Körper nachgelegt wird: Sie wandern mit jedem Netz woandershin
+        gut = haelt or bool(e.s.max() <= P["rest"] * grenze and (e.s > grenze).sum() < 30 and (not P["knicken"] or lam >= 1.02 * P["knicken"]))
+        wert = (gut, -e.masse * max(1.0, smax / grenze)**0.5 if gut else -smax)
         if beste is None or wert > beste[0]:
             beste = wert, g.copy(), i
         if i == letzte and not beste[0][0] and letzte < 3 * P["runden"] - 1:
             q = [e_["max"] for e_ in verlauf]                   # noch nicht am Ziel, aber es geht voran: weitermachen
-            if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze) and moeglich():
+            if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze) and (min(q[-3:]) < 1.06 * grenze or moeglich()):
                 letzte += 3
-        if i == letzte and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"]:
-            letzte += 3                                         # hält und wird noch deutlich leichter
-        if i == letzte or haelt and P["nur_halten"]:
+        if i == letzte and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and (verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"] or sum(q["max"] <= grenze for q in verlauf[-4:]) in (1, 2)):
+            letzte += 3                                         # hält und wird noch deutlich leichter, oder hält gerade erst: jetzt kann noch etwas weg
+        if i == letzte or gut and P["nur_halten"]:
             break
         # Liegt ein großer Teil der Form weit über der Grenze, ist ein Strang gerissen oder alles viel zu dünn. Umschichten hilft da nicht,
         # also rundum dicker werden, bis es wieder etwas zu verteilen gibt
@@ -457,7 +461,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             ab, bis = i + 1, min([k for k in strak if k > i] + [P["runden"]])
         verlauf[-1].update(halten=float((grund[nah] < 50)[haut_].mean()))
         g, i = neu, i + 1
-    melde(f"Umlagern: Runde {beste[2] + 1} gewählt, {'hält überall' if beste[0][0] else 'Grenze nicht überall erreicht'}")
+    wie = "Grenze nicht überall erreicht" if not beste[0][0] else "hält überall" if verlauf[beste[2]]["max"] <= grenze else "hält bis auf einzelne Knoten"
+    melde(f"Umlagern: Runde {beste[2] + 1} gewählt, {wie}")
     return beste[1], verlauf, beste[0][0]
 
 
@@ -476,9 +481,41 @@ def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=4.0, hoechstens=0.5)
     über ziel * grenze liegt, desto mehr. X, vm: Knoten und ihre Vergleichsspannung."""
     heiss = vm > ziel * grenze
     mm = np.clip(4 * (vm[heiss] / (ziel * grenze) - 1), 0, hoechstens)
-    beule = nd.maximum_filter(_aufs_gitter(g.shape, o, h, X[heiss], mm, True), 2 * int(np.ceil(weite / h)) + 1)
-    beule = nd.gaussian_filter(beule, 0.6 * weite / h)
+    # Am Lochrand liegt die nächste Fläche, die wachsen darf, oft erst hinter dem Ring. Dort muss der Auftrag weiter greifen
+    platz = nd.maximum_filter(((np.abs(g) < h) & (bau < g - 0.3)).astype(np.float32), 2 * int(np.ceil(weite / h)) + 1)
+    k = np.clip(np.rint((X[heiss] - o) / h).astype(int), 0, np.array(g.shape) - 1)
+    nah, beule = platz[tuple(k.T)] > 0, np.zeros(g.shape, np.float32)
+    for wahl, r in ((nah, weite), (~nah, 2.5 * weite)):
+        if wahl.any():
+            b = nd.maximum_filter(_aufs_gitter(g.shape, o, h, X[heiss][wahl], mm[wahl], True), 2 * int(np.ceil(r / h)) + 1)
+            beule = np.maximum(beule, nd.gaussian_filter(b, 0.6 * weite / h))
     return kern.abstand(np.minimum(g, np.maximum(g - beule, bau)).astype(np.float32), h)
+
+
+def feinlegen(auf, z, grenze, netze, sitz=None, runden=8, melde=print, merken=None):
+    """Letzter Schliff vor dem CAD-Körper: Die Form wird auf allen Prüfnetzen gerechnet, jeder Knoten zählt, auch einzelne und die an der
+    Lochkante. Wo eines der Netze zu viel zeigt, kommen Zehntel dazu. Rückgabe: (g, größte Spannung über alle Netze)."""
+    g, _, bau, o, h = z
+    h, o = float(h), np.asarray(o, float)
+    loch, beste = bohrungen(auf, g.shape, o, h), None
+    for i in range(runden):
+        X, s = [], []
+        for j, netz in enumerate(netze):
+            if j == len(netze) - 1 and X:                       # das feinste Netz wie bei der Netzkontrolle: nicht mehr, als in den Speicher passt
+                netz = max(netz, netze[-2] * (len(X[-1]) / 3e5)**0.45)
+            e = spannungen(auf, g, loch, o, h, netz, ((sitz, 1.0),), roh=True)
+            X.append(e.X)
+            s.append(e.s)
+        spitzen = [float(q.max()) for q in s]
+        if beste is None or max(spitzen) < beste[1]:
+            beste = g, max(spitzen)
+        melde(f"Feinprüfung {i + 1}: {e.masse:.3f} kg, Spitzen {' / '.join(f'{q:.0f}' for q in spitzen)} von {grenze:.0f} MPa auf {len(netze)} Netzen")
+        if merken:
+            merken(g)
+        if max(spitzen) <= grenze or i == runden - 1:
+            break
+        g = nachlegen(g, bau, o, h, np.vstack(X), np.concatenate(s), grenze, ziel=0.95 - 0.01 * i)     # jede Runde etwas früher ansetzen, Einzelspitzen wandern von Netz zu Netz
+    return beste
 
 
 def zulegen(g, bau, o, h, X, vm, grenze, ort, dick=0.8, weite=6.0, umkreis=25.0):
