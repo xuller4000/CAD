@@ -213,6 +213,7 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
     ordner = Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
     g, loch, bau, o, h = z
+    g = auf.verfahren.boden(g, h)
     zu = [a.aufmass(nd.Gitter(o, h, g.shape)) for a in auf.anschluesse if a.flaeche and a.eben]
     zu = np.min(zu, 0) if zu else None                          # Zugabe über ebenen Anlagen, der Schnitt danach macht sie exakt plan
     B, Q, bericht, G = freiform_im_bauraum(g, bau, o, h, P["kante"], melde, zu)

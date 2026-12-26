@@ -174,6 +174,11 @@ def test_neues_projekt_ist_offen(dienst):
     a["werkstoff"].update(sicherheit=1.5, sigma_zul=233.3)
     a["fertigung"]["verfahren"] = "sandguss"
     assert not offen()
+    a["anschluesse"] = [dict(KRAGARM["anschluesse"][0], wand=1.0)]
+    texte = lambda: [m["text"] for m in json.loads(dienst("api/projekt", p, projekt="Offen")[1])["meldungen"]]  # noqa: E731
+    assert any("Ring dünner" in t for t in texte())
+    del a["anschluesse"][0]["wand"]
+    assert not any("Ring dünner" in t for t in texte())
     assert json.loads(dienst("api/protokoll", projekt="Offen")[1]) == {"zeilen": []}
 
 

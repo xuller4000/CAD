@@ -212,6 +212,18 @@ class Werkstatt:
         nach["ringe"] = {q["name"]: round(v.auge(float(q["radius"])), 1) for q in a["anschluesse"] if q["typ"] != "frei" and q.get("form") != "flaeche" and isinstance(q.get("radius"), (int, float))}
         return nach if v.frei else dict(**nach, wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), oeffnung=round(v.oeffnung, 1) or None, rz=v.rz, quelle=v.v["quelle"])
 
+    def _meldungen(self, a, werte):
+        """Eingabeprüfung samt dem, was erst mit der Größe des Teils feststeht."""
+        aus, f = pruefe(a), a.get("fertigung") or {}
+        try:
+            soll = float(f.get("wand") or werte.get("wand") or 0)
+            zu = [q["name"] for q in a["anschluesse"] if q["typ"] in ("lager", "last") and q.get("form") != "flaeche" and q.get("wand") and float(q["wand"]) < soll - 0.05]
+        except (KeyError, ValueError, TypeError):
+            return aus
+        if zu:
+            aus.append(dict(art="hinweis", schritt="anschluesse", text=f"Ring dünner, als das Verfahren kann ({soll:.1f} mm): ".replace(".", ",") + ", ".join(zu) + ". Ohne Eintrag wählt Myzel die Wand selbst."))
+        return aus
+
     def db_antwort(self, **dazu):
         return dict(werkstoffe=self.db.liste(), **dazu)
 
@@ -308,7 +320,8 @@ class Werkstatt:
         _behalten(p)
         n = self._netz(o / p["aufgabe"]["bauraum"])
         self.offen = name
-        return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), werte=self._werte(o, p["aufgabe"]), ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))
+        w = self._werte(o, p["aufgabe"])
+        return dict(name=name, projekt=p, netz=n["json"], meldungen=self._meldungen(p["aufgabe"], w), werte=w, ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))
 
     def speichere(self, p, name=None):
         o = self.pfad(name)
@@ -316,7 +329,8 @@ class Werkstatt:
         p["aufgabe"]["bauraum"], p["bohrungen"] = alt["aufgabe"]["bauraum"], alt["bohrungen"]
         self._schreibe(o, p)
         e = self.ergebnis(name)
-        return dict(meldungen=pruefe(p["aufgabe"]), werte=self._werte(o, p["aufgabe"]), veraltet=bool(e and e["veraltet"]))
+        w = self._werte(o, p["aufgabe"])
+        return dict(meldungen=self._meldungen(p["aufgabe"], w), werte=w, veraltet=bool(e and e["veraltet"]))
 
     def rechnen(self, name=None):
         with self.schloss:

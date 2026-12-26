@@ -17,6 +17,7 @@ from scipy import ndimage
 from . import haut, kern, optimum, umlage
 from .aufgabe import Aufgabe, weich_max
 from .feinform import nachgiebigkeit
+from .fertigung import stabanteil
 from .kern import nd
 from .lauf import umfuellen
 from .naehrboden import naehrboden
@@ -74,6 +75,7 @@ def oberflaeche(auf, xf, h, wand, kehle, melde=print):
     g = nd.umgittern(nd.spline_filter(0.5 - x), o, auf.h, X, 3) * (4 * auf.h)
     bau, loch = bauraum(auf, X), umlage.bohrungen(auf, n, o, h)
     fest = weich_max(auf.formfelder(X)[0], bau, 1.0).astype(np.float32)
+    stab = max(1.5, auf.verfahren.stab)
     st = Statik(auf)
     st.nur_nachweis()
 
@@ -84,9 +86,9 @@ def oberflaeche(auf, xf, h, wand, kehle, melde=print):
         return nachgiebigkeit(auf, umfuellen(g, (o, h), (o, auf.n, auf.h)), st)
     g = rein(g)
     alt = c(g)
-    g = rein(haut.schliessen(rein(wandstark(g, h, wand)), h, kehle))
+    g = rein(haut.schliessen(rein(wandstark(g, h, wand, stab)), h, kehle))
     for staerke in (1.0, 0.3, 0.0):
-        v = rein(haut.schliessen(wandstark(rein(haut.straken(g, o, h, staerke, melde=melde)), h, wand), h, kehle)) if staerke else g
+        v = rein(haut.schliessen(wandstark(rein(haut.straken(g, o, h, staerke, melde=melde)), h, wand, stab), h, kehle)) if staerke else g
         v = kern.abstand(umlage._groesstes(auf.verfahren.formen(v, h, bau, fest)), h)
         neu = c(v)
         if 0 < neu < 1.25 * alt:
@@ -102,12 +104,7 @@ def wandstark(g, h, wand, stab=1.5):
     Unterschieden wird nach dem Materialanteil in der Umgebung, bei einem Stab ist er rund fünfmal kleiner als bei einer Wand."""
     g = kern.abstand(np.asarray(g, np.float32), h)
     v = haut.mindestdicke(g, h, wand)
-    R = 5.0 * wand
-    x = np.arange(-int(R / h), int(R / h) + 1) * h
-    k = (x[:, None, None]**2 + x[None, :, None]**2 + x[None, None, :]**2 <= R * R).astype(np.float32)
-    from scipy.signal import fftconvolve
-    anteil = fftconvolve(np.clip(0.5 - v / h, 0, 1).astype(np.float32), k / k.sum(), mode="same")
-    w = np.clip((0.17 - anteil) / 0.05, 0, 1).astype(np.float32)
+    w = stabanteil(v, h, 2 * wand)
     dick = haut.mindestdicke(v, h, stab * wand)
     return np.where(np.abs(v) < 4 * wand, v + nd.gaussian_filter(w, 1.0 / h) * (np.minimum(dick, v) - v), v).astype(np.float32)
 

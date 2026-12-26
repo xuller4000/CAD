@@ -159,7 +159,7 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
     betonung: Funktion der Knotenlage, mit der die Spannung nur für das Gefälle gewichtet wird, nicht im Ergebnis s.
     roh: jeder Knoten zählt voll, auch einzelne und die an der Lochkante, wie beim Nachweis am CAD-Körper.
     knick: geforderter Knickfaktor. Er wird am ersten Sitz gerechnet und geht als Auslastung knick / Faktor in das Gefälle ein."""
-    f = flaeche.bohrfeld(g, h)
+    f = flaeche.bohrfeld(auf.verfahren.boden(g, h), h)
     f = np.maximum(f, -fasen(auf, f, loch, o, h))
     X, T, satz, vol, _ = nachweis.volumennetz((f, o, h), netz, auf, melde=melde)
     fehlt = [a.name for a in auf.anschluesse if a.typ != "frei" and not len(satz[a.name])]
@@ -392,7 +392,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)
         if dick:                                                # nur einmal am Anfang: in jeder Runde kerbt es die Stellen wieder ein, die gerade ausheilen
             g = haut.mindestdicke(kern.abstand(g, h), h, P["dicke"] or V.dicke(1.6))
-        g = np.maximum(haut.rillen_fuellen(g, h, P["kehle"]), frei)     # wo zwei Stränge zusammenwachsen, bleibt sonst eine scharfe Rille stehen
+        if not V.v.get("taschen"):                              # bei gefrästen Taschen rundet die Taschenform selbst aus, hier wüchsen nur die Wände
+            g = np.maximum(haut.rillen_fuellen(g, h, P["kehle"]), frei)     # wo zwei Stränge zusammenwachsen, bleibt sonst eine scharfe Rille stehen
         if not V.frei:
             g = V.formen(g, h, frei, fest, zp)
         return kern.abstand(_groesstes(g), h)
@@ -401,6 +402,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         """Jedes Glied hat die Mindestwand des Verfahrens. Schützen allein genügt nicht: Glätten, Straken und Umschichten nehmen sie nebenbei weg."""
         if V.frei or not P["dicke"] or not P["wandtakt"]:
             return g
+        if V.stab > 1:
+            from .lastweg import wandstark
+            return sauber(np.minimum(g, wandstark(g, h, P["dicke"], V.stab)))
         return sauber(np.minimum(g, haut.mindestdicke(kern.abstand(g, h), h, P["dicke"])))
 
     def gestrakt(g, staerke, bis=9.0):

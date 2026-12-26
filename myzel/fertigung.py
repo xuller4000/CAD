@@ -30,10 +30,10 @@ VERFAHREN = {
     "sandguss": dict(titel="Sandguss", kurz="Zweiteilige Form, kernlos", zwang="zug", gruppen=GUSS + ("mg", "cu"), rz=200.0, guss=True,
                      wand=dict(gjs=((300, 5.0), (1200, 13.0), (3600, 19.0)), gjl=((300, 6.0), (1200, 13.0), (3600, 25.0)), gjm=((300, 3.0), (1200, 6.0)),
                                stahlguss=((300, 8.0), (1200, 13.0), (3600, 25.0)), alguss=((300, 5.0), (1200, 8.0), (3600, 16.0))),
-                     schraege=2.0, radius=5.0, oeffnung=19.0, ballen=(1.0, 1.5),
-                     quelle="Wand [B] Tab. M2.1.4, Schräge [B] Tab. M2.1.3 (Metallmodell, Formmaschine), Öffnung [B] Bild M2.1.13, Taschentiefe [B], Rauheit [F], Radius Annahme"),
+                     schraege=2.0, radius=5.0, oeffnung=19.0, ballen=(1.0, 1.5), stab=1.75,
+                     quelle="Wand [B] Tab. M2.1.4, Schräge [B] Tab. M2.1.3 (Metallmodell, Formmaschine), Öffnung [B] Bild M2.1.13, Taschentiefe [B], Rauheit [F], Radius und Stabdicke Annahme"),
     "kokillenguss": dict(titel="Kokillenguss", kurz="Dauerform aus Stahl, Schwerkraft", zwang="zug", gruppen=("alguss", "mg", "cu"), rz=200.0, guss=True, wand=4.6,
-                         schraege=((12.7, 7.0), (25.4, 5.0), (127.0, 3.0), (305.0, 2.0)), radius=4.0, oeffnung=12.0, quelle="Wand und Schräge [P], Rauheit [F], Radius und Öffnung Annahme"),
+                         schraege=((12.7, 7.0), (25.4, 5.0), (127.0, 3.0), (305.0, 2.0)), radius=4.0, oeffnung=12.0, stab=1.75, quelle="Wand und Schräge [P], Rauheit [F], Radius, Öffnung und Stabdicke Annahme"),
     "druckguss": dict(titel="Druckguss", kurz="Dünnwandig, große Stückzahl", zwang="zug", gruppen=("alguss", "mg"), rz=200.0, guss=True, hoechstwand=6.0,
                       wand="flaeche", schraege=((15.0, 3.0), (25.0, 2.2), (50.0, 1.5), (100.0, 1.0)), radius="1,5 x Wand", oeffnung=6.0,
                       quelle="Wand [B] Tab. M2.3.2, Schräge [B] Tab. M2.3.3 (Innenwand), Radius [B], Rauheit [F], Öffnung Annahme. Magnesium wie Aluminium"),
@@ -56,6 +56,7 @@ VERFAHREN = {
 FLAECHE = ((25, 1.3), (100, 1.8), (500, 2.2), (2000, 2.8), (5000, 6.3))    # Druckguss: Oberfläche cm², Wand mm [B]
 KERN_AB = 19.0                                                  # Bohrungen darunter werden gebohrt statt gegossen, mm [B] Bild M2.1.13
 HALS = 0.85                                                     # ein Knoten braucht eigene Speisung, wenn der Weg zum nächsten dickeren enger ist als das (Annahme)
+BODEN = 3.0                                                     # Eckradius des Fräsers zwischen Taschenboden und Wand, mm (Annahme)
 STUFE = 5.0                                                     # Fräsen mit 3 Achsen: kleinster Höhenunterschied zwischen zwei Taschenböden, mm (Annahme)
 ACHSEN = dict(x=(1.0, 0, 0), y=(0, 1.0, 0), z=(0, 0, 1.0))
 
@@ -144,6 +145,12 @@ class Verfahren:
         """Halbe Mindestwand in Rechengröße, wenigstens r. 6 % Vorhalt, das Glätten nimmt dünnen Wänden etwas ab."""
         return max(r, 1.06 * self.wand / 2 / self.m)
 
+    @property
+    def stab(self):
+        """So viel mal dicker als eine Wand muss ein Stab sein. Er kühlt ringsum ab: Bei gleicher Dicke ist sein Modul (Volumen durch Oberfläche)
+        nur halb so groß, er friert ein, bevor die Form voll ist."""
+        return float(self.v.get("stab", 1.0))
+
     def kehle(self, r):
         return max(r, self.radius / self.m)
 
@@ -172,6 +179,14 @@ class Verfahren:
         if fest is not None:
             g = np.minimum(g, fest)
         return kern.abstand(np.asarray(g, np.float32), h)
+
+    def boden(self, g, h):
+        """Fuß der Taschenwände mit dem Eckradius des Fräsers ausrunden. Scharf stünde dort eine Spannungsspitze, die kein Material wegbekommt.
+        Gehört nicht in formen(): Wiederholt angewendet wanderten die Wände nach außen."""
+        if not self.v.get("taschen") or self.achse is None:
+            return g
+        from . import haut
+        return haut.rillen_fuellen(kern.abstand(g, h), h, BODEN / self.m)
 
     def _ballen(self, g, h, zp=None):
         return sandballen(g, h, self.achse, teilung(g, h, self.achse)[0] if zp is None else zp, 0.95 * self.oeffnung / self.m, self.v.get("ballen"))
@@ -244,6 +259,13 @@ class Verfahren:
             "" if wand_gut else "Dünner als für das Verfahren üblich, Stelle ist im Bild markiert.")
         if not wand_gut and wo is not None:
             marken.append(dict(art="wand", ort=ort(wo), text=f"Wand {de(d * m)} mm"))
+        if self.stab > 1:
+            soll = self.stab * self.wand
+            d, wo = kleinste_wand(np.where(ndimage.binary_dilation(stabanteil(g, h, self.wand / m) > 0.5, iterations=2), g, -9).astype(np.float32), h, soll / m)
+            gut = d >= 0.9 * soll / m
+            sag("Dünnster Stab", ("über " if d >= soll / m else "") + de(min(d * m, soll)) + " mm", f"mindestens {de(soll)} mm", gut, "" if gut else "Ein so dünner Stab friert ein, bevor die Form voll ist. Die Stelle ist im Bild markiert.")
+            if not gut and wo is not None:
+                marken.append(dict(art="wand", ort=ort(wo), text=f"Stab {de(d * m)} mm"))
         if self.zwang:
             zu = _saeulen(g, self.achse) if self.zwang == "zug" else zugaenglich(g)
             fehlt = ndimage.binary_opening((zu < -0.6 * h) & (g > 0.6 * h))
@@ -629,6 +651,16 @@ def kleinste_wand(g, h, bis):
             i = np.argwhere(mitte)
             return float(d), i[np.argmin(g[mitte] * -1)]
     return float("inf"), None
+
+
+def stabanteil(g, h, wand):
+    """1 in Stäben, 0 in Wänden der Dicke wand: Im Umkreis eines Stabes ist rund fünfmal weniger Material als bei einer Wand."""
+    from scipy.signal import fftconvolve
+    R = 2.5 * wand
+    x = np.arange(-int(R / h), int(R / h) + 1) * h
+    k = (x[:, None, None]**2 + x[None, :, None]**2 + x[None, None, :]**2 <= R * R).astype(np.float32)
+    anteil = fftconvolve(np.clip(0.5 - g / h, 0, 1).astype(np.float32), k / k.sum(), mode="same")
+    return np.clip((0.17 - anteil) / 0.05, 0, 1).astype(np.float32)
 
 
 def tiefe(g, h):
