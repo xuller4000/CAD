@@ -8,10 +8,15 @@ on:
     tags: ["v*"]
     paths: ["myzel/__init__.py", "paket/**", ".github/workflows/pakete.yml"]
   workflow_dispatch:
+    inputs:
+      nur_apple:
+        description: Nur das Paket für Apple-Chips bauen (läuft neben einem ganzen Durchgang, falls GitHub dort keinen Mac frei hatte)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: pakete-${{ github.ref }}
+  group: pakete-${{ github.ref }}${{ inputs.nur_apple && '-apple' || '' }}
   cancel-in-progress: true
 jobs:
   bauen:
@@ -20,11 +25,13 @@ jobs:
       fail-fast: false
       matrix:
         # Das Intel-Paket entsteht auf einem Apple-Rechner im Intel-Modus (Rosetta): echte Intel-Macs sind bei GitHub oft stundenlang nicht zu bekommen
-        include:
-          - { os: windows-latest, name: Myzel-Windows-x64, datei: Myzel-Windows-x64.zip, start: Myzel/Myzel.exe }
-          - { os: macos-15, name: Myzel-macOS-AppleSilicon, datei: Myzel-macOS-AppleSilicon.dmg, start: Myzel.app/Contents/MacOS/Myzel }
-          - { os: macos-15, arch: x64, shell: 'arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}', name: Myzel-macOS-Intel, datei: Myzel-macOS-Intel.dmg, start: Myzel.app/Contents/MacOS/Myzel }
-          - { os: ubuntu-22.04, name: Myzel-Linux-x64, datei: Myzel-Linux-x64.zip, start: Myzel/Myzel }
+        include: >-
+          ${{ fromJSON(inputs.nur_apple && '[{"os": "macos-15", "name": "Myzel-macOS-AppleSilicon", "datei": "Myzel-macOS-AppleSilicon.dmg", "start": "Myzel.app/Contents/MacOS/Myzel"}]' || '[
+          {"os": "windows-latest", "name": "Myzel-Windows-x64", "datei": "Myzel-Windows-x64.zip", "start": "Myzel/Myzel.exe"},
+          {"os": "macos-15", "name": "Myzel-macOS-AppleSilicon", "datei": "Myzel-macOS-AppleSilicon.dmg", "start": "Myzel.app/Contents/MacOS/Myzel"},
+          {"os": "macos-15", "arch": "x64", "shell": "arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}", "name": "Myzel-macOS-Intel", "datei": "Myzel-macOS-Intel.dmg", "start": "Myzel.app/Contents/MacOS/Myzel"},
+          {"os": "ubuntu-22.04", "name": "Myzel-Linux-x64", "datei": "Myzel-Linux-x64.zip", "start": "Myzel/Myzel"}
+          ]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
