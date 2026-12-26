@@ -76,9 +76,10 @@ class Anschluss:
         self.p = zu_lokal(d["mitte"])
         self.a = einheit(drehe(d["achse"]))
         self.R, self.L = float(d["radius"]) / m, float(d["laenge"]) / m
-        self.wand = float(d.get("wand", 6 * m)) / m
+        self.wand = 0.0 if d.get("wand") is None and self.typ == "frei" else d.get("wand")
+        if self.wand is not None:                               # sonst gibt das Verfahren die Wand vor, siehe Aufgabe
+            self.ring(float(self.wand) / m)
         self.l = float(d.get("halblaenge", 0)) / m
-        self.kante = min(1.5, 0.45 * self.wand) if self.R >= 15 else 1.5     # Außenradius des Auges, klein genug, dass die Stirn fast voll trägt
         self.fase = float(d["fase"]) / m if d.get("fase") is not None else 1.0 if self.R >= 15 else 0.8   # Einführfase; am hoch belasteten Sitz kleiner wählen
         q = d.get("sitz")
         self.sitz = float(q) * m if q else None                      # N/mm³: elastische Schicht zwischen Bohrung und Lager, None = starr
@@ -87,6 +88,11 @@ class Anschluss:
         s = drehe(d["richtung"]) if self.l else np.cross(self.a, [0.3, 0.5, 0.81])
         self.s = einheit(s - self.a * (s @ self.a))
         self.t = np.cross(self.a, self.s)
+
+    def ring(self, wand):
+        """wand: So dick ist der Ring um die Bohrung wenigstens."""
+        self.wand = wand
+        self.kante = min(1.5, 0.45 * wand) if self.R >= 15 else 1.5     # Außenradius des Auges, klein genug, dass die Stirn fast voll trägt
 
     def koord(self, X):
         q = X - self.p
@@ -179,6 +185,9 @@ class Aufgabe:
         self.nachweise = [l for l in self.lasten if l["nachweis"]] or self.lasten[:1]
         self.kopplung()
         self.verfahren = fertigung.lies(d.get("fertigung"), self.werkstoff, m, self.tri)._richten(self.Q)
+        for a in self.anschluesse:
+            if a.wand is None:
+                a.ring(self.verfahren.auge(a.R * m) / m)
         self.fkm = Statik(self.werkstoff, d["fkm"], d.get("ermuedung")) if d.get("fkm") else None     # statischer FKM-Nachweis, sonst zählt von Mises gegen sigma_zul
         if self.fkm:
             self.werkstoff["sigma_zul"] = self.fkm.zul

@@ -125,6 +125,11 @@ class Verfahren:
     def frei(self):
         return self.name == "frei"
 
+    def auge(self, R):
+        """Wand um eine Bohrung mit Radius R in mm, wenn keine vorgegeben ist. Nur die Untergrenze: Wo der Ring mehr braucht, legt die Auslegung dort Material an.
+        Ein Zehntel vom Radius, damit der Ring beim Bearbeiten rund bleibt, wenigstens 2,5 mm, nie unter der Mindestwand des Verfahrens (Annahme)."""
+        return max(self.wand, min(6.0, 0.4 * R + 1.5, max(2.5, 0.1 * R)))
+
     def dicke(self, r):
         """Halbe Mindestwand in Rechengröße, wenigstens r. 6 % Vorhalt, das Glätten nimmt dünnen Wänden etwas ab."""
         return max(r, 1.06 * self.wand / 2 / self.m)

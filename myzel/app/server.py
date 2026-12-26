@@ -66,6 +66,15 @@ def _leicht(p):
     return bool(p.setdefault("leicht", p.get("anteil", 0.2) == 0.2))
 
 
+def _ringe(p):
+    """Bis 1.9 trug die App bei jeder Bohrung eine feste Wand ein, meist 6 mm. Wo die noch unverändert steht, gilt jetzt die Vorgabe nach Verfahren und Durchmesser."""
+    for a in p["aufgabe"]["anschluesse"] if not p.get("ringe") else ():
+        if a["typ"] in ("lager", "last") and a.get("form") != "flaeche" and a.get("radius"):
+            if a.get("wand") == max(1, math.floor(min(6, 0.4 * a["radius"] + 1.5) * 2 + 0.5) / 2):
+                a["wand"] = None
+    p["ringe"] = True
+
+
 def rechenbefehl(*args):
     """Derselbe Rechner, als Unterprozess: im fertigen Programm die Programmdatei selbst, sonst python -m myzel."""
     kopf = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "myzel"]
@@ -189,6 +198,7 @@ class Werkstatt:
             v = fertigung.lies({k: q for k, q in f.items() if k == "verfahren"}, a["werkstoff"], 1.0, self._netz(o / a["bauraum"])["tri"])
         except (KeyError, ValueError, TypeError):
             return nach
+        nach["ringe"] = {q["name"]: round(v.auge(float(q["radius"])), 1) for q in a["anschluesse"] if q["typ"] != "frei" and q.get("form") != "flaeche" and isinstance(q.get("radius"), (int, float))}
         return nach if v.frei else dict(**nach, wand=round(v.wand, 1), schraege=round(v.schraege, 1) if v.zwang == "zug" else None, radius=round(v.radius, 1), rz=v.rz, quelle=v.v["quelle"])
 
     def db_antwort(self, **dazu):
@@ -214,7 +224,7 @@ class Werkstatt:
             raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
         w = werkstoffe.fuer_projekt(werkstoffe.finde(STANDARD, self.db.liste()))
         d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff=w, anschluesse=[], lasten=[], knicken=3)
-        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True))
+        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True, ringe=True))
         self.offen = name
         return self.lade(name)
 
@@ -240,6 +250,7 @@ class Werkstatt:
         p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
         _gruppe(p["aufgabe"])
         _leicht(p)
+        _ringe(p)
         n = self._netz(o / p["aufgabe"]["bauraum"])
         self.offen = name
         return dict(name=name, projekt=p, netz=n["json"], meldungen=pruefe(p["aufgabe"]), werte=self._werte(o, p["aufgabe"]), ergebnis=self.ergebnis(name), rechnet=self.rechnet(name))

@@ -103,9 +103,8 @@ function flaecheTyp(a, typ) {
 const fuellung = b => (auf().sperrzonen_loeschen || []).find(l => l.bohrung === S.P.bohrungen.indexOf(b));
 const kreisVor = a => Math.max(1, Math.round(Math.min(.3 * Math.sqrt(gebietVon(a)?.flaeche || 1e4), .12 * A.g)));
 function freierName(b) { const n = auf().anschluesse.map(a => a.name); let i = 1; while (n.includes(`${b} ${i}`)) i++; return `${b} ${i}`; }
-const wandVon = b => Math.max(1, Math.round(Math.min(6, .4 * b.radius + 1.5) * 2) / 2);
 function anlegen(b, typ) {
-  const a = { name: freierName({ lager: 'Lager', last: 'Last', frei: 'Bohrung' }[typ]), typ, mitte: [...b.mitte], achse: [...b.achse], bohrung: S.P.bohrungen.indexOf(b), radius: b.radius, laenge: b.laenge, wand: typ == 'frei' ? 0 : wandVon(b) };
+  const a = { name: freierName({ lager: 'Lager', last: 'Last', frei: 'Bohrung' }[typ]), typ, mitte: [...b.mitte], achse: [...b.achse], bohrung: S.P.bohrungen.indexOf(b), radius: b.radius, laenge: b.laenge, wand: typ == 'frei' ? 0 : null };
   if (b.halblaenge) { a.halblaenge = b.halblaenge; a.richtung = [...b.richtung]; }
   if (typ != 'frei') a.sitz = 50000;
   auf().anschluesse.push(a); return a;
@@ -124,7 +123,7 @@ function typSetzen(b, a, typ) {
     const vor = a.typ, w = TYPNAME; a.typ = typ;
     if (a.name.startsWith(w[vor] + ' ')) { const alt = a.name; a.name = ''; a.name = freierName(w[typ]); umbenannt(alt, a.name); }
     if (vor == 'last' && typ != 'last') auf().lasten.forEach(l => l.an = l.an.filter(n => n != a.name));
-    if (typ == 'frei') { delete a.sitz; a.wand = 0; } else if (vor == 'frei') { a.sitz = 50000; a.wand ||= wandVon(b); }
+    if (typ == 'frei') { delete a.sitz; a.wand = 0; } else if (vor == 'frei') { a.sitz = 50000; a.wand ||= null; }
     if (typ == 'sperre' && vor != 'sperre') a.wand = 5; else if (vor == 'sperre' && typ != 'sperre') a.wand = auflage(Math.sqrt(gebietVon(a)?.flaeche || 1e4));      // hier Abstand, dort Dicke
   }
   if (typ == 'last') lastDazu(a);
@@ -162,7 +161,7 @@ let unten = false, steht = false;
 addEventListener('pointerdown', () => unten = true, true); for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, () => setTimeout(() => unten = false), true);
 function bald() { if (steht) return; steht = true; const tu = () => { if (unten) return setTimeout(tu, 20); steht = false; if (S.P) male(); }; setTimeout(tu); }
 function geaendert(neu) { if (neu) bald(); szene(); clearTimeout(uhr); uhr = setTimeout(speichern, 250); }
-function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P), name = S.name; return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt]), name); if (S.name != name) return; S.meldungen = r.meldungen; if (JSON.stringify(r.werte) != JSON.stringify(S.werte)) { S.werte = r.werte; if (['fertigung', 'werkstoff'].includes(S.schritt)) bald(); } if (S.ergebnis) S.ergebnis.veraltet = r.veraltet; schritteMalen(); hinweiseMalen(); K.frisch(); }).catch(e => melde(e.message)); }
+function speichern() { clearTimeout(uhr); const inhalt = JSON.stringify(S.P), name = S.name; return schreibt = schreibt.catch(() => 0).then(async () => { const r = await hol('projekt', new Blob([inhalt]), name); if (S.name != name) return; S.meldungen = r.meldungen; if (JSON.stringify(r.werte) != JSON.stringify(S.werte)) { S.werte = r.werte; if (['anschluesse', 'fertigung', 'werkstoff'].includes(S.schritt)) bald(); } if (S.ergebnis) S.ergebnis.veraltet = r.veraltet; schritteMalen(); hinweiseMalen(); K.frisch(); }).catch(e => melde(e.message)); }
 
 /* ---------- Seiten ---------- */
 const hinweisbox = el('div'), fehler = s => S.meldungen.filter(m => m.art == 'fehler' && (!s || m.schritt == s));
@@ -376,7 +375,7 @@ function einzelheiten(a) {
   const st = a.sitz == null ? 'starr' : a.sitz == 50000 ? 'buchse' : 'eigen', stuecke = [];
   if (a.typ == 'lager') stuecke.push(teil('Lagerart', ['Drehbar:', 'Hält alle Verschiebungen, dreht frei um die Bohrungsachse.'], ['Fest eingespannt:', 'Hält auch die Drehungen.']), wahlfeld([[true, 'Drehbar'], [false, 'Fest eingespannt']], a.dreht !== false, v => { a.dreht = v; geaendert(true); }, 'Lagerart'));
   if (a.typ != 'frei') stuecke.push(teil('Sitz', 'So nachgiebig ist, was in der Bohrung steckt.'), wahlfeld([['starr', 'Starr'], ['buchse', 'Stahlbuchse'], ['eigen', 'Eigene Härte']], st, v => { if (v == 'starr') delete a.sitz; else a.sitz = v == 'buchse' ? 50000 : 10000; geaendert(true); }, 'Sitz'));
-  return el('div', null, stuecke, el('div.gruppe', null, zeile('Name', namensfeld(a)), a.typ != 'frei' && st == 'eigen' && zeile('Bettung', feld(a, 'sitz', 'N/mm³', { ueber: 0, name: 'Bettung' })), zeile('Mindestwand', feld(a, 'wand', 'mm', { min: 0, name: 'Mindestwand' })), zeile('Radius', feld(a, 'radius', 'mm', { ueber: 0, name: 'Radius' })), zeile('Länge', feld(a, 'laenge', 'mm', { ueber: 0, name: 'Länge' })), zeile('Fase', feld(a, 'fase', 'mm', { min: 0, leer: 'auto', name: 'Fase' }))));
+  return el('div', null, stuecke, el('div.gruppe', null, zeile('Name', namensfeld(a)), a.typ != 'frei' && st == 'eigen' && zeile('Bettung', feld(a, 'sitz', 'N/mm³', { ueber: 0, name: 'Bettung' })), zeile(mit('Mindestwand', 'So dick ist der Ring um die Bohrung wenigstens. Wo er mehr braucht, legt Myzel von selbst Material an. Leer richtet er sich nach Verfahren und Durchmesser.'), feld(a, 'wand', 'mm', { min: 0, leer: a.typ == 'frei' ? '0' : S.werte?.ringe?.[a.name] != null ? glatt(S.werte.ringe[a.name]) : 'auto', name: 'Mindestwand', neu: true })), zeile('Radius', feld(a, 'radius', 'mm', { ueber: 0, name: 'Radius' })), zeile('Länge', feld(a, 'laenge', 'mm', { ueber: 0, name: 'Länge' })), zeile('Fase', feld(a, 'fase', 'mm', { min: 0, leer: 'auto', name: 'Fase' }))));
 }
 const dauer = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${zahl(s / 3600, 1)} h`;
 

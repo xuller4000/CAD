@@ -128,7 +128,7 @@ def test_server(dienst):
     assert dienst("api/oeffnen", dict(name="../.."))[0] == 400
     p = json.loads(dienst("api/beispiel", {})[1])["projekt"]
     p["aufgabe"]["werkstoff"]["sigma_zul"] = 100
-    assert json.loads(dienst("api/projekt", p)[1]) == dict(meldungen=[], veraltet=False, werte={})
+    assert json.loads(dienst("api/projekt", p)[1]) == dict(meldungen=[], veraltet=False, werte=dict(ringe=dict(L1=2.5, L2=2.5, Kraft=2.5)))
     n = [q["name"] for q in json.loads(dienst("api/start")[1])["projekte"]]
     assert len(n) == 2 and "Beispiel Kragarm" in n
     assert json.loads(dienst("api/oeffnen", dict(name="Beispiel Kragarm"))[1])["projekt"]["aufgabe"]["werkstoff"]["sigma_zul"] == 100
@@ -524,7 +524,7 @@ def test_was_nichts_bewirkt_macht_kein_ergebnis_alt():
 
 def test_werte_des_verfahrens_und_titelleiste(dienst):
     p = json.loads(dienst("api/beispiel", {})[1])["projekt"]
-    assert not json.loads(dienst("api/projekt", p)[1])["werte"]
+    assert not json.loads(dienst("api/projekt", p)[1])["werte"].keys() - {"ringe"}
     p["aufgabe"]["fertigung"] = dict(verfahren="sandguss", wand=30)
     w = json.loads(dienst("api/projekt", p)[1])["werte"]
     assert 3 <= w["wand"] < 30 and w["schraege"] > 0 and w["radius"] > 0 and w["quelle"]        # Richtwert, nicht die eigene Eingabe
@@ -638,3 +638,24 @@ def test_system_macht_das_ergebnis_nicht_alt():
     a = dict(werkstoff={}, lasten=[dict(name="F", kraft=[0, 0, -5.0], an=["A"])])
     b = dict(werkstoff={}, lasten=[dict(name="F", kraft=[0, 0, -5.0], an=["A"], system="System 1")], systeme=[dict(name="System 1", achsen=[[1, 0, 0], [0, 1, 0], [0, 0, 1]])])
     assert server._inhalt(a) == server._inhalt(b)
+
+
+def test_ringe_nach_verfahren_und_durchmesser(tmp_path):
+    """Ohne eigene Angabe richtet sich die Wand um eine Bohrung nach Verfahren und Durchmesser. Die feste Vorgabe älterer Projekte geht darin auf, eigene Werte bleiben."""
+    from myzel.aufgabe import Aufgabe
+    W = server.Werkstatt(tmp_path)
+    d = W.beispiel()
+    p, n = d["projekt"], d["name"]
+    a, b, c = p["aufgabe"]["anschluesse"]
+    p["aufgabe"]["fertigung"] = dict(verfahren="sandguss")
+    a["wand"], b["wand"] = 5.5, 4.0                             # 5,5 mm hätte Version 1.9 bei Radius 10 eingetragen, 4 mm stammt vom Nutzer
+    del p["ringe"]
+    W.speichere(p, n)
+    q = W.lade(n)
+    assert [x["wand"] for x in q["projekt"]["aufgabe"]["anschluesse"]] == [None, 4.0, 5] and q["projekt"]["ringe"]
+    W.speichere(q["projekt"], n)
+    assert set(q["werte"]["ringe"]) == {a["name"], b["name"], c["name"]} and not [m for m in q["meldungen"] if m["art"] == "fehler"]
+    (tmp_path / n / "aufgabe.json").write_text(json.dumps(q["projekt"]["aufgabe"]), encoding="utf-8")
+    auf = Aufgabe(tmp_path / n / "aufgabe.json", 4.0)
+    ring = {x.name: x.wand * auf.m for x in auf.anschluesse}
+    assert ring[a["name"]] == pytest.approx(max(2.5, auf.verfahren.wand)) and abs(q["werte"]["ringe"][a["name"]] - ring[a["name"]]) < 0.06 and ring[b["name"]] == 4
