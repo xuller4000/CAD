@@ -35,6 +35,7 @@ UMLAGE = dict(
     strak=(),           # ((Anteil der Runden, Stärke[, größter Radius in mm]), ...): dort wird die ganze Fläche gestrakt, danach beginnt das Umlagern von vorn
     hals=1.4,           # ein Auge gilt als angebunden, wenn sein Hals dicker als 2 x hals ist
     rest=1.0,           # so weit dürfen einzelne Knoten am Ende noch über der Grenze liegen (Vielfaches davon)
+    auskosten=False,    # hält die Form, weiter abnehmen, bis vier Runden zusammen kein halbes Prozent mehr bringen
     nur_halten=False,   # mit der ersten haltenden Runde aufhören statt weiter abzunehmen
     knicken=0.0,        # geforderter Abstand zur Knicklast, 0 = nicht rechnen
 )
@@ -400,7 +401,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     i, letzte, lam, luft, polster, breit, beifang, soll = 0, P["runden"] - 1, 0.0, 0.0, 0, 1.0, 0.0, None
     druck, strak = None, {max(1, int(a * P["runden"])): s for a, *s in P["strak"]}
     ab, bis = 0, min([*strak, P["runden"]])
-    t0, verlauf, beste, grund = time.time(), [], None, np.full(g.shape, 99, np.float32)
+    t0, bestwert, verlauf, beste, grund = time.time(), [], [], None, np.full(g.shape, 99, np.float32)
     g = sauber(g, dick=not V.frei)
     if not ganz(g):
         g = sauber(anbinden(auf, (g, z[1], bau, o, h), melde=melde, hals=P["hals"])[0])
@@ -427,12 +428,15 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         wert = (gut, -e.masse * max(1.0, smax / grenze)**0.5 if gut else -smax)
         if beste is None or wert > beste[0]:
             beste = wert, g.copy(), i
+        bestwert.append(-beste[0][1] if beste[0][0] else np.inf)
         if i == letzte and not beste[0][0] and letzte < 3 * P["runden"] - 1:
             q = [e_["max"] for e_ in verlauf]                   # noch nicht am Ziel, aber es geht voran: weitermachen
             if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze) and (min(q[-3:]) < 1.06 * grenze or moeglich()):
                 letzte += 3
         if i == letzte and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and (verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"] or sum(q["max"] <= grenze for q in verlauf[-4:]) in (1, 2)):
             letzte += 3                                         # hält und wird noch deutlich leichter, oder hält gerade erst: jetzt kann noch etwas weg
+        if i == letzte and P["auskosten"] and beste[0][0] and letzte < 3 * P["runden"] - 1 and bestwert[-1] < 0.995 * min(bestwert[ab:-4], default=np.inf):
+            letzte += 4
         if i == letzte or gut and P["nur_halten"]:
             break
         # Liegt ein großer Teil der Form weit über der Grenze, ist ein Strang gerissen oder alles viel zu dünn. Umschichten hilft da nicht,
@@ -505,6 +509,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if not haelt and not beste[0][0] and bis == P["runden"] and teilweg >= 0.8:
             # gegen Ende zählt nur noch, dass es hält. Fehlt es an vielen Stellen, wächst die Form, für ein paar Knoten genügt Umschichten
             grenzrate = min(grenzrate, -P["rate"] * max(breit, np.clip((smax / grenze - 1.05) / 0.3, 0, 0.5)) * (g < 0).sum() * h**3)
+        if P["auskosten"] and gut:                              # einzelne Knoten knapp darüber sind geschont, der kalte Rest kann weiter weg
+            grenzrate = max(grenzrate, 0.5 * P["rate"] * (g < 0).sum() * h**3)
         grenzrate += beifang
         hub = P["tausch"] / max(1 - breit, 1e-3) * (g < 0).sum() * h**3 / max(plus, minus, 1e-9)
         if hub < 1:                                             # nur wenig auf einmal umschichten, sonst kippt bei schlanken Formen der Kraftfluss

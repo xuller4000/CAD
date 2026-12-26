@@ -169,7 +169,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         weg = partial(lastweg.leichteste, runde=runde) if leicht else lastweg.suche
         B, z, _ = weg(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
         g, ab = z[0], 0.46
-        um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, strak=STUFEN[stufe]["strak"])
+        um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, strak=STUFEN[stufe]["strak"], auskosten=leicht)
     except MemoryError:
         raise
     except Exception as e:
@@ -227,7 +227,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             g = umlage.nachlegen(g, rund, np.asarray(z[3], float), float(z[4]), np.vstack([X for X, _ in heiss]), np.concatenate([s for _, s in heiss]), zul, ziel=max(0.92 - 0.015 * versuch, 0.86))   # jede Runde etwas früher ansetzen
             continue
         reserve *= 0.99
-        um = {**um, "rest": 1.03, "runden": 6, "schritt": 0.12, "tausch": 0.008, "rate": 0.004, "nur_halten": True, "strak": ()}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
+        um = {**um, "rest": 1.03, "runden": 6, "schritt": 0.12, "tausch": 0.008, "rate": 0.004, "nur_halten": True, "auskosten": False, "strak": ()}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
         melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde für diese Stellen")
         if n["max"] > zul:                                      # nur dort tiefer zielen, wo der CAD-Körper mehr misst als das Gitter
             o, h = np.asarray(z[3], float), float(z[4])

@@ -186,3 +186,14 @@ def test_umlagern_nimmt_tote_enden_ab(tmp_path):
     texte = []
     neu, _, _ = umlage.umlagern(B, (g, loch, bau, o, h), 200.0, melde=texte.append, sitze=((None, 1.0),), runden=4, netz=4.0, dicke=2.4)
     assert any("tote Enden" in t for t in texte) and not (neu[(P[..., 1] > 13) & (np.abs(P[..., 0]) < 8)] < 0).any(), texte
+
+
+def test_auskosten_nimmt_weiter_ab_wenn_es_haelt(tmp_path):
+    """So leicht wie möglich: Die geplanten Runden sind um, es hält, also wird weiter abgenommen statt aufgehört."""
+    B, z = kragarm(tmp_path, 9.0)
+    m = {}
+    for an in (False, True):
+        _, v, haelt = umlage.umlagern(B, z, 260.0, melde=lambda *_: None, sitze=((None, 1.0),), runden=3, netz=5.0, rest=1.06, auskosten=an)
+        assert haelt and v[-1]["max"] < 1.1 * 260
+        m[an] = min(q["masse"] for q in v if q["max"] <= 1.06 * 260)
+    assert m[True] < 0.985 * m[False]
