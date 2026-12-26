@@ -4,7 +4,7 @@ import { Aufbau, ERKLAERT } from './aufbau.js';
 import { Kosten, euro } from './kosten.js';
 import { BAURAUM, ausWinkel, ausX, ausZ, gedreht, heraus, hinein, rund, zuWinkel } from './kos.js';
 import { Stoffe, abweichung, benenne, uebernimm } from './stoffe.js';
-import { el, glatt, haken, herunter, kopf, lies, merkeFeld, mit, pfeil, svg, teil, zahl, zeile } from './teile.js';
+import { ablage, el, glatt, haken, herunter, kopf, lies, merkeFeld, mit, pfeil, svg, teil, zahl, zeile } from './teile.js';
 
 const $ = s => document.querySelector(s), schluessel = location.hash.slice(1) || sessionStorage.getItem('myzel') || '';
 sessionStorage.setItem('myzel', schluessel);
@@ -534,14 +534,20 @@ function aufmachen(d) {
 async function heim() {
   if (S.P) await speichern(); S.P = S.name = null; B.leere(); B.sichtbar(false); document.body.classList.add('leer'); $('.marke span').textContent = 'Myzel'; document.title = 'Myzel'; $('#skala').hidden = true;
   for (const k of [...A.teile.keys()]) A.setze(k, null); A.beschrifte([]); A.waehlbar = [];
-  S.start = await hol('start'); document.body.classList.toggle('mac', !!S.start.mac); document.body.classList.toggle('eigen', !!S.start.eigen); if (S.start.mac || S.start.menue) { kopfzeile(); kopfuhr ??= setInterval(kopfzeile, 500); }
+  S.start = await hol('start'); document.body.classList.toggle('mac', !!S.start.mac); document.body.classList.toggle('eigen', !!S.start.eigen); document.body.classList.toggle('menue', !!S.start.menue); if (S.start.mac || S.start.menue) { kopfzeile(); kopfuhr ??= setInterval(kopfzeile, 500); }
   $('#projekte').replaceChildren(...(S.start.projekte.length ? [el('h3', null, 'Projekte'), el('div.gruppe', null, S.start.projekte.map(p => el('button.zeile.wahl', { onclick: sicher(async () => aufmachen(await hol('oeffnen', { name: p.name }))) }, el('span', { style: 'flex:1;min-width:0' }, p.name, el('small', null, new Date(p.zeit * 1000).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }))), p.name == S.start.rechnet ? el('b', null, 'rechnet …') : p.masse && el('b', null, gewicht(p.masse)), pfeil())))] : []));
 }
 // Im eigenen Fenster öffnet Myzel die Dateidialoge des Systems. Die bleiben beliebig lange offen, darum wird nachgefragt statt gewartet
 async function dialog(was) { const { nr } = await hol('dialog', was); for (;;) { const r = await hol(`dialog?nr=${nr}`); if (r.fehler) throw new Error(r.fehler); if (r.fertig) return r.wert; } }
 const waehlen = sicher(async () => { const d = await dialog({ art: 'bauraum' }); if (d) aufmachen(d); });
 const sichern = sicher(async name => { const p = await dialog({ art: 'sichern', name }); if (p) melde(`Gesichert: ${p}`); });
-const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) return W.hole(f); if (!/\.(stp|step|stl)$/i.test(f.name)) throw new Error('Bitte eine STEP- oder STL-Datei wählen.'); if (S.P) await speichern(); aufmachen(await hol(`bauraum?name=${encodeURIComponent(f.name)}`, f)); });
+const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) return W.hole(f); if (!/\.(stp|step|stl|mycel)$/i.test(f.name)) throw new Error('Bitte eine STEP-, STL- oder Mycel-Datei wählen.'); if (S.P) await speichern(); aufmachen(await hol(`${/\.mycel$/i.test(f.name) ? 'projektdatei' : 'bauraum'}?name=${encodeURIComponent(f.name)}`, f)); });
+// Das ganze Projekt als eine Datei. Im Browser landet sie bei den Downloads
+const ablegen = sicher(async unter => {
+  if (!S.P) return; await speichern();
+  if (!S.start.eigen) return el('a', { href: `/api/projektdatei?p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}`, download: '' }).click();
+  const p = await dialog({ art: 'projekt_sichern', unter }); if (p) melde(`Gesichert: ${p}`);
+});
 
 (async () => {
   A = new Ansicht($('#bild'), $('#schilder'), fehlt => { $('#ohnebild').hidden = !fehlt; });
@@ -558,6 +564,8 @@ const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) r
     if (t) { flaecheGewaehlt(t); if (S.schritt == 'lasten') geh('anschluesse'); } else { S.wahl = i; S.fw = null; }
     male(); szene(); $('.zeile.an')?.scrollIntoView({ block: 'nearest' }); };
   $('#heim').onclick = sicher(heim); $('#stoffauf').onclick = () => W.zeige(); $('#beispiel').onclick = sicher(async () => aufmachen(await hol('beispiel', {})));
+  $('#ablegen').append(ablage()); $('#ablegen').onclick = () => ablegen(false);
+  addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() == 's' && !S.start?.menue) { e.preventDefault(); if (S.P && !document.querySelector('dialog[open]')) { document.activeElement?.blur?.(); ablegen(e.shiftKey); } } });      // am Mac hat die Menüleiste diese Taste
   $('#datei').onclick = e => { if (S.start?.eigen) { e.preventDefault(); waehlen(); } };
   $('#datei').onchange = e => { laden(e.target.files[0]); e.target.value = ''; };
   $('#ablage').onkeydown = e => { if (e.key == 'Enter' || e.key == ' ') { e.preventDefault(); $('#datei').click(); } };
@@ -573,7 +581,7 @@ const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) r
   // Datei, die im Finder mit Myzel geöffnet oder aufs Dock-Symbol gezogen wurde
   new MutationObserver(kopfzeile).observe(W.k, { attributes: true, attributeFilter: ['open'] });      // die Menüleiste sofort freigeben oder sperren
   const gebracht = sicher(async () => { if (S.P) await speichern(); const d = await hol('gebracht', {}); if (d.projekt) { if (W.k.open) W.k.close(); aufmachen(d); } });
-  const tun = { oeffnen: () => waehlen(), projekte: heim, beispiel: () => $('#beispiel').click(), sichern: () => sichern('bauteil.step'), kostenblatt: async () => { await speichern(); return sichern('kostenblatt.csv'); }, rechnen: () => $('#los').click(), stopp: () => hol('stopp', {}), werkstoffe: () => W.zeige(), einpassen: () => A.mitte(), gebracht };
+  const tun = { oeffnen: () => waehlen(), projekte: heim, beispiel: () => $('#beispiel').click(), sichern: () => sichern('bauteil.step'), projekt_sichern: () => ablegen(false), projekt_unter: () => ablegen(true), kostenblatt: async () => { await speichern(); return sichern('kostenblatt.csv'); }, rechnen: () => $('#los').click(), stopp: () => hol('stopp', {}), werkstoffe: () => W.zeige(), einpassen: () => A.mitte(), gebracht };
   window.menue = sicher(async was => { const [a, k] = was.split(':'); document.activeElement?.blur?.(); await (a == 'seite' ? geh(k) : tun[a]()); kopfzeile(); });
   setInterval(() => hol('puls', {}).catch(() => 0), 60000);
   await sicher(heim)(); if (S.start?.werkstoffmeldung) melde(S.start.werkstoffmeldung);

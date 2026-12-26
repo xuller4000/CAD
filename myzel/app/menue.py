@@ -8,7 +8,8 @@ SEITEN = (("Bauraum", "bauraum"), ("Anschlüsse", "anschluesse"), ("Lasten", "la
 MENUE = (
     ("Myzel", (("Über Myzel", "", "orderFrontStandardAboutPanel:"), STRICH, ("Dienste", "", "dienste"), STRICH, ("Myzel ausblenden", "h", "hide:"), ("Andere ausblenden", "~h", "hideOtherApplications:"), ("Alle einblenden", "", "unhideAllApplications:"),
                STRICH, ("Myzel beenden", "q", "terminate:"))),
-    ("Ablage", (("Bauraum öffnen …", "o", "oeffnen"), ("Projekte", "+o", "projekte"), ("Beispiel öffnen", "", "beispiel"), STRICH, ("Bauteil sichern …", "s", "sichern"), ("Kostenblatt sichern …", "+s", "kostenblatt"),
+    ("Ablage", (("Öffnen …", "o", "oeffnen"), ("Projekte", "+o", "projekte"), ("Beispiel öffnen", "", "beispiel"), STRICH, ("Projekt sichern", "s", "projekt_sichern"), ("Projekt sichern unter …", "+s", "projekt_unter"), STRICH,
+                ("Bauteil sichern …", "e", "sichern"), ("Kostenblatt sichern …", "+e", "kostenblatt"),
                 ("Im Finder zeigen", "+r", "finder"), STRICH, ("Fenster schließen", "w", "performClose:"))),
     ("Bearbeiten", (("Widerrufen", "z", "undo:"), ("Wiederholen", "+z", "redo:"), STRICH, ("Ausschneiden", "x", "cut:"), ("Kopieren", "c", "copy:"), ("Einsetzen", "v", "paste:"), ("Alles auswählen", "a", "selectAll:"))),
     ("Bauteil", (*((t, str(i + 1), "seite:" + k) for i, (t, k) in enumerate(SEITEN)), STRICH, ("Berechnen", "r", "rechnen"), ("Rechnung abbrechen", ".", "stopp"), STRICH, ("Werkstoffe", "+w", "werkstoffe"))),

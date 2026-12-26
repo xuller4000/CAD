@@ -22,11 +22,14 @@ from pathlib import Path
 import numpy as np
 
 from .. import __version__, ermuedung, fertigung, fkm, kosten, werkstoffe
+from . import projektdatei
 from .pruefung import pruefe
 
 WEB = Path(__file__).parent / "web"
 BEISPIEL = Path(__file__).parent.parent / "aufgaben"
 WERKSTOFFDATEI = "Myzel Werkstoffe.json"
+# Ein Bericht aus einer fremden Mycel-Datei darf sich zeigen, aber nichts nachladen und die Oberfläche nicht ansprechen
+BERICHT = dict(Content_Security_Policy="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; sandbox allow-scripts")
 STANDARD = "EN-GJS-450-18"                                      # damit fängt ein neues Projekt an
 
 
@@ -212,16 +215,21 @@ class Werkstatt:
     def db_antwort(self, **dazu):
         return dict(werkstoffe=self.db.liste(), **dazu)
 
-    def neu(self, datei, inhalt):
-        endung = Path(datei).suffix.lower()
-        if endung not in (".step", ".stp", ".stl"):
-            raise ValueError("Bitte eine STEP- oder STL-Datei wählen.")
+    def _ordner(self, datei):
+        """Neuer leerer Projektordner mit dem Namen der Datei."""
         basis = name = sauberer_name(Path(datei).stem)
         i = 2
         while (self.ordner / name).exists():
             name, i = f"{basis} {i}", i + 1
-        o = self.ordner / name
-        o.mkdir(parents=True)
+        (self.ordner / name).mkdir(parents=True)
+        return self.ordner / name
+
+    def neu(self, datei, inhalt):
+        endung = Path(datei).suffix.lower()
+        if endung not in (".step", ".stp", ".stl"):
+            raise ValueError("Bitte eine STEP- oder STL-Datei wählen.")
+        o = self._ordner(datei)
+        name = o.name
         try:
             (o / f"bauraum{endung}").write_bytes(inhalt)
             n = self._netz(o / f"bauraum{endung}")
@@ -235,6 +243,45 @@ class Werkstatt:
         self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True, ringe=True, behalten=True))
         self.offen = name
         return self.lade(name)
+
+    def projektdatei(self, name=None):
+        """(Inhalt, Name) der .mycel-Datei eines Projekts."""
+        o = self.pfad(name)
+        p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
+        w = werkstoffe.finde((p["aufgabe"]["werkstoff"].get("name") or "").replace(" (angepasst)", ""), self.db.eigene)
+        return projektdatei.packe(o, p, bool(self.ergebnis(o.name)), [w] if w else []), o.name + projektdatei.ENDUNG
+
+    def auspacken(self, datei, inhalt, pfad=None):
+        """Eine .mycel-Datei öffnen. Liegt ihr Inhalt schon als Projekt da, geht dieses auf, sonst entsteht ein neues."""
+        d = projektdatei.lies(inhalt)
+        name = next((q.parent.name for q in sorted(self.ordner.glob("*/projekt.json")) if not self.rechnet(q.parent.name) and projektdatei.gleich(q.parent, d)), None)
+        if not name:
+            o = self._ordner(datei)
+            try:
+                projektdatei.packe_aus(o, d)
+                for w in d["werkstoffe"]:                       # was hier schon einen Eintrag hat, bleibt unberührt
+                    if isinstance(w, dict) and not werkstoffe.finde(w.get("name"), self.db.liste()):
+                        self.db.sichere(w)
+                self.lade(o.name)
+            except Exception:
+                shutil.rmtree(o, ignore_errors=True)
+                raise ValueError("Die Datei ist beschädigt oder kein Projekt von Myzel.") from None
+            name = o.name
+        if pfad:
+            self.merke_ablage(name, pfad)
+        return self.lade(name)
+
+    def merke_ablage(self, name, pfad):
+        """Wohin das Projekt zuletzt gesichert oder woher es geöffnet wurde. Liegt neben dem Projekt, nicht darin: gehört nur zu diesem Rechner."""
+        (self.pfad(name) / "ablage.json").write_text(json.dumps(dict(pfad=str(pfad), marke=projektdatei.marke(pfad))), encoding="utf-8")
+
+    def ablage(self, name=None):
+        """(Pfad oder None, noch so, wie Myzel sie zuletzt gesehen hat)"""
+        try:
+            a = json.loads((self.pfad(name) / "ablage.json").read_text(encoding="utf-8"))
+            return Path(a["pfad"]), projektdatei.marke(a["pfad"]) == a["marke"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, False
 
     def beispiel(self):
         d = json.loads((BEISPIEL / "kragarm.json").read_text(encoding="utf-8"))
@@ -423,16 +470,18 @@ class Dialog:
 
 def _waehlen(f, W):
     p = f.waehle()
-    return None if p is None else _lies_bauraum(p, W)
+    return None if p is None else _lies_datei(p, W)
 
 
-def _lies_bauraum(p, W):
-    if p.suffix.lower() not in (".stp", ".step", ".stl"):
-        raise ValueError("Bitte eine STEP- oder STL-Datei wählen.")
+def _lies_datei(p, W):
+    """Bauraum oder ganzes Projekt."""
+    ganz = p.suffix.lower() == projektdatei.ENDUNG
+    if not ganz and p.suffix.lower() not in projektdatei.BAURAUM:
+        raise ValueError("Bitte eine STEP-, STL- oder Mycel-Datei wählen.")
     if p.stat().st_size > 300e6:
         raise ValueError("Die Datei ist größer als 300 MB.")
     with W.schloss:
-        return W.neu(p.name, p.read_bytes())
+        return W.auspacken(p.name, p.read_bytes(), p) if ganz else W.neu(p.name, p.read_bytes())
 
 
 def _werkstoffe_holen(f, W):
@@ -470,6 +519,28 @@ def _sichern(f, W, name, projekt):
         pass
     except OSError as e:
         raise ValueError(f"„{p.name}“ ließ sich dort nicht sichern: {e.strerror or e}") from None
+    return str(p)
+
+
+def _projekt_sichern(f, W, projekt, unter=False):
+    """Beim ersten Mal fragt der Dialog nach dem Platz, danach geht es ohne Frage in dieselbe Datei. Hat sie inzwischen jemand anders geändert, fragt er wieder."""
+    p, frisch = W.ablage(projekt)
+    if unter or not frisch:
+        p = f.sichere(p.name if p else W.pfad(projekt).name + projektdatei.ENDUNG, p.parent if p else Path.home() / "Documents")
+        if p is None:
+            return None
+        if p.suffix.lower() != projektdatei.ENDUNG:
+            p = p.with_name(p.name + projektdatei.ENDUNG)
+    with W.schloss:
+        inhalt = W.projektdatei(projekt)[0]
+    neu = p.with_name(f".{p.name}.neu")
+    try:                                                        # erst daneben schreiben: Bricht es ab, ist die alte Datei noch heil
+        neu.write_bytes(inhalt)
+        os.replace(neu, p)
+    except OSError as e:
+        neu.unlink(missing_ok=True)
+        raise ValueError(f"„{p.name}“ ließ sich dort nicht sichern: {e.strerror or e}") from None
+    W.merke_ablage(projekt, p)
     return str(p)
 
 
@@ -551,12 +622,15 @@ def mach_server(ordner=None, port=0):
                     return self._sende(200, dict(ergebnis=W.ergebnis(p)))
                 if a == "werkstoffe":
                     return self._sende(200, W.db.ausgabe(), "application/octet-stream", Content_Disposition=f"attachment; filename*=UTF-8''{urllib.parse.quote(WERKSTOFFDATEI)}")
+                if a == "projektdatei":
+                    inhalt, ziel = W.projektdatei(p)
+                    return self._sende(200, inhalt, "application/octet-stream", Content_Disposition=f"attachment; filename*=UTF-8''{urllib.parse.quote(ziel)}")
                 if a == "datei":
                     f, ziel = W.datei(q["name"], p)
                     ziel = urllib.parse.quote(ziel)
                     art = "inline" if q.get("zeigen") else "attachment"
                     return self._sende(200, f.read_bytes(), "text/html; charset=utf-8" if f.suffix == ".html" else "application/octet-stream",
-                                       Content_Disposition=f"{art}; filename*=UTF-8''{ziel}")
+                                       Content_Disposition=f"{art}; filename*=UTF-8''{ziel}", **BERICHT if f.suffix == ".html" else {})
                 self._sende(404, dict(fehler="unbekannt"))
             except FileNotFoundError as e:
                 self._sende(404, dict(fehler=str(e)))
@@ -588,7 +662,7 @@ def mach_server(ordner=None, port=0):
                         if datei:
                             f.bringe([datei])
                     elif datei:
-                        _lies_bauraum(Path(datei), W)
+                        _lies_datei(Path(datei), W)
                     return self._sende(200, dict(vorn=f is not None))
                 if a in ("kopf", "haptik"):                     # Titelleiste und Trackpad am Mac
                     if f:
@@ -598,12 +672,13 @@ def mach_server(ordner=None, port=0):
                     q = getattr(f, "gebracht", None)
                     if q:
                         f.gebracht = None
-                    return self._sende(200, _lies_bauraum(Path(q), W) if q else {})
+                    return self._sende(200, _lies_datei(Path(q), W) if q else {})
                 if a == "dialog":
                     if not f:
                         raise ValueError("Hier gibt es keine Systemdialoge.")
                     d, nr = json.loads(daten), secrets.token_hex(4)
-                    tu = dict(bauraum=lambda: _waehlen(f, W), werkstoffe_holen=lambda: _werkstoffe_holen(f, W), werkstoffe_sichern=lambda: _werkstoffe_sichern(f, W), sichern=lambda: _sichern(f, W, d["name"], p))
+                    tu = dict(bauraum=lambda: _waehlen(f, W), werkstoffe_holen=lambda: _werkstoffe_holen(f, W), werkstoffe_sichern=lambda: _werkstoffe_sichern(f, W), sichern=lambda: _sichern(f, W, d["name"], p),
+                              projekt_sichern=lambda: _projekt_sichern(f, W, p, bool(d.get("unter"))))
                     dialoge[nr] = Dialog(tu[d["art"]])
                     return self._sende(200, dict(nr=nr))
                 if a == "stopp":                                # wartet auf das Aufräumen, darum ohne Schloss
@@ -615,6 +690,8 @@ def mach_server(ordner=None, port=0):
                 with W.schloss:
                     if a == "bauraum":
                         r = W.neu(q["name"], daten)
+                    elif a == "projektdatei":
+                        r = W.auspacken(q["name"], daten)
                     elif a == "beispiel":
                         r = W.beispiel()
                     elif a == "oeffnen":
@@ -737,7 +814,7 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200, datei=None):
             aufraeumen()
         merk.write_text(json.dumps(dict(adresse=s.adresse)), encoding="utf-8")
     if datei:
-        _lies_bauraum(Path(datei), s.werkstatt)               # im Browser liegt es dann oben in der Liste
+        _lies_datei(Path(datei), s.werkstatt)               # im Browser liegt es dann oben in der Liste
     if zeigen:
         threading.Timer(0.3, im_browser, [s.adresse]).start()
 

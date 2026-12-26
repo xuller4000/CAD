@@ -2,6 +2,7 @@
 """python -m myzel selbsttest [ordner]: prüft auf diesem Rechner Kern, Löser, Server und einen ganzen Rechenlauf wie aus der Oberfläche."""
 import gzip
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -112,6 +113,15 @@ def _pruefe(args):
         from ..aufgabe import lade_netz
         masse = volumen(lade_netz(Path(e["ordner"]) / "bauteil.step")) * p["aufgabe"]["werkstoff"]["rho"]
         assert abs(masse / e["masse"] - 1) < 0.01, (masse, e["masse"])
+        # das ganze Projekt als eine Datei: weg damit, wieder öffnen, alles noch da
+        roh = hol("projektdatei", roh=True)
+        assert hol("projektdatei?name=nochmal.mycel", roh)["name"] == d["name"], "gleicher Inhalt soll kein zweites Projekt werden"
+        vorher = hol("oeffnen", dict(name=d["name"]))
+        shutil.rmtree(s.werkstatt.pfad())
+        neu = hol("projektdatei?name=Wieder%20da.mycel", roh)
+        assert neu["name"] == "Wieder da" and neu["projekt"] == vorher["projekt"] and neu["ergebnis"]["masse"] == e["masse"] and not neu["ergebnis"]["veraltet"] and neu["ergebnis"]["dateien"] == vorher["ergebnis"]["dateien"]
+        assert json.loads(hol("ergebnisnetz", roh=True))["s"]
+        sag(f"Projekt als Mycel-Datei gesichert und wieder geöffnet, {len(roh) / 1e6:.1f} MB")
         s.shutdown()
         sag(f"Entwurf {e['masse']:.3f} kg, Spitze {e['nachweis'][-1]['max']:.0f} von {e['grenze']:.0f} MPa, STEP wieder eingelesen: {masse:.3f} kg")
     sag("ALLES IN ORDNUNG")

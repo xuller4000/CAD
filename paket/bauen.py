@@ -141,8 +141,11 @@ def feinschliff(app):
     d.update(CFBundleShortVersionString=__version__, CFBundleVersion=__version__, CFBundleDevelopmentRegion="de", CFBundleLocalizations=["de"], NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
              LSMinimumSystemVersion=f"{MACOS[0]}.{MACOS[1]}",
              LSApplicationCategoryType="public.app-category.graphics-design", NSHumanReadableCopyright=URHEBER,
-             CFBundleDocumentTypes=[dict(CFBundleTypeName="STEP-Modell", CFBundleTypeRole="Viewer", LSHandlerRank="Alternate", LSItemContentTypes=["de.myzel.step"]),
+             CFBundleDocumentTypes=[dict(CFBundleTypeName="Mycel-Projekt", CFBundleTypeRole="Editor", LSHandlerRank="Owner", LSItemContentTypes=["de.myzel.projekt"], CFBundleTypeIconFile="myzel.icns"),
+                                    dict(CFBundleTypeName="STEP-Modell", CFBundleTypeRole="Viewer", LSHandlerRank="Alternate", LSItemContentTypes=["de.myzel.step"]),
                                     dict(CFBundleTypeName="STL-Netz", CFBundleTypeRole="Viewer", LSHandlerRank="Alternate", LSItemContentTypes=["public.standard-tesselated-geometry-format"])],
+             UTExportedTypeDeclarations=[dict(UTTypeIdentifier="de.myzel.projekt", UTTypeDescription="Mycel-Projekt", UTTypeIconFile="myzel.icns", UTTypeConformsTo=["public.data", "public.content"],
+                                              UTTypeTagSpecification={"public.filename-extension": ["mycel"], "public.mime-type": ["application/x-mycel"]})],
              UTImportedTypeDeclarations=[dict(UTTypeIdentifier="de.myzel.step", UTTypeDescription="STEP-Modell", UTTypeConformsTo=["public.data", "public.content"],
                                               UTTypeTagSpecification={"public.filename-extension": ["step", "stp"]})])
     p.write_bytes(plistlib.dumps(d))

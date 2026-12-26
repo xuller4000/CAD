@@ -39,6 +39,10 @@ python -m myzel
 7. **Ergebnis**: Masse, Auslastung auf Festigkeit, Ermüdung und Knicken, die Prüfungen des Verfahrens und die Dateien (STEP, STL, INP für CalculiX, 3D-Bericht).
 8. **Kosten**: Stückzahl eintragen und sehen, was ein Stück kostet, woraus sich der Preis zusammensetzt und ab welcher Menge ein anderes Verfahren günstiger wird. Das geht, sobald das Teil gerechnet ist.
 
+## Projekt als Datei
+
+Am Mac in der Menüleiste unter „Ablage“, „Projekt sichern“ (Befehl+S), sonst mit dem Knopf neben „Berechnen“ (Strg+S) lässt sich das ganze Projekt als `NAME.mycel` sichern: Bauraum, Anschlüsse, Lasten, Koordinatensysteme, Werkstoff, Fertigung, Kosten, Recheneinstellungen und das Ergebnis mit allen Dateien. Öffnen geht über denselben Weg wie beim Bauraum, am Mac auch per Doppelklick. Nur die Zeitleiste vom Aufbau bleibt draußen, sie wäre viel größer als der ganze Rest. Steht der Inhalt schon als Projekt da, geht dieses auf, sonst entsteht ein neues; überschrieben wird beim Öffnen nie etwas.
+
 ## Werkstoffdatenbank
 
 Mitgeliefert sind 230 Werkstoffe: Stahl, nichtrostender Stahl, Stahlguss, Sphäroguss, Grauguss, Temperguss, Aluminium und Aluminiumguss, Titan, Magnesium, Kupfer, Kunststoffe und Druckwerkstoffe. Jeder Eintrag trägt E-Modul, Querkontraktion, Dichte, Streckgrenze und Zugfestigkeit, dazu Bruchdehnung, Härte und die Abstufung nach Dicke, soweit die Quelle sie nennt. Der Link zur Quelle steht im Datenblatt.

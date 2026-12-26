@@ -41,4 +41,5 @@ export const mit = (t, ...text) => (text = text.filter(Boolean)).length ? [t, in
 export const kopf = (t, ...text) => el('h2', null, mit(t, ...text)), teil = (t, ...text) => el('h3', null, mit(t, ...text));
 export const pfeil = () => strich('pfeil', '9 14', 2, 'M2 2l5 5-5 5'), haken = () => strich('haken', '16 16', 2.2, 'M3 8.5l3.4 3.4L13 4.6');
 export const herunter = () => strich('laden-bild', '16 16', 1.7, 'M8 2v8M4.8 7L8 10.2 11.2 7M3 13.5h10');
+export const ablage = () => strich('bild', '16 16', 1.7, 'M3 2.5h8L13.5 5v8.5H3zM5.5 2.5v3.6h4.6V2.5M5.3 13.5V9.6h5.6v3.9');
 export const plus = () => strich('bild', '16 16', 2, 'M8 2.5v11M2.5 8h11'), kreuz = () => strich('bild', '16 16', 2, 'M3.6 3.6l8.8 8.8M12.4 3.6l-8.8 8.8'), zurueck = () => strich('bild', '16 16', 2.1, 'M10.4 2.6L5 8l5.4 5.4'), lupe = () => strich('bild', '16 16', 1.7, 'M11 11l3.2 3.2M12 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0z');

@@ -248,7 +248,7 @@ class Fenster:
 
     def bringe(self, dateien):
         """Datei aus dem Finder oder von einem zweiten Start. Die Seite holt sie ab, sobald sie so weit ist."""
-        self.gebracht = next((q for q in dateien if q.lower().endswith((".step", ".stp", ".stl"))), None)
+        self.gebracht = next((q for q in dateien if q.lower().endswith((".step", ".stp", ".stl", ".mycel"))), None)
         if self.gebracht and self.w.events.loaded.is_set():
             if sys.platform == "darwin":
                 _haupt(lambda: self._seite("window.myzel && menue('gebracht')"))
@@ -311,11 +311,11 @@ class Fenster:
             self.dialog.release()
         return Path(r if isinstance(r, str) else r[0]) if r else None
 
-    def waehle(self, art="Bauraum (*.step;*.stp;*.stl)"):
+    def waehle(self, art="Bauraum oder Projekt (*.step;*.stp;*.stl;*.mycel)"):
         return self._dialog(self.webview.FileDialog.OPEN, file_types=(art,))
 
-    def sichere(self, name):
-        d = Path.home() / "Downloads"
+    def sichere(self, name, ordner=None):
+        d = ordner or Path.home() / "Downloads"
         return self._dialog(self.webview.FileDialog.SAVE, directory=str(d if d.is_dir() else Path.home()), save_filename=name)
 
     def _frage(self):
@@ -451,6 +451,14 @@ def menue_probe(f, js, sag, warte, im_hauptfaden, stl):
     vorher = js("JSON.stringify([myzel.S.name])")[0]
     im_hauptfaden(lambda: AppKit.NSApp().delegate().application_openFiles_(AppKit.NSApp(), [str(stl)]))
     warte(lambda: js("JSON.stringify([myzel.S.name])")[0] not in (None, vorher), "Datei aus dem Finder geöffnet", 30)
+    mycel = Path(stl).with_name("Aus dem Finder.mycel")
+    mycel.write_bytes(f.server.werkstatt.projektdatei()[0])
+    js("myzel.S.P.stufe = 'fein'; 1")                           # seither geändert, also muss ein neues Projekt aufgehen
+    im_hauptfaden(lambda: AppKit.NSApp().delegate().application_openFiles_(AppKit.NSApp(), [str(mycel)]))
+    warte("myzel.S.name == 'Aus dem Finder' && myzel.S.P.stufe != 'fein'", "Projekt als Mycel-Datei aus dem Finder geöffnet", 30)
+    assert js("getComputedStyle(document.querySelector('#ablegen')).display") == "none", "Sichern steht am Mac in der Menüleiste, nicht im Fenster"
+    waehle("Ablage", "Projekt sichern")
+    warte(lambda: f.server.werkstatt.ablage()[1] and "Gesichert" in str(js("JSON.stringify([document.querySelector('#meldung').textContent])")), "Projekt ohne Rückfrage in dieselbe Datei gesichert", 30)
     waehle("Ablage", "Projekte")
     warte("!myzel.S.P", "Menü Ablage, Projekte", 15)
     js("document.querySelector('#beispiel').click(); 1")

@@ -17,6 +17,8 @@ Gerechnet wird nur auf diesem Rechner, es geht nichts ins Internet.
 Am Mac gibt es alles auch in der Menüleiste, die Seiten mit Befehl 1 bis 8, Berechnen mit Befehl R.
 STEP- und STL-Dateien lassen sich auf das Symbol im Dock ziehen oder mit Rechtsklick, Öffnen mit, Myzel laden.
 
+Ein ganzes Projekt mit allen Einstellungen und Ergebnis steckt in einer Datei NAME.mycel: Ablage, Projekt sichern. Ein Doppelklick darauf öffnet es wieder.
+
 Projekte und Ergebnisse liegen im Benutzerordner unter "Myzel", eigene Werkstoffe dort in werkstoffe.json.
 Fenster zu heißt Programm aus. Läuft noch eine Rechnung, fragt Myzel vorher nach.
 Im Browser gilt: Reiter zu, und Myzel beendet sich nach etwa drei Minuten. Eine laufende Rechnung rechnet vorher fertig.
