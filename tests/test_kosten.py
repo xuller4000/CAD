@@ -17,8 +17,11 @@ LB = 0.45359
 
 def teil(kasten=(300, 160, 80), anteil=0.2, **mehr):
     """Merkmale eines ausgedachten Teils mit diesem Hüllquader."""
-    F = kosten.vorab(trimesh.creation.box(kasten).triangles, dict(anschluesse=[]), anteil)
-    return {**F, **mehr}
+    k = np.array(kasten, float)
+    V = anteil * float(np.prod(k))
+    A = 9.5 * V**(2 / 3)                                        # so viel Oberfläche haben fertige Teile von Myzel im Mittel
+    achsen = [dict(hinterschnitt=0.0, kerne=0, flaeche=0.45 * float(np.prod(k) / k[i]) / 100, tief=float(k[i])) for i in range(3)]
+    return {**dict(V=V, A=A, kasten=k.tolist(), dick=6 * V / A, achsen=achsen, achse=int(k.argmin()), rest3=0.0, seiten=2, rest5=0.0, stellen=[], richtungen=0), **mehr}
 
 
 def kugel(V, A, kasten, **mehr):
@@ -34,7 +37,7 @@ def posten(r, *namen):
 
 
 def roh(r):
-    return sum(p["betrag"] for p in r["posten"] if p["art"] in ("Material", "Fertigung", "Nacharbeit"))
+    return sum(p["betrag"] for p in r["posten"] if p["art"] in ("Material", "Fertigung", "Nachbearbeitung", "Ausschuss") or p["name"] in ("Gemeinkosten", "Gewinn"))
 
 
 @pytest.mark.parametrize("name, gruppe", [("EN-GJL-250", "gjl"), ("EN-GJS-450-18", "gjs"), ("G20Mn5", "stahlguss"), ("EN AC-42100 T6 (Sandguss)", "alguss")])
@@ -56,7 +59,7 @@ def test_serie_wie_im_aussenhandel(name, verfahren, art):
     V = 5 / s["rho"]
     a = (V / 0.35)**(1 / 3)
     r = kosten.rechne(verfahren, teil((2 * a, a, a / 2), 0.35), s, 10000, 10)
-    x = (r["stueck"] - sum(p["betrag"] for p in r["posten"] if p["art"] == "Bearbeitung")) / 5
+    x = (r["stueck"] - sum(p["betrag"] for p in r["posten"] if p["art"] == "Zerspanung")) / 5
     assert 0.8 * kosten.EINFUHR[art] < x < 1.6 * kosten.EINFUHR[art], x
 
 
@@ -82,7 +85,7 @@ def test_feinguss_wie_im_leitfaden():
     for name, dollar, faktor in (("Keramikschale", 3.5, 1.15), ("Schmelzen, Gießen, Ausschlagen", 4.8, 1.15), ("Abtrennen und Verputzen", 6.2, 1.15), ("Wachsmodell spritzen und Traube bauen", 0.94, 2.6), ("Metall", 10.34, 1.5)):
         x = posten(r, name) / kosten.USD
         assert dollar / faktor < x < dollar * faktor, (name, x)
-    ohne = sum(p["betrag"] for p in r["posten"] if p["name"] not in ("Ausschuss", "Gemeinkosten und Gewinn", "Wärmebehandlung", "Auftrag abwickeln")) / kosten.USD
+    ohne = sum(p["betrag"] for p in r["posten"] if p["name"] not in ("Ausschuss", "Gemeinkosten", "Gewinn", "Wärmebehandlung", "Auftrag abwickeln")) / kosten.USD
     assert 0.75 * 28.18 < ohne < 1.25 * 28.18
 
 
@@ -133,7 +136,7 @@ def test_jeder_werkstoff_hat_preis_und_kosten(s):
     assert {r["verfahren"] for r in v["verfahren"]} == set(s["verfahren"]) and v["preis"] == s["preis"]
     for r in v["verfahren"]:
         assert sum(p["betrag"] for p in r["posten"]) == pytest.approx(r["stueck"]) and 0 < r["von"] < r["stueck"] < r["bis"] < 6 * r["stueck"]
-        assert all(p["betrag"] >= 0 and p["art"] in kosten.KOSTENARTEN for p in r["posten"]) and r["gesamt"] == pytest.approx(250 * r["stueck"])
+        assert all(p["betrag"] >= 0 and p["art"] in kosten.SCHRITTE + kosten.ZUSCHLAEGE for p in r["posten"]) and r["gesamt"] == pytest.approx(250 * r["stueck"])
         assert all(math.isfinite(x) and x > 0 for x in r["kurve"])
 
 
@@ -229,26 +232,52 @@ def test_kostenblatt():
     t = kosten.tabelle(v, s, 'Hebel; "groß"')
     assert t.startswith("\ufeffKostenblatt;\"Hebel; \"\"groß\"\"\"\r\n") and "Stückzahl;1234" in t and "Materialpreis in €/kg;1,8" in t
     for r in v["verfahren"]:
-        assert f"{r['titel']};Summe;" in t.replace('"', "")
+        assert all(f"{r['titel']};{z};" in t.replace('"', "") for z in ("Herstellkosten", "Gemeinkosten", "Gewinn", "Preis"))
+
+
+@pytest.mark.parametrize("k", [k for k in fertigung.VERFAHREN if k != "frei"])
+def test_kalkulation_geht_auf(k):
+    """Schritte geben die Herstellkosten, dieselbe Summe kommt nach Kostenart heraus, mit Gemeinkosten und Gewinn wird daraus der Preis."""
+    s = next(q for q in werkstoffe.mitgeliefert() if k in q["verfahren"])
+    F = teil(stellen=[dict(name="A", art="Bohrung", d=20, l=40, cm2=25)] * 3, richtungen=2)
+    for n in (1, 80, 5000):
+        r = kosten.rechne(k, F, s, n, 2)
+        nach = {h: sum(p["teile"].get(h, 0) for p in r["posten"]) for h in kosten.HERKUNFT}
+        art = {a: sum(p["betrag"] for p in r["posten"] if p["art"] == a) for a in kosten.SCHRITTE + kosten.ZUSCHLAEGE}
+        assert sum(nach.values()) == pytest.approx(r["hk"]) == pytest.approx(sum(art[a] for a in kosten.SCHRITTE)) and r["hk"] + art["Gemeinkosten"] + art["Gewinn"] == pytest.approx(r["stueck"])
+        assert nach["Material"] > 0 and nach["Maschine"] > 0 and nach["Lohn"] > 0 and nach["Werkzeug"] >= art["Werkzeug"] - 1e-9 and 0 < art["Gewinn"] < art["Gemeinkosten"]
+        for p in r["posten"]:
+            assert set(p["teile"]) <= set(kosten.HERKUNFT) and all(x >= 0 for x in p["teile"].values()) and (p["art"] in kosten.ZUSCHLAEGE or sum(p["teile"].values()) == pytest.approx(p["betrag"]))
+    a = kosten.rechne(k, F, s, 80, eigen=dict(angebot=20))
+    assert a["hk"] is None and a["stueck"] == 20
+
+
+def test_fraessatz_zerlegt():
+    """85 €/h am Markt sind 68 €/h Maschine und Bediener, dazu 25 % Gemeinkosten und Gewinn. Heraus kommt derselbe Preis."""
+    r = kosten.rechne("fraesen3", teil(), w("EN AW-6082 T6"), 100)
+    p = next(q for q in r["posten"] if q["name"] == "Schruppen")
+    assert p["betrag"] == pytest.approx(p["minuten"] / 60 * 68) and p["teile"]["Lohn"] == pytest.approx(p["minuten"] / 60 * 49.5)
 
 
 def test_server_rechnet_kosten(tmp_path):
-    """Vor der Rechnung geschätzt, danach gemessen. Ein geänderter Datenbankpreis wirkt sofort, das Ergebnis veraltet nicht."""
+    """Kosten gibt es erst am fertigen Teil. Ein geänderter Datenbankpreis wirkt sofort, das Ergebnis veraltet nicht."""
     W = server.Werkstatt(tmp_path)
     p = W.beispiel()["projekt"]
     n = p["aufgabe"]["name"]
-    v, _ = W.kosten(p, n)
-    assert v["geschaetzt"] and v["menge"] == 100 and v["preis"] == 1.8 and "Boothroyd" in v["preisart"]
+    with pytest.raises(ValueError, match="fertigen Teil"):
+        W.kosten(p, n)
     o = tmp_path / n
     (o / "ergebnis").mkdir()
     trimesh.creation.box((100, 40, 30)).export(o / "ergebnis" / "bauteil.stl")
     (o / "ergebnis" / "bauteil.json").write_text(json.dumps(dict(masse=0.852, bestanden=True)), encoding="utf-8")
     (o / "ergebnis" / "ergebnisnetz.json").write_text("{}")
     (o / "aufgabe.json").write_text(json.dumps(p["aufgabe"]), encoding="utf-8")
+    v, _ = W.kosten(p, n)
+    assert v["menge"] == 100 and v["preis"] == 1.8 and "Boothroyd" in v["preisart"] and v["mass"]["stellen"] == 3
     p["kosten"] = dict(menge=5000, lose=5, eigen=dict(sandguss=dict(werkzeug=4000)), material=None)
     assert not W.speichere(p, n)["veraltet"]
     v, _ = W.kosten(p, n)
-    assert not v["geschaetzt"] and v["masse"] == pytest.approx(0.852, rel=1e-3) and v["menge"] == 5000 and v["lose"] == 5
+    assert v["masse"] == pytest.approx(0.852, rel=1e-3) and v["menge"] == 5000 and v["lose"] == 5
     assert next(r for r in v["verfahren"] if r["verfahren"] == "sandguss")["einmalig"] == pytest.approx(4000)
     W.db.sichere({**werkstoffe.finde("EN-GJS-450-18"), "preis": 2.5}, "EN-GJS-450-18")
     teurer, _ = W.kosten(p, n)

@@ -221,8 +221,8 @@ def dimensionieren(auf, f, st, sigma, wand, kehle, runden=40, schritt=0.6, p=16.
     return beste[1], verl
 
 
-def dichte(norm, masse, sigma, zellen, schritte=50, r_filter=None, melde=print, merken=None):
-    """Beste Materialverteilung auf dem feinen Gitter. Rückgabe: (Aufgabe, Dichtefeld)."""
+def dichte(norm, masse, sigma, zellen, schritte=50, r_filter=None, melde=print, merken=None, faktor=1.0):
+    """Beste Materialverteilung auf dem feinen Gitter. faktor: Startet mit so viel mal mehr freiem Material, die Ringe stehen fest. Rückgabe: (Aufgabe, Dichtefeld)."""
     M = merken or (lambda *a: None)
     C = Aufgabe(norm, 4.0)
     h = weite(C.innen.sum() * C.h**3, zellen)
@@ -232,28 +232,31 @@ def dichte(norm, masse, sigma, zellen, schritte=50, r_filter=None, melde=print, 
     V = A.verfahren
     wand = V.dicke(max(WAND, 0.6 * h))
     voll = A.innen.sum() * h**3 * A.werkstoff["rho"]
-    masse = float(np.clip(masse, 1.3 * A.fest.sum() * h**3 * A.werkstoff["rho"], 0.6 * voll))
-    melde(f"Feines Gitter: {A.innen.sum() / 1000:.0f} Tausend Zellen, {h:.2f} mm, Wände ab {2 * wand:.1f} mm")
+    ringe = float(A.fest.sum() * h**3 * A.werkstoff["rho"])
+    masse = float(np.clip(ringe + faktor * max(masse - ringe, 0.3 * ringe), 1.3 * ringe, 0.6 * voll))
+    melde(f"Feines Gitter: {A.innen.sum() / 1000:.0f} Tausend Zellen, {h:.2f} mm, Wände ab {2 * wand:.1f} mm, Start mit {masse:.3f} kg, davon {ringe:.3f} kg Ringe")
     x, st = naehrboden(A, min(0.5, masse / voll), 14, melde=melde)
     M("naehrboden", A, x)
-    r = optimum.optimiere(A, x, masse, sigma, r_filter or max(2.25 * h, 1.5 * wand), (schritte, 0), melde=melde, statik=st, ziel=sigma,
+    r = optimum.optimiere(A, x, masse, sigma, r_filter or max(2.25 * h, 1.5 * wand), (schritte, 0), melde=melde, statik=st, ziel=sigma, schranke=st.arbeit(),
                           merken=lambda it, xf, rho, vm: M("lastweg", A, (0.5 - rho) * A.h))
     return A, r["xf"]
 
 
-def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.5, 2.0), melde=print, merken=None, runde=None, **kw):
+def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.6, 1.6), melde=print, merken=None, runde=None, **kw):
     """Die Suche findet immer nur das nächstgelegene Tal, und welches, entscheidet der Anfang. Darum mehrere Anfänge, der leichteste gewinnt.
-    anfaenge: Vielfache der Startmasse. runde(k, n) meldet den Beginn von Anfang k. Rückgabe wie suche()."""
+    anfaenge: Vielfache der Startmasse zwischen den Ringen. runde(k, n) meldet den Beginn von Anfang k. Rückgabe wie suche()."""
     beste, fehler, n = None, None, len(anfaenge)
     for k, q in enumerate(anfaenge):
         if runde:
             runde(k, n)
-        melde(f"Anfang {k + 1} von {n}: Start mit {q * masse:.3f} kg")
+        melde(f"Anfang {k + 1} von {n}: {q:g}-fache Startmasse zwischen den Ringen")
         try:
-            z = suche(norm, q * masse, sigma, zellen, melde=melde, merken=merken, **kw)
-        except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:       # einer darf scheitern, solange ein anderer trägt
+            z = suche(norm, masse, sigma, zellen, melde=melde, merken=merken, faktor=q, **kw)
+        except MemoryError:
+            raise
+        except Exception as e:                                  # einer darf scheitern, woran auch immer, solange ein anderer trägt
             fehler = e
-            melde(f"Anfang {k + 1} trägt nicht: {e}")
+            melde(f"Anfang {k + 1} trägt nicht: {type(e).__name__}, {e}")
             continue
         melde(f"Anfang {k + 1}: {z[2]:.3f} kg bei voller Ausnutzung")
         if beste is None or z[2] < beste[0][2]:
@@ -265,7 +268,7 @@ def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.5, 2.0), melde=print
     return beste[0]
 
 
-def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_filter=None, melde=print, merken=None):
+def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_filter=None, melde=print, merken=None, faktor=1.0):
     """masse: Startmasse in kg. sigma: Grenzspannung in MPa. Rückgabe: (Aufgabe, (g, loch, bau, o, h), Masse bei voller Ausnutzung)."""
     t0 = time.time()
     # Eine dicke Mindestwand muss die Suche von Anfang an kennen. Sonst findet sie dünne Rippen, die danach nur aufgedickt werden. Zu breit
@@ -273,7 +276,7 @@ def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_fil
     wand = Aufgabe(norm, 6.0).verfahren.dicke(WAND)
     for r in (r_filter,) if r_filter or wand < 1.6 * WAND else (3.1 * wand, 2.2 * wand):
         try:
-            A, xf = dichte(norm, masse, sigma, zellen, schritte, r, melde, merken)
+            A, xf = dichte(norm, masse, sigma, zellen, schritte, r, melde, merken, faktor)
             z = forme(norm, A, xf, sigma, runden, h_form, melde, merken)
             break
         except RuntimeError as e:

@@ -41,9 +41,10 @@ def spannungsmass(st, rho, grenze, p, zone, tol=1e-3, maxit=200, penal=3.0):
     return pn, d, gross
 
 
-def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0, melde=print, merken=None, statik=None, ziel=None):
+def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0, melde=print, merken=None, statik=None, ziel=None, schranke=None):
     """start: Dichtefeld (0..1). masse: kg für Phase 1. grenze: Zielwert für das 99 %-Quantil in MPa (Phase 2).
-    ziel: Damit stellt sich die Masse schon in Phase 1 so ein, dass das 99 %-Quantil hier landet. masse ist dann nur der Startwert."""
+    ziel: Damit stellt sich die Masse schon in Phase 1 so ein, dass das 99 %-Quantil hier landet. masse ist dann nur der Startwert.
+    schranke: Nachgiebigkeit des Startfelds. Liegt der Anfang tausendfach darüber, hängen Last und Lager nicht zusammen, dann startet er mit mehr Material."""
     t0, h = time.time(), auf.h
     st = statik or Statik(auf)
     st.nur_nachweis()
@@ -54,12 +55,18 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
     kg = h**3 * auf.werkstoff["rho"]
     v1 = masse / kg
     x = np.where(entwurf, np.clip(start, 0, 1), 0).astype(np.float32)
-    a, b = 0, 8
-    for _ in range(30):
-        c = (a + b) / 2
-        a, b = (a, c) if np.clip(x * c, 0, 1).sum() + fest.sum() > v1 else (c, b)
-    x = np.clip(x * a, 0, 1)
-    x[fest] = 1
+    roh = x
+
+    def einstellen(v):
+        """Startfeld so skaliert, dass es v Zellen Material hat."""
+        a, b = 0, 8
+        for _ in range(30):
+            c = (a + b) / 2
+            a, b = (a, c) if np.clip(roh * c, 0, 1).sum() + fest.sum() > v else (c, b)
+        x = np.clip(roh * a, 0, 1)
+        x[fest] = 1
+        return x
+    x = einstellen(v1)
     zone = innen & ~fest
     n = int(entwurf.sum())
     mma = kern.MMA(np.zeros(n), np.ones(n))
@@ -76,6 +83,11 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         dr = np.where(fest, 0, beta * (1 - np.tanh(beta * (xf - 0.5))**2) / (2 * th))
         st.rechne(rho, 3.0, tol=1e-2 if it < N - 5 else 3e-3)
         c = st.arbeit()
+        if schranke and gut is None and not 0 < c < 1e3 * schranke and v1 < 0.6 * innen.sum() and it < 0.4 * N1:
+            v1 *= 1.2
+            x = einstellen(v1)
+            st.vergiss()
+            continue
         c0 = c0 or c
         if zwei and (not c > 0 or c > 1.5 * verl[-1]["c"]) and gut is not None:     # Schritt hat einen Lastpfad gekappt
             x = 0.7 * gut + 0.3 * x if c > 0 else gut.copy()

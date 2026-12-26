@@ -9,6 +9,7 @@ import pytest
 from myzel import kern, lastweg, optimum, umlage
 from myzel.aufgabe import Aufgabe
 from myzel.kern import nd
+from myzel.naehrboden import naehrboden
 from myzel.wachstum import Statik
 
 AUFGABE = Path(lastweg.__file__).parent / "aufgaben" / "kragarm.json"
@@ -106,12 +107,21 @@ def test_leichtester_anfang_gewinnt(monkeypatch):
     massen, runden, texte = {1.0: 2.0, 0.5: 1.6, 2.0: None}, [], []
 
     def suche(norm, masse, sigma, zellen, **kw):
-        m = massen[masse / 3.0]
+        m = massen[kw["faktor"]]
         if m is None:
-            raise RuntimeError("Die Form trägt die Last nicht")
+            raise IndexError("Die Form trägt die Last nicht")
         return "B", f"z{m}", m
     monkeypatch.setattr(lastweg, "suche", suche)
     assert lastweg.leichteste("n", 3.0, 200.0, 1e5, anfaenge=tuple(massen), melde=texte.append, runde=lambda k, n: runden.append((k, n))) == ("B", "z1.6", 1.6)
     assert runden == [(0, 3), (1, 3), (2, 3)] and "Anfang 2" in texte[-1]
-    with pytest.raises(RuntimeError, match="trägt die Last nicht"):
+    with pytest.raises(IndexError, match="trägt die Last nicht"):
         lastweg.leichteste("n", 3.0, 200.0, 1e5, anfaenge=(2.0,), melde=texte.append)
+
+
+def test_zerrissener_anfang_bekommt_mehr_material(tmp_path):
+    """Zu wenig Material zwischen den Ringen reißt sofort. Dann startet die Suche mit mehr, statt an einer losen Form weiterzurechnen."""
+    A = Aufgabe(lade(tmp_path), 4.0)
+    x, st = naehrboden(A, 0.2, 6, melde=None)
+    c, ringe = st.arbeit(), float(A.fest.sum() * A.h**3 * A.werkstoff["rho"])
+    r = optimum.optimiere(A, x, 1.0001 * ringe, 200.0, 9.0, (10, 0), melde=None, statik=st, ziel=200.0, schranke=c)
+    assert r["verlauf"][0]["it"] > 0 and all(0 < v["c"] < 1e4 * c for v in r["verlauf"]) and r["verlauf"][0]["masse"] > 1.05 * ringe

@@ -32,7 +32,7 @@ def geht(aktion, stand):
     if aktion == "stopp":
         return bool(s.get("rechnet"))
     if aktion in ("sichern", "kostenblatt", "seite:ergebnis"):
-        return bool(frei and s.get("projekt") and (s.get("ergebnis") or aktion == "kostenblatt"))
+        return bool(frei and s.get("projekt") and s.get("ergebnis"))
     return bool(frei and s.get("projekt")) and not (aktion == "rechnen" and s.get("rechnet"))
 
 

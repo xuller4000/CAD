@@ -37,7 +37,7 @@ python -m myzel
 5. **Fertigung**: Verfahren wählen. Mindestwand, Radien und Formschräge sind vorbelegt und lassen sich überschreiben.
 6. **Rechnen**: Entwurf, Standard oder Fein. „So leicht wie möglich“ sucht von drei Anfängen aus und rechnet mit dem leichtesten weiter; das kostet dreimal die Suche. Dass es nirgends noch ein leichteres Teil gibt, kann keine Suche dieser Art beweisen. „Startmasse“ sucht einmal, beginnend mit der eingestellten Masse. Sie ist kein Zielgewicht. Das Teil wächst sichtbar mit: Grün ist, was gerade dazukommt, Rot, was wegfällt. Über die Zeitleiste lässt sich jeder Schritt zurückholen, auch später im Ergebnis unter „Aufbau“. Zum Schluss prüft Myzel die Form (außer beim Entwurf) auf drei Netzen und legt nur dort Zehntel nach, wo eines davon noch zu viel zeigt.
 7. **Ergebnis**: Masse, Auslastung auf Festigkeit, Ermüdung und Knicken, die Prüfungen des Verfahrens und die Dateien (STEP, STL, INP für CalculiX, 3D-Bericht).
-8. **Kosten**: Stückzahl eintragen und sehen, was ein Stück kostet, woraus sich der Preis zusammensetzt und ab welcher Menge ein anderes Verfahren günstiger wird. Geht schon vor der Rechnung als Schätzung.
+8. **Kosten**: Stückzahl eintragen und sehen, was ein Stück kostet, woraus sich der Preis zusammensetzt und ab welcher Menge ein anderes Verfahren günstiger wird. Das geht, sobald das Teil gerechnet ist.
 
 ## Werkstoffdatenbank
 
@@ -49,7 +49,7 @@ Die Daten stehen in [myzel/werkstoffdaten.py](myzel/werkstoffdaten.py). Sie sind
 
 ## Kosten
 
-Myzel misst am fertigen Teil Masse, Oberfläche, dickste Stelle, Hinterschnitte je Achse, unerreichbare Stellen und die Anschlüsse. Daraus rechnet es für jedes der zehn Verfahren Posten für Posten: Material mit Anguss oder Spänen, Fertigung, Nacharbeit, Bearbeitung der Bohrungen, Rüsten je Los und Werkzeug samt Standmenge. Beim Guss sucht es sich den günstigsten Weg selbst (Handformen, Maschinenformen oder gedruckte Sandform, Holz- oder Metallmodell, Zahl der Nester). Unter jedem Posten steht, wie er zustande kommt, und das Kostenblatt nimmt alles als CSV mit.
+Kosten gibt es, sobald das Teil fertig gerechnet ist, denn sie hängen an der Form und am Verfahren. Myzel misst am fertigen Teil Masse, Oberfläche, dickste Stelle, Hinterschnitte je Achse, unerreichbare Stellen und die Anschlüsse. Daraus rechnet es für jedes der zehn Verfahren Posten für Posten: Material mit Anguss oder Spänen, Fertigung, Nachbearbeitung (Putzen, Strahlen, Wärmebehandlung), Zerspanung der Anschlüsse, Rüsten je Los, Werkzeug samt Standmenge und Ausschuss. Das sind die Herstellkosten. Gemeinkosten und Gewinn stehen getrennt darunter. Ein Klick sortiert dieselben Herstellkosten nach Material, Maschine, Lohn, Zukauf und Werkzeug. Beim Guss sucht es sich den günstigsten Weg selbst (Handformen, Maschinenformen oder gedruckte Sandform, Holz- oder Metallmodell, Zahl der Nester). Unter jedem Posten steht, wie er zustande kommt, und das Kostenblatt nimmt alles als CSV mit.
 
 Der Preis pro Kilogramm steht bei jedem Werkstoff in der Datenbank und lässt sich ändern. Eigene Stundensätze, Werkzeugkosten oder ein echtes Angebot trägt man auf der Kostenseite ein.
 

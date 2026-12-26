@@ -170,8 +170,10 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         B, z, _ = weg(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
         g, ab = z[0], 0.46
         um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, strak=STUFEN[stufe]["strak"])
-    except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
-        melde(f"Feines Gitter ohne tragende Form ({e}), weiter mit gewachsenen Strängen")
+    except MemoryError:
+        raise
+    except Exception as e:
+        melde(f"Feines Gitter ohne tragende Form ({type(e).__name__}, {e}), weiter mit gewachsenen Strängen")
         ab, anfang[1] = 0.70, 1
         B, z, g = straenge(norm, ordner, grob, fein, voll["h_form"], melde, merken, phase, vorschau)
     zeige(g)

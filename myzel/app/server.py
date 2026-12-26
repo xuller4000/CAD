@@ -290,7 +290,7 @@ class Werkstatt:
         return f, f"{f.parents[1].name}{f.name.removeprefix('bauteil')}"
 
     def kosten(self, p, name=None):
-        """(Vergleich der Verfahren, Werkstoff mit Preis). Gemessen am fertigen Teil, ohne Ergebnis geschätzt aus dem Bauraum. Der Preis kommt immer frisch aus der Datenbank."""
+        """(Vergleich der Verfahren, Werkstoff mit Preis). Gemessen am fertigen Teil. Der Preis kommt immer frisch aus der Datenbank."""
         o, a, k = self.pfad(name), p["aufgabe"], p.get("kosten") or {}
         zahl = lambda q, sonst: q if isinstance(q, (int, float)) and math.isfinite(q) and q > 0 else sonst  # noqa: E731
         w = a["werkstoff"]
@@ -300,15 +300,14 @@ class Werkstatt:
         w = {**w, "preis": preis, "preisart": e.get("preisart"), "preis_fest": bool(eigen or (e and e["herkunft"] != "mitgeliefert" and e.get("preis") and e["preis"] != (e.get("original") or {}).get("preis")))}
         stl = o / "ergebnis" / "bauteil.stl"
         with self.kostenschloss:                                # zwei Anfragen kurz nacheinander sollen das Teil nicht zweimal vermessen
-            if stl.is_file() and self.ergebnis(name):
-                marke = str(stl), stl.stat().st_mtime_ns
-                if self.masse.get("marke") != marke:
-                    from ..aufgabe import lade_netz
-                    b = json.loads((o / "ergebnis" / "bauteil.json").read_text(encoding="utf-8"))
-                    self.masse = dict(marke=marke, F=kosten.merkmale(lade_netz(stl), json.loads((o / "aufgabe.json").read_text(encoding="utf-8")), (b.get("fertigung") or {}).get("zug")))
-                F = self.masse["F"]
-            else:
-                F = kosten.vorab(self._netz(o / json.loads((o / "projekt.json").read_text(encoding="utf-8"))["aufgabe"]["bauraum"])["tri"], a, zahl(p.get("anteil"), 0.2))
+            if not stl.is_file() or not self.ergebnis(name):
+                raise ValueError("Kosten gibt es erst mit dem fertigen Teil.")
+            marke = str(stl), stl.stat().st_mtime_ns
+            if self.masse.get("marke") != marke:
+                from ..aufgabe import lade_netz
+                b = json.loads((o / "ergebnis" / "bauteil.json").read_text(encoding="utf-8"))
+                self.masse = dict(marke=marke, F=kosten.merkmale(lade_netz(stl), json.loads((o / "aufgabe.json").read_text(encoding="utf-8")), (b.get("fertigung") or {}).get("zug")))
+            F = self.masse["F"]
         v = kosten.vergleich(F, w, min(1e7, max(1, zahl(k.get("menge"), 100))), min(1e6, max(1, zahl(k.get("lose"), 1))), k.get("eigen"), (a.get("fertigung") or {}).get("verfahren", "frei"))
         return dict(v, preisart="dein eigener Preis für dieses Projekt" if eigen else e.get("preisart") or ("" if e.get("preis") else "üblicher Preis der Gruppe, beim Werkstoff steht keiner")), w
 

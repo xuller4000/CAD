@@ -2,7 +2,10 @@
 """Was kostet das Teil? Stückkosten je Fertigungsverfahren in Abhängigkeit von der Stückzahl, Posten für Posten.
 
 merkmale() misst am fertigen Netz, was Geld kostet: Masse, Oberfläche, Hinterschnitte je Achse, dickste Stelle, Erreichbarkeit, Anschlussflächen.
-vorab() schätzt dieselben Zahlen vor der Rechnung aus dem Bauraum. rechne() macht daraus Posten, vergleich() die ganze Übersicht mit Kurven.
+rechne() macht daraus Posten, vergleich() die ganze Übersicht mit Kurven. Kosten gibt es deshalb erst mit dem fertigen Teil.
+
+Aufgebaut ist es wie eine Kalkulation: Material, Fertigung, Nachbearbeitung, Zerspanung, Rüsten, Werkzeug und Ausschuss geben die Herstellkosten, danach kommen Gemeinkosten und Gewinn.
+Jeder Posten der Herstellkosten weiß außerdem, was davon Material, Maschine, Lohn, Zukauf und Werkzeug ist.
 
 Jeder Satz ist ein Tripel (von, üblich, bis). Aus den Spannen der einzelnen Posten folgt die Spanne der Summe (Wurzel der Quadratsumme).
 Es sind Richtwerte zum Vergleichen und Auslegen. Ein Angebot ersetzen sie nicht. Alles netto, in Euro.
@@ -42,7 +45,7 @@ QUELLEN = dict(                                                 # Kürzel: Titel
 BELEGE = {"Metall": "VD", "Rohling": "VD", "Rohblock": "V", "Pulver": "V", "Filament": "V", "Formen und Gießen": "DL", "Gedruckte Sandform": "WL", "Kerne": "A", "Sandkerne": "A", "Formanlage rüsten": "A", "Putzen und Strahlen": "D", "Wärmebehandlung": "D",
           "Gießen": "DL", "Kokille einbauen und heizen": "LA", "Form einbauen": "DA", "Abgraten und Trowalisieren": "D", "Keramikschale": "D", "Schmelzen, Gießen, Ausschlagen": "D", "Wachsmodell spritzen und Traube bauen": "D", "Gedrucktes Modell": "A", "Abtrennen und Verputzen": "D",
           "Erwärmen und Schmieden": "D", "Gesenk einbauen und heizen": "DA", "Strahlen und Prüfen": "A", "Schruppen": "CRMN", "Schlichten": "CRA", "Bohrungen und Anlagen": "CRA", "Spannen und Nebenzeit": "CRA", "Entgraten und Prüfen": "LA", "Maschine rüsten": "CR", "Programmieren": "R", "Programm": "R", "Programm und Vorrichtung": "RA",
-          "Anschlüsse bearbeiten": "CRA", "Belichten": "OK", "Beschichten": "O", "Vorbereiten, Abtrennen, Stützen entfernen": "O", "Sintern": "PU", "Auspacken und Strahlen": "LA", "Drucken": "A", "Stützen entfernen": "LA", "Auftrag vorbereiten": "LA", "Auftrag abwickeln": "A", "Gemeinkosten und Gewinn": "R", "Ausschuss": "DA",
+          "Anschlüsse bearbeiten": "CRA", "Belichten": "OK", "Beschichten": "O", "Vorbereiten, Abtrennen, Stützen entfernen": "O", "Sintern": "PU", "Auspacken und Strahlen": "LA", "Drucken": "A", "Stützen entfernen": "LA", "Auftrag vorbereiten": "LA", "Auftrag abwickeln": "A", "Gemeinkosten": "R", "Gewinn": "R", "Ausschuss": "DA",
           "Modell aus Holz oder Kunststoff": "IB", "Modell aus Aluminium": "BD", "Modell aus Stahl": "BD", "Kokille": "B", "Druckgussform": "DI", "Wachsspritzform": "D", "Gesenk mit Abgratwerkzeug": "ES"}
 
 USD = 1 / 1.1225                                                # € je $
@@ -68,7 +71,15 @@ PULVER = dict(al=85.0, alguss=85.0, alsi_druck=85.0, stahl=85.0, rostfrei=85.0, 
 BAURATE = dict(titan=(9.0, 0.06, 9), metalldruck=(4.0, 0.04, 12), rostfrei=(4.0, 0.04, 12), stahl=(4.0, 0.04, 12), alsi_druck=(7.4, 0.03, 12), al=(7.4, 0.03, 12), alguss=(7.4, 0.03, 12))    # mm³/s, Schicht mm, Beschichten s [O], Stahl mit 40 statt 20 µm Schicht wie bei Dienstleistern üblich [A]
 IN718 = (4.2, 0.04, 9)                                          # [O]
 VORLAUF = dict(sandguss=(4, 8), kokillenguss=(10, 12), druckguss=(20, 24), feinguss=(8, 12), schmieden=(6, 12), fraesen3=(1, 3), fraesen5=(1, 3), lpbf=(1, 3), sls=(1, 2), fdm=(1, 2))    # Wochen [I] [B] [S], Fräsen und Drucken [A]
-KOSTENARTEN = ["Material", "Fertigung", "Nacharbeit", "Bearbeitung", "Rüsten", "Werkzeug"]           # Reihenfolge der Balken, Ausschuss und Zuschlag stecken als eigene Posten in der passenden Art
+SCHRITTE = ["Angebot", "Material", "Fertigung", "Nachbearbeitung", "Zerspanung", "Rüsten", "Werkzeug", "Ausschuss"]     # zusammen die Herstellkosten, in der Reihenfolge der Kalkulation
+ZUSCHLAEGE = ["Gemeinkosten", "Gewinn"]                         # kommen auf die Herstellkosten drauf
+HERKUNFT = ["Material", "Maschine", "Lohn", "Zukauf", "Werkzeug"]      # dieselben Herstellkosten, danach sortiert, wofür das Geld ausgegeben wird
+GEWINN = 0.2                                                    # 5 von 25 % Zuschlag sind Gewinn, der Rest Gemeinkosten [R]
+MARKT = 0.25                                                    # Marktübliche Stundensätze fürs Fräsen enthalten beides schon. Nach Abzug bleiben mit 3 Achsen 68 €/h: 49,50 € Lohn [L] und 18,50 € Maschine, nah an den 21,84 € aus [Y]
+AUFTEILUNG = {                                                  # Posten, die die Quelle nur als Betrag je Teil nennt: wie viel davon Material, Maschine, Lohn und Zukauf ist [A]
+    "Putzen und Strahlen": (0, 0.3, 0.7, 0), "Wärmebehandlung": (0, 0, 0, 1), "Kerne": (0.3, 0.3, 0.4, 0), "Sandkerne": (0.3, 0.3, 0.4, 0), "Formanlage rüsten": (0, 0.35, 0.65, 0), "Abgraten und Trowalisieren": (0, 0.5, 0.5, 0),
+    "Keramikschale": (0.5, 0.2, 0.3, 0), "Schmelzen, Gießen, Ausschlagen": (0, 0.5, 0.5, 0), "Wachsmodell spritzen und Traube bauen": (0.15, 0.35, 0.5, 0), "Gedrucktes Modell": (0, 0, 0, 1), "Abtrennen und Verputzen": (0, 0.25, 0.75, 0),
+    "Strahlen und Prüfen": (0, 0.4, 0.6, 0), "Vorbereiten, Abtrennen, Stützen entfernen": (0, 0.3, 0.7, 0), "Belichten": (0, 1, 0, 0), "Beschichten": (0, 1, 0, 0), "Sintern": (0, 1, 0, 0), "Drucken": (0, 1, 0, 0)}
 
 
 # --- Was am Teil Geld kostet -----------------------------------------------------------------------------------------------------------
@@ -160,21 +171,8 @@ def merkmale(tri, aufgabe, zug=None, zellen=84):
         if rest.sum() <= 0.003 * voll:
             break
     return dict(V=V, A=A, kasten=(hi - lo).tolist(), dick=2 * float(max(0.0, -roh.min())), achsen=achsen, achse=reihe[0], rest3=float(rest.sum()) / voll, seiten=2 * len(seiten),
-                rest5=float(fuenf.sum()) / voll, geschaetzt=False, **_anschluesse(aufgabe, Q, tri))
+                rest5=float(fuenf.sum()) / voll, **_anschluesse(aufgabe, Q, tri))
 
-
-def vorab(tri, aufgabe, anteil):
-    """Dieselben Merkmale, geschätzt aus dem Bauraum und dem Anteil, der davon übrig bleibt. Die Form passt dann zu jedem Verfahren, denn Myzel legt sie darauf aus."""
-    tri = np.asarray(tri, float)
-    kreuz = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    V = float(anteil) * abs(float(np.einsum("ij,ij->", tri[:, 0], kreuz)) / 6)
-    k = np.ptp(tri.reshape(-1, 3), axis=0)
-    A = 9.5 * V**(2 / 3)                                        # so viel Oberfläche haben fertige Teile von Myzel im Mittel
-    achsen = [dict(hinterschnitt=0.0, kerne=0, flaeche=0.45 * float(np.prod(k) / k[i]) / 100, tief=float(k[i])) for i in range(3)]
-    return dict(V=V, A=A, kasten=k.tolist(), dick=6 * V / A, achsen=achsen, achse=int(k.argmin()), rest3=0.0, seiten=2, rest5=0.0, geschaetzt=True, **_anschluesse(aufgabe, np.eye(3)))
-
-
-# --- Rechnen ---------------------------------------------------------------------------------------------------------------------------
 
 def de(x, n=2):
     s = f"{x:,.{n}f}".translate({44: ".", 46: ","})
@@ -184,6 +182,8 @@ def de(x, n=2):
 def _zeit(m):
     return f"{de(m / 60, 1)} h" if m >= 90 else f"{de(m, 0 if m >= 10 else 1)} min"
 
+
+# --- Rechnen ---------------------------------------------------------------------------------------------------------------------------
 
 class Rechnung:
     """Ein Verfahren bei einer Stückzahl. w wählt aus jedem Tripel: 0 von, 1 üblich, 2 bis."""
@@ -198,6 +198,7 @@ class Rechnung:
         self.K = float(np.clip((F["A"] / F["V"]**(2 / 3) - 6) / 10, 0, 1))      # 0 Klotz, 1 verzweigtes Geflecht
         self.t = float(np.clip(0.5 * self.K + 0.5 * np.log(max(F["kasten"]) / 60) / np.log(1000 / 60), 0, 1))      # Größe und Verästelung zusammen: wo in der Preisspanne ein Werkzeug liegt [A]
         self.posten, self.nein, self.hinweis, self.weg = [], [], [], ""
+        self.auf = []                                           # Zuschläge: (Kostenart, Gemeinkosten, Gewinn)
 
     def __call__(self, tripel):
         return tripel[self.w]
@@ -205,13 +206,28 @@ class Rechnung:
     def satz(self, k):
         return float(self.eigen.get("stunde") or self(H[k]))
 
-    def dazu(self, art, name, betrag, text=""):
+    def arbeit(self, stunden, satz, markt=False):
+        """Woraus sich Stunden mal Satz zusammensetzen: ein Bediener, der Rest ist die Maschine."""
+        satz = satz / (1 + MARKT) if markt else satz
+        lohn = min(self(H["hand"]), 0.75 * satz)                # ist der Satz klein, bedient einer mehrere Maschinen
+        return dict(teile=dict(Lohn=stunden * lohn, Maschine=stunden * (satz - lohn)), minuten=60 * stunden, markt=markt)
+
+    def dazu(self, art, name, betrag, text="", teile=None, minuten=None, markt=False):
+        """markt: Der Betrag enthält Gemeinkosten und Gewinn schon. Beides wird herausgezogen und unten wieder draufgelegt, die Summe bleibt."""
+        if markt:
+            netto = betrag / (1 + MARKT)
+            self.auf.append((art, (betrag - netto) * (1 - GEWINN), (betrag - netto) * GEWINN))
+            betrag = netto
+        if teile is None:
+            teile = dict(zip(HERKUNFT, AUFTEILUNG[name])) if name in AUFTEILUNG else {art if art in ("Material", "Werkzeug") else "Lohn": 1.0}
+        g = sum(teile.values()) or 1.0
+        teile = {k: betrag * v / g for k, v in teile.items() if v > 0}
         beleg = BELEGE.get(name, "A")
         if art == "Material":
             beleg = "X" if self.eigen_preis else "A" if "Schätzung" in (self.stoff.get("preisart") or "") else beleg
         elif art == "Werkzeug" and self.eigen.get("werkzeug"):
             beleg = "X"
-        self.posten.append(dict(art=art, name=name, betrag=float(betrag), text=text, beleg=beleg))
+        self.posten.append(dict(art=art, name=name, betrag=float(betrag), text=text, beleg=beleg, teile=teile, minuten=minuten))
 
     def summe(self):
         return sum(p["betrag"] for p in self.posten)
@@ -239,20 +255,32 @@ class Rechnung:
         self.dazu("Werkzeug", titel, eins * n / self.N, f"{'' if n == 1 else f'{n} x '}{de(eins, 0)} €, verteilt auf {de(self.N, 0)} Stück. {text}Hält rund {de(stand * fach, 0)} Teile.")
 
     def ausschuss(self, anteil):
-        s = sum(p["betrag"] for p in self.posten if p["art"] not in ("Werkzeug", "Rüsten"))
+        P = [p for p in self.posten if p["art"] not in ("Werkzeug", "Rüsten")]
         a = self(anteil)
-        self.dazu("Fertigung", "Ausschuss", s * a / (1 - a), f"{de(100 * a, 0)} % der Teile")
+        f = a / (1 - a)
+        self.dazu("Ausschuss", "Ausschuss", f * sum(p["betrag"] for p in P), f"{de(100 * a, 0)} % der Teile, samt Material und Arbeit bis dahin", {k: sum(p["teile"].get(k, 0) for p in P) for k in HERKUNFT})
+        self.auf += [("Ausschuss", f * g, f * w) for art, g, w in self.auf if art != "Rüsten"]
 
-    def zuschlag(self, satz=ZUSCHLAG):
-        s = sum(p["betrag"] for p in self.posten if p["art"] != "Werkzeug")
-        self.dazu("Fertigung", "Gemeinkosten und Gewinn", s * self(satz), f"{de(100 * self(satz), 0)} % auf alles außer dem Werkzeug")
+    def zuschlag(self, satz=ZUSCHLAG, posten=None):
+        s = self(satz) * sum(p["betrag"] for p in (posten or self.posten) if p["art"] != "Werkzeug")
+        self.auf.append(("", s * (1 - GEWINN), s * GEWINN))
+
+    def abschluss(self):
+        """Gemeinkosten und Gewinn unter die Herstellkosten schreiben."""
+        hk = sum(p["betrag"] for p in self.posten if p["art"] != "Werkzeug") or 1.0
+        g, w = (sum(q[i] for q in self.auf) for i in (1, 2))
+        self.dazu("Gemeinkosten", "Gemeinkosten", g, f"{de(100 * g / hk, 0)} % auf die Herstellkosten ohne Werkzeug: Verwaltung, Vertrieb, Einkauf, Lager", {})
+        if self.name not in ("sls", "fdm"):                     # dort steckt es im Vorbereiten
+            x = self((60, 120, 250))
+            self.dazu("Gemeinkosten", "Auftrag abwickeln", x / self.N, f"Angebot, Papiere, Versand: einmalig {de(x, 0)} €", {})      # [A]
+        self.dazu("Gewinn", "Gewinn", w, f"{de(100 * w / hk, 0)} % auf die Herstellkosten ohne Werkzeug", {})
 
     def waerme(self):
         """Wärmebehandlung nach Gewicht, wo der Werkstoffzustand sie verlangt [D]."""
         name = self.stoff.get("name") or ""
         satz = (0.15, 0.25, 0.35) if self.g in ("alguss", "al", "mg") and not re.search(r" [FO]\b|H111", name) else (0.2, 0.3, 0.4) if self.g in ("stahlguss", "stahl", "titan", "rostfrei") and not re.match(r"S\d", name) else None
         if satz:
-            self.dazu("Nacharbeit", "Wärmebehandlung", self.m * self(satz) * LB, f"{de(self.m, 3)} kg zu {de(self(satz) * LB)} €/kg")
+            self.dazu("Nachbearbeitung", "Wärmebehandlung", self.m * self(satz) * LB, f"{de(self.m, 3)} kg zu {de(self(satz) * LB)} €/kg")
 
     def bearbeiten(self):
         """Anschlüsse am Rohteil fertig fräsen und bohren."""
@@ -264,13 +292,14 @@ class Rechnung:
         t = 2.0 * r + sum(0.6 + 2 * s["cm2"] / (3 * fein) for s in S)         # Bohren und Planen läuft dreimal so schnell wie Freiformschlichten, zwei Schnitte [A]
         ruest, p = (80 + 30 * (r - 1)) / 60, 2 * self(H["programm"]) + (self((500, 1200, 3000)) if self.N > 20 else 0)
         wb = self(H["werkbank"])
-        if 3 * t / 60 * wb + 0.5 * r * wb / self.los < t / 60 * satz + ruest * satz / self.los + p / self.N:      # Einzelstücke bohrt man ohne Programm auf der handbedienten Maschine [A]
-            self.dazu("Bearbeitung", "Anschlüsse bearbeiten", 3 * t / 60 * wb, f"{len(S)} {'Stelle' if len(S) == 1 else 'Stellen'} von Hand auf der Fräsmaschine, {_zeit(3 * t)} zu {de(wb, 0)} €/h")
-            self.dazu("Rüsten", "Maschine rüsten", 0.5 * r * wb / self.los, f"{_zeit(30 * r)} je Los")
+        if 1.25 * (3 * t / 60 * wb + 0.5 * r * wb / self.los) < t / 60 * satz + ruest * satz / self.los + p / self.N:      # Einzelstücke bohrt man ohne Programm auf der handbedienten Maschine [A]
+            self.dazu("Zerspanung", "Anschlüsse bearbeiten", 3 * t / 60 * wb, f"{len(S)} {'Stelle' if len(S) == 1 else 'Stellen'} von Hand auf der Fräsmaschine, {_zeit(3 * t)} zu {de(wb, 0)} €/h", **self.arbeit(3 * t / 60, wb))
+            self.dazu("Rüsten", "Maschine rüsten", 0.5 * r * wb / self.los, f"{_zeit(30 * r)} je Los", **self.arbeit(0.5 * r / self.los, wb))
+            self.zuschlag(posten=self.posten[-2:])
             return
-        self.dazu("Bearbeitung", "Anschlüsse bearbeiten", t / 60 * satz, f"{len(S)} {'Stelle' if len(S) == 1 else 'Stellen'} aus {r} {'Richtung' if r == 1 else 'Richtungen'}, {_zeit(t)} zu {de(satz, 0)} €/h")
-        self.dazu("Rüsten", "Maschine rüsten", ruest * satz / self.los, f"{_zeit(60 * ruest)} je Los")
-        self.dazu("Rüsten", "Programm und Vorrichtung" if self.N > 20 else "Programm", p / self.N, f"einmalig {de(p, 0)} €")
+        self.dazu("Zerspanung", "Anschlüsse bearbeiten", t / 60 * satz, f"{len(S)} {'Stelle' if len(S) == 1 else 'Stellen'} aus {r} {'Richtung' if r == 1 else 'Richtungen'}, {_zeit(t)} zu {de(satz / (1 + MARKT), 0)} €/h", **self.arbeit(t / 60, satz, True))
+        self.dazu("Rüsten", "Maschine rüsten", ruest * satz / self.los, f"{_zeit(60 * ruest)} je Los", **self.arbeit(ruest / self.los, satz, True))
+        self.dazu("Rüsten", "Programm und Vorrichtung" if self.N > 20 else "Programm", p / self.N, f"einmalig {de(p / (1 + MARKT), 0)} €", dict(Lohn=2 * self(H["programm"]), Werkzeug=p - 2 * self(H["programm"])), markt=True)
 
     # Verfahren. Jedes füllt self.posten, manche haben Varianten, dann gewinnt die günstigste -------------------------------------------
 
@@ -291,7 +320,7 @@ class Rechnung:
         rand = 50.0                                             # Sand um das Teil, mm [A]
         if variante == "druck":
             liter = (a + 2 * rand) * (b + 2 * rand) * (tief + 2 * rand) / 1e6
-            self.dazu("Fertigung", "Gedruckte Sandform", liter * self((6, 9, 15)) + 15 / 60 * self.satz("hand"), f"{de(liter, 1)} Liter zu {de(self((6, 9, 15)))} €, 15 min Zulegen und Gießen. Kein Modell nötig, Kerne sind mitgedruckt.")
+            self.dazu("Fertigung", "Gedruckte Sandform", liter * self((6, 9, 15)) + 15 / 60 * self.satz("hand"), f"{de(liter, 1)} Liter zu {de(self((6, 9, 15)))} €, 15 min Zulegen und Gießen. Kein Modell nötig, Kerne sind mitgedruckt.", dict(Zukauf=liter * self((6, 9, 15)), Lohn=15 / 60 * self.satz("hand")), 15)
             self.weg = "gedruckte Sandform"
         else:
             fach = max(1, int(600 * 500 / ((a + rand) * (b + rand)))) if variante == "maschine" else max(1, int(500 * 400 / ((a + rand) * (b + rand))))
@@ -299,11 +328,11 @@ class Rechnung:
             gross = max(1.0, (a + 2 * rand) * (b + 2 * rand) / 3e5)
             if variante == "maschine":
                 t = 4.4 * gross                                 # 13,6 Formen je Person und Stunde [D]
-                self.dazu("Fertigung", "Formen und Gießen", t / 60 * self.satz("formanlage") / fach, f"Formanlage, {_zeit(t)} je Kasten zu {de(self.satz('formanlage'), 0)} €/h, {fach} Teile je Kasten")
+                self.dazu("Fertigung", "Formen und Gießen", t / 60 * self.satz("formanlage") / fach, f"Formanlage, {_zeit(t)} je Kasten zu {de(self.satz('formanlage'), 0)} €/h, {fach} {'Teil' if fach == 1 else 'Teile'} je Kasten", **self.arbeit(t / 60 / fach, self.satz("formanlage")))
                 self.dazu("Rüsten", "Formanlage rüsten", self((150, 250, 500)) / self.los, f"{de(self((150, 250, 500)), 0)} € je Los")
             else:
                 t = self((12, 20, 35)) * gross
-                self.dazu("Fertigung", "Formen und Gießen", t / 60 * self.satz("hand") / fach, f"von Hand, {_zeit(t)} je Kasten zu {de(self.satz('hand'), 0)} €/h, {fach} Teile je Kasten")
+                self.dazu("Fertigung", "Formen und Gießen", t / 60 * self.satz("hand") / fach, f"von Hand, {_zeit(t)} je Kasten zu {de(self.satz('hand'), 0)} €/h, {fach} {'Teil' if fach == 1 else 'Teile'} je Kasten", dict(Lohn=1), t / fach)
             self.weg = "Maschinenformen" if variante == "maschine" else "Handformen"
             if kern:
                 self.dazu("Fertigung", "Kerne", kern * self((2, 6, 15)), f"{kern} {'Kern' if kern == 1 else 'Kerne'} zu {de(self((2, 6, 15)))} €")
@@ -312,7 +341,7 @@ class Rechnung:
             mehr = 1 + 0.25 * kern + 0.3 * (fach - 1)**0.7
             self.werkzeug(wahl[0], wahl[1], wahl[2], wahl[3], mehr, f"Mit {kern} {'Kernkasten' if kern == 1 else 'Kernkästen'}. " if kern else "", fach)
         putz = float(np.interp(self.m, [0.2, 1, 10, 45], [0.7, 1.3, 2.7, 8.5])) * self((0.6, 1.0, 2.0))      # [D]
-        self.dazu("Nacharbeit", "Putzen und Strahlen", putz, "Speiser abtrennen, Grat schleifen, strahlen")
+        self.dazu("Nachbearbeitung", "Putzen und Strahlen", putz, "Speiser abtrennen, Grat schleifen, strahlen")
 
     def sandguss(self, variante):
         self._formen(variante)
@@ -326,12 +355,12 @@ class Rechnung:
     def kokillenguss(self, variante=None):
         self._metall(0.6)
         t = 2 + 0.2 * self.F["dick"]                            # Schließen, Gießen, Ziehen, dazu die Erstarrung [A]
-        self.dazu("Fertigung", "Gießen", t / 60 * self.satz("kokille"), f"{_zeit(t)} je Abguss zu {de(self.satz('kokille'), 0)} €/h, dickste Stelle {de(self.F['dick'], 0)} mm")
+        self.dazu("Fertigung", "Gießen", t / 60 * self.satz("kokille"), f"{_zeit(t)} je Abguss zu {de(self.satz('kokille'), 0)} €/h, dickste Stelle {de(self.F['dick'], 0)} mm", **self.arbeit(t / 60, self.satz("kokille")))
         kern = self.zug["kerne"]
         if kern:
             self.dazu("Fertigung", "Sandkerne", kern * self((2, 6, 15)), f"{kern} Stück zu {de(self((2, 6, 15)))} €")
-        self.dazu("Rüsten", "Kokille einbauen und heizen", 3 * self.satz("kokille") / self.los, "3 h je Los")
-        self.dazu("Nacharbeit", "Putzen und Strahlen", float(np.interp(self.m, [0.2, 1, 10, 45], [0.6, 1.0, 2.2, 7.0])) * self((0.6, 1.0, 2.0)), "Anguss absägen, strahlen")
+        self.dazu("Rüsten", "Kokille einbauen und heizen", 3 * self.satz("kokille") / self.los, "3 h je Los", **self.arbeit(3 / self.los, self.satz("kokille")))
+        self.dazu("Nachbearbeitung", "Putzen und Strahlen", float(np.interp(self.m, [0.2, 1, 10, 45], [0.6, 1.0, 2.2, 7.0])) * self((0.6, 1.0, 2.0)), "Anguss absägen, strahlen")
         self.werkzeug("Kokille", 8900, 80000, 40000, 1 + 0.15 * kern)      # [B]
         self.waerme()
         self.ausschuss((0.03, 0.05, 0.08))
@@ -348,9 +377,9 @@ class Rechnung:
         self.dazu("Material", "Metall", self.m * p * (1 + 0.8 * 0.2), f"{de(self.m, 3)} kg zu {de(p)} €/kg, der Angießlauf wird wieder eingeschmolzen")
         takt = 38 + 0.47 * self.F["dick"] + 0.004 * max(0.0, self.zug["flaeche"] * fach - 100)      # s, Erstarrung 0,47 s je mm, Rest der Zyklus 38 s [D]
         satz = float(self.eigen.get("stunde") or np.interp(kN, [2000, 20000], [71, 134]) * self((0.8, 1.0, 1.3)))      # 80 bis 150 $/h [D]
-        self.dazu("Fertigung", "Gießen", takt / 3600 * satz / fach, f"{de(takt, 0)} s je Schuss zu {de(satz, 0)} €/h, Schließkraft rund {de(kN / 1000, 1)} MN{f', {fach} Teile je Schuss' if fach > 1 else ''}")
-        self.dazu("Rüsten", "Form einbauen", 3 * satz / self.los, "3 h je Los")
-        self.dazu("Nacharbeit", "Abgraten und Trowalisieren", self((0.2, 0.35, 0.8)), "Anguss abpressen, Kanten brechen")      # [D]
+        self.dazu("Fertigung", "Gießen", takt / 3600 * satz / fach, f"{de(takt, 0)} s je Schuss zu {de(satz, 0)} €/h, Schließkraft rund {de(kN / 1000, 1)} MN{f', {fach} Teile je Schuss' if fach > 1 else ''}", **self.arbeit(takt / 3600 / fach, satz))
+        self.dazu("Rüsten", "Form einbauen", 3 * satz / self.los, "3 h je Los", **self.arbeit(3 / self.los, satz))
+        self.dazu("Nachbearbeitung", "Abgraten und Trowalisieren", self((0.2, 0.35, 0.8)), "Anguss abpressen, Kanten brechen")      # [D]
         stand = 180000 if self.g == "mg" else 100000
         self.werkzeug("Druckgussform", 15000, 150000, stand, fach**0.7, f"{fach} Nester. " if fach > 1 else "", fach)      # [D] [I]
         self.waerme() if "T6" in (self.stoff.get("name") or "") else None
@@ -378,7 +407,7 @@ class Rechnung:
             cm3 = self.F["V"] / 1000
             self.dazu("Fertigung", "Gedrucktes Modell", 4 + cm3 * self((0.3, 0.5, 0.9)), f"{de(cm3, 0)} cm³ ausbrennbares Harz oder Wachs zu {de(self((0.3, 0.5, 0.9)))} €/cm³. Kein Werkzeug nötig.")
             self.weg = "gedruckte Modelle"
-        self.dazu("Nacharbeit", "Abtrennen und Verputzen", self((4, 6.2, 10)) * USD * max(0.5, self.m / 0.8)**0.35, "")
+        self.dazu("Nachbearbeitung", "Abtrennen und Verputzen", self((4, 6.2, 10)) * USD * max(0.5, self.m / 0.8)**0.35, "")
         self.waerme()
         self.ausschuss((0.05, 0.08, 0.15))
         self.zuschlag()
@@ -393,9 +422,9 @@ class Rechnung:
         self.dazu("Material", "Rohling", roh * p, f"{de(roh, 3)} kg zu {de(p)} €/kg, davon {de(100 * grat, 0)} % Grat und 3 % Zunder")
         tonnen = self.zug["flaeche"] * 1.3 * {"al": 4, "mg": 4, "cu": 5, "titan": 9}.get(self.g, 6.5)      # t je cm² samt Gratbahn [A]
         satz = float(self.eigen.get("stunde") or np.interp(tonnen, [300, 3000, 12000], [90, 214, 450]) * self((0.8, 1.0, 1.3)))      # 240 $/h bei 3000 t [D]
-        self.dazu("Fertigung", "Erwärmen und Schmieden", self((25, 35, 60)) / 3600 * satz + 0.12 * roh, f"{self((25, 35, 60))} s zu {de(satz, 0)} €/h, Presse mit rund {de(tonnen, 0)} t")
-        self.dazu("Rüsten", "Gesenk einbauen und heizen", 3 * satz / self.los, "3 h je Los")
-        self.dazu("Nacharbeit", "Strahlen und Prüfen", float(np.interp(self.m, [0.2, 1, 10, 45], [0.5, 0.9, 2.0, 6.0])) * self((0.6, 1.0, 2.0)), "Zunder abstrahlen, Risse prüfen")
+        self.dazu("Fertigung", "Erwärmen und Schmieden", self((25, 35, 60)) / 3600 * satz + 0.12 * roh, f"{self((25, 35, 60))} s zu {de(satz, 0)} €/h, Presse mit rund {de(tonnen, 0)} t", **self.arbeit(self((25, 35, 60)) / 3600, satz))
+        self.dazu("Rüsten", "Gesenk einbauen und heizen", 3 * satz / self.los, "3 h je Los", **self.arbeit(3 / self.los, satz))
+        self.dazu("Nachbearbeitung", "Strahlen und Prüfen", float(np.interp(self.m, [0.2, 1, 10, 45], [0.5, 0.9, 2.0, 6.0])) * self((0.6, 1.0, 2.0)), "Zunder abstrahlen, Risse prüfen")
         self.werkzeug("Gesenk mit Abgratwerkzeug", 5500, 53500, {"al": 60000, "mg": 60000, "cu": 40000, "titan": 5000, "rostfrei": 15000}.get(self.g, 30000))      # [E] [S] [D]
         self.waerme()
         self.ausschuss((0.02, 0.04, 0.08))
@@ -417,16 +446,16 @@ class Rechnung:
         fein = F["A"] / 100 / self(SCHLICHTEN.get(self.g, (6, 11, 18))[::-1]) * (0.85 if achsen == 5 else 1.0)
         stellen = sum(0.4 + 2 * s["cm2"] / (3 * self(SCHLICHTEN.get(self.g, (6, 11, 18))[::-1])) for s in F["stellen"])
         neben = 0.2 * (grob + fein + stellen) + 2.5 * seiten
-        self.dazu("Fertigung", "Schruppen", grob / 60 * satz, f"{de((block - F['V']) / 1000, 0)} cm³ Späne in {_zeit(grob)} zu {de(satz, 0)} €/h")
-        self.dazu("Fertigung", "Schlichten", fein / 60 * satz, f"{de(F['A'] / 100, 0)} cm² Freiform in {_zeit(fein)}")
+        self.dazu("Fertigung", "Schruppen", grob / 60 * satz, f"{de((block - F['V']) / 1000, 0)} cm³ Späne in {_zeit(grob)} zu {de(satz / (1 + MARKT), 0)} €/h", **self.arbeit(grob / 60, satz, True))
+        self.dazu("Fertigung", "Schlichten", fein / 60 * satz, f"{de(F['A'] / 100, 0)} cm² Freiform in {_zeit(fein)}", **self.arbeit(fein / 60, satz, True))
         if F["stellen"]:
-            self.dazu("Bearbeitung", "Bohrungen und Anlagen", stellen / 60 * satz, f"{len(F['stellen'])} Stellen in {_zeit(stellen)}")
-        self.dazu("Fertigung", "Spannen und Nebenzeit", neben / 60 * satz, f"{seiten} Aufspannungen, Werkzeugwechsel, {_zeit(neben)}")
-        self.dazu("Nacharbeit", "Entgraten und Prüfen", (3 + 4 * self.K) / 60 * self(H["hand"]), _zeit(3 + 4 * self.K))
+            self.dazu("Zerspanung", "Bohrungen und Anlagen", stellen / 60 * satz, f"{len(F['stellen'])} Stellen in {_zeit(stellen)}", **self.arbeit(stellen / 60, satz, True))
+        self.dazu("Fertigung", "Spannen und Nebenzeit", neben / 60 * satz, f"{seiten} Aufspannungen, Werkzeugwechsel, {_zeit(neben)}", **self.arbeit(neben / 60, satz, True))
+        self.dazu("Nachbearbeitung", "Entgraten und Prüfen", (3 + 4 * self.K) / 60 * self(H["hand"]), _zeit(3 + 4 * self.K), minuten=3 + 4 * self.K)
         ruest = 80 + 40 * (seiten - 1)
-        self.dazu("Rüsten", "Maschine rüsten", ruest / 60 * satz / self.los, f"{_zeit(ruest)} je Los")
+        self.dazu("Rüsten", "Maschine rüsten", ruest / 60 * satz / self.los, f"{_zeit(ruest)} je Los", **self.arbeit(ruest / 60 / self.los, satz, True))
         prog = (2 + 6 * self.K) * (1.3 if achsen == 5 else 1.0)      # 1 bis 8 h [R]
-        self.dazu("Rüsten", "Programmieren", prog * self(H["programm"]) / self.N, f"einmalig {de(prog, 1)} h zu {self(H['programm'])} €/h")
+        self.dazu("Rüsten", "Programmieren", prog * self(H["programm"]) / self.N, f"einmalig {de(prog, 1)} h zu {de(self(H['programm']) / (1 + MARKT), 0)} €/h", markt=True)
         self.ausschuss((0.01, 0.02, 0.05))
         rest = F["rest3"] if achsen == 3 else F["rest5"]
         if rest > 0.003:
@@ -460,10 +489,10 @@ class Rechnung:
         self.dazu("Material", "Pulver", V * rho * p * 1.05, f"{de(V * rho, 3)} kg mit {de(100 * stuetz, 0)} % Stützen zu {de(p, 0)} €/kg")
         satz = self.satz("lpbf")
         licht, wisch = V / (0.8 * rate) / 3600, hoch / schicht * zeit / 3600 / job
-        self.dazu("Fertigung", "Belichten", licht * satz, f"{de(licht, 1)} h zu {de(satz, 0)} €/h bei {de(0.8 * rate * 3.6, 0)} cm³/h")
-        self.dazu("Fertigung", "Beschichten", wisch * satz, f"{de(hoch / schicht, 0)} Schichten zu {zeit} s, {job} {'Teil teilt' if job == 1 else 'Teile teilen'} sich die Bauplatte")
+        self.dazu("Fertigung", "Belichten", licht * satz, f"{de(licht, 1)} h zu {de(satz, 0)} €/h bei {de(0.8 * rate * 3.6, 0)} cm³/h", minuten=60 * licht)
+        self.dazu("Fertigung", "Beschichten", wisch * satz, f"{de(hoch / schicht, 0)} Schichten zu {zeit} s, {job} {'Teil teilt' if job == 1 else 'Teile teilen'} sich die Bauplatte", minuten=60 * wisch)
         s = self.summe()
-        self.dazu("Nacharbeit", "Vorbereiten, Abtrennen, Stützen entfernen", s * 0.35 / 0.65, "35 % der Gesamtkosten, dazu gehören Spannungsarmglühen und Strahlen")
+        self.dazu("Nachbearbeitung", "Vorbereiten, Abtrennen, Stützen entfernen", s * 0.35 / 0.65, "35 % der Gesamtkosten, dazu gehören Spannungsarmglühen und Strahlen")
         self.zuschlag()
         self.bearbeiten()
         self._passt(fertigung.VERFAHREN["lpbf"])
@@ -476,8 +505,8 @@ class Rechnung:
         self.dazu("Material", "Pulver", self.m * p * faktor, f"{de(self.m, 3)} kg zu {de(p, 0)} €/kg, mal {de(faktor, 1)}, weil loses Pulver nur zum Teil wieder verwendbar ist")
         liter = F["V"] / 1e6 / dicht
         t = liter / 0.9                                         # 0,9 l Kammer je Stunde über alles: bis 3 l/h beim Bauen [P], dazu Heizen, Abkühlen und Leerlauf
-        self.dazu("Fertigung", "Sintern", t * self.satz("sls"), f"{de(liter, 1)} Liter Kammer in {de(t, 1)} h zu {de(self.satz('sls'), 0)} €/h")
-        self.dazu("Nacharbeit", "Auspacken und Strahlen", (4 + 4 * self.K) / 60 * self(H["hand"]), _zeit(4 + 4 * self.K))
+        self.dazu("Fertigung", "Sintern", t * self.satz("sls"), f"{de(liter, 1)} Liter Kammer in {de(t, 1)} h zu {de(self.satz('sls'), 0)} €/h", minuten=60 * t)
+        self.dazu("Nachbearbeitung", "Auspacken und Strahlen", (4 + 4 * self.K) / 60 * self(H["hand"]), _zeit(4 + 4 * self.K), minuten=4 + 4 * self.K)
         self.dazu("Rüsten", "Auftrag vorbereiten", 30 / 60 * self(H["hand"]) / self.los, "30 min je Los")
         self.ausschuss((0.02, 0.03, 0.06))
         self.zuschlag()
@@ -488,8 +517,8 @@ class Rechnung:
         p = self.preis("filament")
         self.dazu("Material", "Filament", V * float(self.stoff["rho"]) * p, f"{de(V * float(self.stoff['rho']), 3)} kg mit Stützen zu {de(p, 0)} €/kg")
         t = V / 1000 / self((35, 22, 14))                       # cm³/h [A]
-        self.dazu("Fertigung", "Drucken", t * self.satz("fdm"), f"{de(t, 1)} h zu {de(self.satz('fdm'), 1)} €/h")
-        self.dazu("Nacharbeit", "Stützen entfernen", (4 + 8 * self.K) / 60 * self(H["hand"]), _zeit(4 + 8 * self.K))
+        self.dazu("Fertigung", "Drucken", t * self.satz("fdm"), f"{de(t, 1)} h zu {de(self.satz('fdm'), 1)} €/h", minuten=60 * t)
+        self.dazu("Nachbearbeitung", "Stützen entfernen", (4 + 8 * self.K) / 60 * self(H["hand"]), _zeit(4 + 8 * self.K), minuten=4 + 8 * self.K)
         self.dazu("Rüsten", "Auftrag vorbereiten", 20 / 60 * self(H["hand"]) / self.los, "20 min je Los")
         self.ausschuss((0.03, 0.06, 0.12))
         self.zuschlag()
@@ -503,8 +532,7 @@ def _eine(name, F, werkstoff, menge, lose, eigen, w, variante):
     r = Rechnung(name, F, werkstoff, menge, lose, eigen, w)
     if getattr(r, name)(variante) is False:
         return None
-    if name not in ("sls", "fdm"):                              # dort steckt es im Vorbereiten
-        r.dazu("Rüsten", "Auftrag abwickeln", r((60, 120, 250)) / r.N, f"Angebot, Papiere, Versand: einmalig {de(r((60, 120, 250)), 0)} €")      # [A]
+    r.abschluss()
     return r
 
 
@@ -515,13 +543,13 @@ def rechne(name, F, werkstoff, menge, lose=1, eigen=None, spanne=True):
         werkstoff = {**werkstoff, "preis": uebliches(werkstoff)}
     if eigen.get("angebot"):                                    # ein echtes Angebot schlägt jede Schätzung
         x, wz = float(eigen["angebot"]), float(eigen.get("werkzeug") or 0)
-        P = [dict(art="Fertigung", name="Angebot", betrag=x, text="dein eingetragener Stückpreis", beleg="X")] + ([dict(art="Werkzeug", name="Werkzeug", betrag=wz / menge, text=f"{de(wz, 0)} €, verteilt auf {de(menge, 0)} Stück", beleg="X")] if wz else [])
+        P = [dict(art="Angebot", name="Angebot", betrag=x, text="dein eingetragener Stückpreis", beleg="X", teile={}, minuten=None)] + ([dict(art="Werkzeug", name="Werkzeug", betrag=wz / menge, text=f"{de(wz, 0)} €, verteilt auf {de(menge, 0)} Stück", beleg="X", teile={}, minuten=None)] if wz else [])
         s = x + wz / menge
-        return dict(verfahren=name, stueck=s, von=s, bis=s, gesamt=s * menge, einmalig=wz, posten=P, nein=[], hinweis=[], weg="Angebot")
+        return dict(verfahren=name, stueck=s, hk=None, von=s, bis=s, gesamt=s * menge, einmalig=wz, posten=P, nein=[], hinweis=[], weg="Angebot")
     alle = [q for v in VARIANTEN.get(name, (None,)) if not (eigen.get("werkzeug") and v in WERKZEUGFREI) and (q := (v, _eine(name, F, werkstoff, menge, lose, eigen, 1, v)))[1]]
     v, r = min(alle, key=lambda q: q[1].summe())
     s = r.summe()
-    aus = dict(verfahren=name, stueck=s, gesamt=s * menge, einmalig=menge * sum(p["betrag"] for p in r.posten if p["art"] == "Werkzeug"), posten=r.posten, nein=r.nein, hinweis=r.hinweis, weg=r.weg)
+    aus = dict(verfahren=name, stueck=s, hk=sum(p["betrag"] for p in r.posten if p["art"] in SCHRITTE), gesamt=s * menge, einmalig=menge * sum(p["betrag"] for p in r.posten if p["art"] == "Werkzeug"), posten=r.posten, nein=r.nein, hinweis=r.hinweis, weg=r.weg)
     if spanne:
         seite = []
         for w in (0, 2):
@@ -566,17 +594,20 @@ def vergleich(F, werkstoff, menge, lose=1, eigen=None, gewaehlt="frei"):
                 bereiche.append(dict(ab=q, verfahren=b))
     aus.sort(key=lambda r: (bool(r["nein"]), r["stueck"]))
     m = F["V"] * float(werkstoff["rho"])
-    return dict(menge=int(menge), lose=int(lose), mengen=MENGEN, verfahren=aus, bereiche=bereiche, masse=m, geschaetzt=F["geschaetzt"], preis=float(werkstoff["preis"]), arten=KOSTENARTEN, quellen={k: q for k, q in QUELLEN.items() if any(k in p["beleg"] for r in aus for p in r["posten"])})
+    return dict(menge=int(menge), lose=int(lose), mengen=MENGEN, verfahren=aus, bereiche=bereiche, masse=m, mass=dict(flaeche=F["A"] / 100, dick=F["dick"], kerne=F["achsen"][F["achse"]]["kerne"], stellen=len(F["stellen"]), richtungen=F["richtungen"]), preis=float(werkstoff["preis"]), schritte=SCHRITTE, zuschlaege=ZUSCHLAEGE, herkunft=HERKUNFT, quellen={k: q for k, q in QUELLEN.items() if any(k in p["beleg"] for r in aus for p in r["posten"])})
 
 
 def tabelle(v, werkstoff, titel):
     """Kostenblatt als CSV mit Strichpunkt, wie es ein deutsches Excel öffnet."""
     z = [["Kostenblatt", titel], ["Werkstoff", werkstoff.get("name", "")], ["Materialpreis in €/kg", de(v["preis"])], ["Masse in kg", de(v["masse"], 4)], ["Stückzahl", str(v["menge"])], ["Lose", str(v["lose"])], [],
-         ["Verfahren", "Kostenart", "Posten", "€ je Stück", "Wie gerechnet", "Beleg"]]
+         ["Verfahren", "Kostenart", "Posten", "€ je Stück", *[f"davon {k}" for k in HERKUNFT], "Minuten", "Wie gerechnet", "Beleg"]]
     for r in v["verfahren"]:
-        for p in r["posten"]:
-            z.append([r["titel"], p["art"], p["name"], de(p["betrag"], 3), p["text"], ", ".join(p["beleg"])])
-        z.append([r["titel"], "Summe", " ".join(r["nein"]) or r["weg"], de(r["stueck"]), f"Spanne {de(r['von'])} bis {de(r['bis'])} €, Auftrag {de(r['gesamt'], 0)} €", f"{de(100 * r['belegt'], 0)} % belegt"])
+        zeile = lambda p: [r["titel"], p["art"], p["name"], de(p["betrag"], 3), *[de(p["teile"][k], 3) if p["teile"].get(k) else "" for k in HERKUNFT], de(p["minuten"], 1) if p["minuten"] else "", p["text"], ", ".join(p["beleg"])]  # noqa: E731
+        z += [zeile(p) for k in SCHRITTE for p in r["posten"] if p["art"] == k]
+        if r["hk"] is not None:
+            z.append([r["titel"], "Herstellkosten", "", de(r["hk"], 3), *[de(sum(p["teile"].get(k, 0) for p in r["posten"]), 3) for k in HERKUNFT], "", "", ""])
+        z += [zeile(p) for k in ZUSCHLAEGE for p in r["posten"] if p["art"] == k]
+        z.append([r["titel"], "Preis", " ".join(r["nein"]) or r["weg"], de(r["stueck"]), *[""] * (len(HERKUNFT) + 1), f"Spanne {de(r['von'])} bis {de(r['bis'])} €, Auftrag {de(r['gesamt'], 0)} €", f"{de(100 * r['belegt'], 0)} % belegt"])
         z.append([])
     z.append(["Stückzahl", *[r["titel"] for r in v["verfahren"]]])
     z += [[str(q), *[de(r["kurve"][i]) for r in v["verfahren"]]] for i, q in enumerate(v["mengen"])]

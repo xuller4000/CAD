@@ -90,8 +90,8 @@ def _pruefe(args):
         assert r["zustand"] == "fertig" and bilder > 3, (r["zustand"], bilder)
         e = hol("ergebnis")["ergebnis"]
         k = hol("kosten", {**p, "kosten": dict(menge=500, lose=1)})
-        assert not k["geschaetzt"] and len(k["verfahren"]) > 2 and abs(k["masse"] / e["masse"] - 1) < 0.02 and all(r["von"] < r["stueck"] < r["bis"] for r in k["verfahren"]), k["masse"]
-        assert "Sandguss;Material" in hol("datei?name=kostenblatt.csv", roh=True).decode("utf-8-sig")
+        assert len(k["verfahren"]) > 2 and abs(k["masse"] / e["masse"] - 1) < 0.02 and all(r["von"] < r["stueck"] < r["bis"] for r in k["verfahren"]) and all(abs(sum(sum(p["teile"].values()) for p in r["posten"]) / r["hk"] - 1) < 1e-6 for r in k["verfahren"]), k["masse"]
+        assert "Sandguss;Herstellkosten" in hol("datei?name=kostenblatt.csv", roh=True).decode("utf-8-sig")
         sag(f"Kosten für {len(k['verfahren'])} Verfahren gerechnet, {k['verfahren'][0]['titel']} {k['verfahren'][0]['stueck']:.2f} € je Stück")
         endungen = {Path(q["name"]).suffix for q in e["dateien"]}
         assert endungen == {".step", ".stl", ".inp", ".html"}, endungen

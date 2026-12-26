@@ -292,7 +292,7 @@ const SEITEN = {
     const preis = q => { const p = K.preisFuer(q.key); return p && el('b' + (p.nein.length ? '.fraglich' : ''), null, euro(p.stueck)); }, zeigt = K.d && V.some(q => K.preisFuer(q.key));
     const da = V.filter(passt), rest = V.filter(q => !passt(q)), zug = f.zug ?? 'auto', eigen = Array.isArray(zug), zahlen = [['wand', 'Mindestwand', 'mm'], ['schraege', 'Formschräge', '°'], ['radius', 'Mindestradius', 'mm']].filter(([k]) => W[k] != null);
     return [kopf('Fertigung', 'Myzel hält Mindestwand, Radien und Formschrägen des Verfahrens von selbst ein.'),
-      el('div.gruppe', null, da.map(reihe)), zeigt && el('p.klein', null, `Preis je Stück bei ${zahl(K.d.menge, 0)} Stück${K.d.geschaetzt ? ', grob geschätzt' : ''}`),
+      el('div.gruppe', null, da.map(reihe)), zeigt && el('p.klein', null, `Preis je Stück bei ${zahl(K.d.menge, 0)} Stück`),
       rest.length > 0 && klapp('rest', 'Für diesen Werkstoff unüblich', rest.includes(v), el('div.gruppe', null, rest.map(reihe))),
       v.zug && [teil(v.key == 'fraesen3' ? 'Werkzeugachse' : 'Entformungsrichtung', ['Auto:', 'Myzel nimmt die Richtung, in der am wenigsten aufgefüllt werden muss.'], v.key != 'fraesen3' && ['X, Y, Z:', 'Die beiden Formhälften öffnen sich längs dieser Achse.']), wahlfeld([['auto', 'Auto'], ['x', 'X'], ['y', 'Y'], ['z', 'Z'], ['eigen', 'Eigene']], eigen ? 'eigen' : zug, k => { f.zug = k == 'eigen' ? [0, 0, 1] : k; geaendert(true); }, 'Entformungsrichtung'),
         eigen && vektor(zug, ['X', 'Y', 'Z'], { name: 'Richtung', neu: true })],
@@ -475,7 +475,7 @@ function stand(k) {
 function schritteMalen() {
   const N = $('#schritte');
   if (!N.children.length) N.append(el('i.daumen'), ...SCHRITTE.map(([k, t]) => el('button', { role: 'tab', id: 'tab-' + k, onclick: () => geh(k) }, el('span', null, el('b', null, t), el('small')))));
-  for (const [k] of SCHRITTE) { const b = $('#tab-' + k), s = b.querySelector('small'), t = stand(k); b.setAttribute('aria-selected', String(k == S.schritt)); b.disabled = k == 'ergebnis' && !S.ergebnis; if (s.textContent != t) s.textContent = t; b.title = t; s.classList.toggle('offen', fehler(k).length > 0 || (k == 'ergebnis' && !!S.ergebnis && (S.ergebnis.veraltet || !S.ergebnis.bestanden))); }
+  for (const [k] of SCHRITTE) { const b = $('#tab-' + k), s = b.querySelector('small'), t = stand(k); b.setAttribute('aria-selected', String(k == S.schritt)); b.disabled = ['ergebnis', 'kosten'].includes(k) && !S.ergebnis; if (s.textContent != t) s.textContent = t; b.title = t; s.classList.toggle('offen', fehler(k).length > 0 || (k == 'ergebnis' && !!S.ergebnis && (S.ergebnis.veraltet || !S.ergebnis.bestanden))); }
   daumen();
   const L = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name; $('#los').textContent = L ? `Rechnet, ${stand('rechnen')}` : 'Berechnen'; $('#los').onclick = L ? () => geh('rechnen') : () => fehler().length ? (geh(fehler()[0].schritt), melde(fehler()[0].text)) : geh('rechnen');
 }
@@ -535,7 +535,7 @@ const laden = sicher(async f => { if (!f) return; if (/\.json$/i.test(f.name)) r
 (async () => {
   A = new Ansicht($('#bild'), $('#schilder'), fehlt => { $('#ohnebild').hidden = !fehlt; });
   B = new Aufbau($('#aufbau'), A, nr => hol(`bild?nr=${nr}`), () => 0);
-  K = new Kosten({ S, hol, melde, feld, klapp, geaendert, bald, speichern, tipp, sicher, sichern, schritte: schritteMalen, verweis: n => `/api/datei?name=${n}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}` });
+  K = new Kosten({ S, hol, melde, feld, klapp, wahlfeld, geaendert, bald, speichern, tipp, sicher, sichern, schritte: schritteMalen, verweis: n => `/api/datei?name=${n}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}` });
   W = new Stoffe({ S, hol, melde, dialog, tipp, sicher, verweis: a => `/api/${a}?t=${encodeURIComponent(schluessel)}`, nimm: (v, dicke) => { uebernimm(auf().werkstoff, v, dicke); geaendert(true); }, nach: () => { if (S.P) { bald(); K.frisch(); } } });
   addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !W.k.open && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
   A.klick = (i, wo) => {
