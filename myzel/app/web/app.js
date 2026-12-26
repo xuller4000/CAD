@@ -407,7 +407,7 @@ async function horch(L) {
 }
 async function fertig(L) {
   if (S.name != L.projekt) return melde(L.zustand == 'fertig' ? `${L.projekt}: Rechnung fertig.` : `${L.projekt}: ${L.fehler || 'abgebrochen'}`);
-  const e = (await hol('ergebnis', undefined, L.projekt)).ergebnis; if (S.name != L.projekt) return; S.ergebnis = e;
+  const e = (await hol('ergebnis', undefined, L.projekt)).ergebnis; if (S.name != L.projekt) return; S.ergebnis = e; K.frisch();
   if (L.zustand == 'fertig') { await ergebnisLaden(); if (S.name == L.projekt) geh('ergebnis'); return; }
   B.leere(); A.setze('form', null); geh('rechnen'); if (L.zustand == 'fehler') melde(L.fehler); if (e) { await ergebnisLaden(); await verlaufLaden(); }
 }
