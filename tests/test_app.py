@@ -828,3 +828,34 @@ def test_zielgewicht_im_projekt(tmp_path, monkeypatch):
         W.speichere(p, n)
         with pytest.raises(ValueError, match="Zielgewicht"):
             W.rechnen()
+
+
+def test_fkm_bericht_holen(dienst, monkeypatch):
+    """Der Bericht entsteht beim Holen als PDF mit dem Namen des Projekts; was nicht geht, kommt als ganzer Satz zurück."""
+    W = dienst.server.werkstatt
+    name, _ = _mit_ergebnis(W)
+
+    def schreibe(ordner, ziel, titel):
+        assert ordner == W.pfad(name) / "ergebnis" and titel == name
+        ziel.write_bytes(b"%PDF-1.4 probe")
+        return ziel
+    monkeypatch.setattr(server.fkmbericht, "schreibe", schreibe)
+    assert dienst("api/datei?name=fkm.pdf", projekt=name) == (200, b"%PDF-1.4 probe")
+    assert W.datei("fkm.pdf", name)[1] == name + " FKM-Nachweis.pdf"
+
+    def geht_nicht(*_):
+        raise ValueError("Für Titan gibt es keinen FKM-Bericht.")
+    monkeypatch.setattr(server.fkmbericht, "schreibe", geht_nicht)
+    c, a = dienst("api/datei?name=fkm.pdf", projekt=name)
+    assert c == 400 and json.loads(a)["fehler"] == "Für Titan gibt es keinen FKM-Bericht."
+
+
+def test_bauraum_nach_dem_umbenennen(tmp_path):
+    """Die Aufgabe im Ergebnis nennt den Bauraum mit vollem Pfad. Zieht das Projekt um, liegt er im Projektordner."""
+    alt, neu = tmp_path / "alt", tmp_path / "neu"
+    (alt / "ergebnis").mkdir(parents=True)
+    shutil.copy(ORDNER / KRAGARM["bauraum"], alt / "raum.stl")
+    (alt / "ergebnis" / "aufgabe_norm.json").write_text(json.dumps({**KRAGARM, "bauraum": str(alt / "raum.stl")}))
+    vorher = Aufgabe(alt / "ergebnis" / "aufgabe_norm.json", 6.0).tri
+    alt.rename(neu)
+    assert np.array_equal(Aufgabe(neu / "ergebnis" / "aufgabe_norm.json", 6.0).tri, vorher)
