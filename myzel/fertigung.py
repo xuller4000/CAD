@@ -298,7 +298,13 @@ class Verfahren:
         voll = float((g < 0).sum())
         if not passt(self.name, auf.werkstoff):
             sag("Werkstoff", "passt nicht", "", False, f"{auf.werkstoff.get('name', 'Der Werkstoff')} ist für {self.titel} nicht üblich.")
-        d, wo = kleinste_wand(np.maximum(g, -loch), h, self.wand / m)
+        loecher = [a for a in auf.anschluesse if not a.flaeche]
+        ab = self.oeffnung or KERN_AB
+        quer = [a for a in loecher if self.zwang == "zug" and abs(a.a[self.achse]) < 0.99]
+        spanend = [a for a in loecher if self.zwang == "zug" and self.name != "fraesen3" and (2 * a.R * m < ab or a in quer)]
+        # Was nachträglich gebohrt wird, ist in der Form noch voll. Der Ring darum darf dünner werden als eine gegossene Wand
+        offen = [a for a in loecher if a not in spanend]
+        d, wo = kleinste_wand(np.maximum(g, -_bohrungen(auf, g.shape, o, h, offen)) if offen else g, h, self.wand / m)
         wand_gut = d >= 0.93 * self.wand / m
         sag("Kleinste Wand", ("über " if d >= self.wand / m else "") + de(min(d * m, self.wand)) + " mm", f"mindestens {de(self.wand)} mm", wand_gut,
             "" if wand_gut else "Dünner als für das Verfahren üblich, Stelle ist im Bild markiert.")
@@ -344,11 +350,8 @@ class Verfahren:
             teilung_ = dict(ort=auf.global_(q).tolist(), eben=bool(eben), sprung=0.0 if eben else sprung)
             if v.get("guss") or self.name == "schmieden":
                 sag("Teilungsebene", "eben" if eben else f"gekröpft, {de(sprung, 0)} mm Höhenunterschied", "", None, "")
-        loecher = [a for a in auf.anschluesse if not a.flaeche]
-        ab = self.oeffnung or KERN_AB
-        quer = [a for a in loecher if self.zwang == "zug" and abs(a.a[self.achse]) < 0.99]
         if self.zwang == "zug" and self.name != "fraesen3":
-            klein = [a.name for a in loecher if 2 * a.R * m < ab or a in quer]
+            klein = [a.name for a in spanend]
             if klein:
                 sag("Bohrungen", f"{len(klein)} von {len(loecher)} spanend", "", None, f"Voll gegossen und danach gebohrt: {', '.join(klein)}." if v.get("guss") else f"Nachträglich gebohrt: {', '.join(klein)}.")
         elif quer:

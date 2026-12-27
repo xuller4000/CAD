@@ -296,3 +296,23 @@ def test_enge_luecken_im_dichtefeld():
     x[17:27, 5:25] = 0
     y = F._enges_zu(x, np.arange(x.size).reshape(x.shape), 2, 2.5)[0]
     assert (y[10:13] == 1).all() and (y[19:25, 8:22] == 0).all()
+
+
+def test_wand_neben_gebohrtem_loch_zaehlt_nicht_als_gusswand(tmp_path):
+    """Kleine Löcher werden voll gegossen und danach gebohrt: Der dünne Ring darum ist in der Form noch massiv. Mitgegossene große Löcher zählen."""
+    from myzel.aufgabe import Aufgabe
+    netz = trimesh.creation.box((80, 60, 24))
+    netz.export(tmp_path / "b.stl")
+    def wand(radius):  # noqa: E306
+        lager = dict(name="A", typ="lager", mitte=[-20, 0, 0], achse=[0, 0, 1], radius=radius, laenge=24, wand=3)
+        d = dict(name="t", bauraum="b.stl", werkstoff=dict(name="Probe", gruppe="gjs", E=169000, nu=0.275, rho=7.1e-6, Rp=310, Rm=450, sigma_zul=233), fertigung=dict(verfahren="sandguss", zug="z", wand=6),
+                 lasten=[dict(name="F", punkt=[25, 0, 0], kraft=[0, 0, 100], an=["B"])], anschluesse=[lager, dict(name="B", typ="last", mitte=[28, 0, 0], achse=[0, 0, 1], radius=3, laenge=24, wand=3)])
+        (tmp_path / "a.json").write_text(json.dumps(d))
+        A = Aufgabe(tmp_path / "a.json", 1.0)
+        P = A.punkte()
+        ring = np.maximum(np.hypot(P[..., 0] + 20, P[..., 1]) - radius - 4, np.abs(P[..., 2]) - 12)
+        balken = np.maximum(np.abs(P - np.array([5, 0, 0])) - np.array([28 if radius < 9 else 20, 8, 12]), -99).max(-1)
+        feld = kern.abstand(np.minimum(ring, balken).astype(np.float32), 1.0)
+        return next(p for p in A.verfahren.pruefe(A, feld, A.g0, 1.0, feld, netz)["punkte"] if p["titel"] == "Kleinste Wand")
+    assert wand(5)["gut"], "Bohrung ⌀ 10 wird gebohrt"
+    assert not wand(11)["gut"], "Loch ⌀ 22 wird gegossen, der 4-mm-Ring ist zu dünn"

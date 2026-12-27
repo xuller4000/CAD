@@ -476,7 +476,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             beste = wert, g.copy(), i
         bestwert.append(-beste[0][1] if beste[0][0] else np.inf)
         if i == letzte and not beste[0][0] and letzte < 3 * P["runden"] - 1:
-            q = [e_["max"] for e_ in verlauf]                   # noch nicht am Ziel, aber es geht voran: weitermachen
+            q = [e_["max"] for e_ in verlauf[ab:]]              # noch nicht am Ziel, aber es geht voran: weitermachen. Vor dem Straken zählt nicht, das hob die Spitze
             if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze) and (min(q[-3:]) < 1.06 * grenze or moeglich()):
                 letzte += 3
         if i == letzte and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and (verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"] or sum(q["max"] <= grenze for q in verlauf[-4:]) in (1, 2)):
