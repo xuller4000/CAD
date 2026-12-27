@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -161,6 +162,7 @@ class Werkstatt:
         self.db = werkstoffe.Datenbank(self.ordner)
         self.offen, self.lauf, self.schloss = None, None, threading.RLock()
         self.netz, self.masse, self.kostenschloss = {}, {}, threading.Lock()
+        self.inp = set()                                        # schon geprüfte Rechendateien: (Pfad, Stand)
 
     def pfad(self, name=None):
         name = name or self.offen or ""
@@ -418,6 +420,15 @@ class Werkstatt:
         if not (o / "bauteil.json").is_file() or not (o / "ergebnisnetz.json").is_file():
             return None
         b = json.loads((o / "bauteil.json").read_text(encoding="utf-8"))
+        for q in o.glob("*.inp"):                               # Projekte aus früheren Versionen: rechnen sonst in PrePoMax nicht
+            if (marke := (str(q), q.stat().st_mtime_ns)) not in self.inp:
+                try:
+                    from ..nachweis import erneuere_inp
+                    if erneuere_inp(q):
+                        marke = str(q), q.stat().st_mtime_ns
+                except Exception:                               # ohne Umstellung bleibt die alte Datei, das Ergebnis muss trotzdem aufgehen
+                    traceback.print_exc()
+                self.inp.add(marke)
         b["dateien"] = [dict(name=q.name, groesse=q.stat().st_size) for q in sorted(o.iterdir()) if q.suffix in (".step", ".stl", ".inp", ".html") and q.is_file()]
         b["ordner"] = str(o)
         gerechnet, jetzt = (json.loads((o.parent / n).read_text(encoding="utf-8")) for n in ("aufgabe.json", "projekt.json"))

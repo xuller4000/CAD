@@ -82,6 +82,78 @@ def test_inp_bleibt_in_prepomax_ganz(tmp_path, fall):
         assert "SPOOLES" not in k[0]                            # sonst rechnet nur ein CalculiX mit SPOOLES
 
 
+def test_alte_inp_wird_erneuert(tmp_path):
+    f = tmp_path / "bauteil.inp"
+    f.write_text("""*HEADING
+Myzel-Nachweis, mm N t MPa
+*NODE, NSET=NALL
+1,0,0,0
+2,1,0,0
+*ELEMENT, TYPE=C3D10, ELSET=TEIL
+1,1,2,3,4,5,6,7,8,9,10
+*NODE, NSET=LL1
+11,0,0,0
+*EQUATION
+2
+12,1,1.,1,1,-1.
+*ELEMENT, TYPE=SPRING2, ELSET=FL11_5
+2,12,11
+*SPRING, ELSET=FL11_5
+1,1
+2.000000e+04
+*NODE, NSET=RL1
+13,0,0,0
+*NODE, NSET=DL1
+14,0,0,0
+*RIGID BODY, NSET=LL1, REF NODE=13, ROT NODE=14
+*NODE, NSET=RLAST
+15,0,0,0
+*NODE, NSET=DLAST
+16,0,0,0
+*RIGID BODY, NSET=BLAST, REF NODE=15, ROT NODE=16
+*MATERIAL, NAME=GJS
+*ELASTIC
+169000.0,0.275
+*SOLID SECTION, ELSET=TEIL, MATERIAL=GJS
+*BOUNDARY
+13,1,3
+14,2,3
+*STEP
+*STATIC, SOLVER=SPOOLES
+*CLOAD
+15,1,500
+16,2,70
+*NODE FILE
+U
+*END STEP
+""", encoding="utf-8")
+    assert nachweis.erneuere_inp(f)
+    t = f.read_text(encoding="utf-8")
+    assert not nachweis.erneuere_inp(f) and f.read_text(encoding="utf-8") == t and len(list(tmp_path.iterdir())) == 1
+    assert t.split("*SOLID SECTION, ELSET=TEIL, MATERIAL=GJS\n")[1] == """* EQUATION
+2
+12,1,1.,1,1,-1.
+ *ELEMENT, TYPE=SPRING2, ELSET=FL11_5
+2,12,11
+ *SPRING, ELSET=FL11_5
+1,1
+2.000000e+04
+ *RIGID BODY, NSET=LL1, REF NODE=13, ROT NODE=14
+ *RIGID BODY, NSET=BLAST, REF NODE=15, ROT NODE=16
+*STEP
+*STATIC
+*BOUNDARY
+RL1,1,3
+DL1,2,3
+*CLOAD
+RLAST,1,500
+DLAST,2,70
+*NODE FILE
+U
+*END STEP
+"""
+
+
 def test_vernetze_haelt_form_und_topologie():
     (f, o, s), *_ = lasche()
     V, F = flaeche.dreiecke(f, o, s)

@@ -356,6 +356,40 @@ def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
     return refs
 
 
+def erneuere_inp(pfad):
+    """Rechendateien bis Myzel 1.13.6 brachen nach dem Import in PrePoMax ab. Schreibt so eine Datei in die heutige Form um, Netz,
+    Federn und Lasten bleiben Zeichen für Zeichen gleich. Ergebnis: True, wenn etwas umgeschrieben wurde."""
+    pfad = Path(pfad)
+    t = pfad.read_text(encoding="utf-8")
+    schritt = t.find("\n*STEP")
+    if not t.startswith("*HEADING\nMyzel-Nachweis") or not 0 < t.find("\n*BOUNDARY\n") < schritt:
+        return False
+    netz, block, punkt = [], [], {}
+    karte = lambda x: [("*" + k).split("\n") for k in ("\n" + x).split("\n*")[1:]]      # noqa: E731
+    for k in karte(t[:schritt]):
+        art = k[0].split(",")[0]
+        if art == "*NODE" and len(k) == 2:                      # Bezugs- und Drehpunkte, je einer in einem eigenen Satz
+            punkt[k[1].split(",")[0]] = k[0].split("NSET=")[1]
+        if art == "*BOUNDARY":
+            rand = k
+        elif art in ("*EQUATION", "*SPRING", "*RIGID BODY", "*TRANSFORM") or "SPRING2" in k[0]:
+            block += [" " + k[0], *k[1:]]
+        else:
+            netz += k
+    benannt = lambda z: [",".join([punkt.get(q.split(",")[0], q.split(",")[0]), *q.split(",")[1:]]) for q in z]      # noqa: E731
+    aus = netz + ["* " + block[0][2:]] + block[1:]
+    for k in karte(t[schritt + 1:].rstrip("\n")):
+        if k[0] == "*CLOAD":
+            viele = len(k) > 7                                  # verteilte Last: ein Eintrag je Knoten
+            aus += rand[:1] + benannt(rand[1:]) + (["* CLOAD", *k[1:]] if viele else k[:1] + benannt(k[1:]))
+        else:
+            aus += [k[0].replace(", SOLVER=SPOOLES", ""), *k[1:]]
+    neu = pfad.with_suffix(".neu")
+    neu.write_text("\n".join(aus) + "\n", encoding="utf-8")
+    neu.replace(pfad)
+    return True
+
+
 def lies_frd(pfad, name, n):
     aus, an = [], False
     for l in open(pfad, encoding="ascii", errors="replace"):
