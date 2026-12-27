@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import __version__, ermuedung, fertigung, fkm, kosten, werkstoffe
+from .. import __version__, ermuedung, femdatei, fertigung, fkm, kosten, werkstoffe
 from . import projektdatei
 from .pruefung import pruefe
 
@@ -371,13 +371,19 @@ class Werkstatt:
         return aus
 
     def datei(self, name, projekt=None):
-        """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts. Das Kostenblatt entsteht erst beim Holen."""
+        """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts. Kostenblatt und Rechenmodelle (fem_<Programm>) entstehen erst beim Holen."""
         if name == "kostenblatt.csv":
             o = self.pfad(projekt)
             p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
             v, w = self.kosten(p, projekt)
             (o / name).write_text(kosten.tabelle(v, w, o.name), encoding="utf-8", newline="")
             return o / name, f"{o.name} Kosten.csv"
+        if name.startswith("fem_") and name[4:] in femdatei.ENDUNG:
+            o, titel = self.pfad(projekt), next(t for k, t, *_ in femdatei.PROGRAMME if k == name[4:])
+            with self.kostenschloss:
+                shutil.rmtree(o / "fem", ignore_errors=True)
+                f = femdatei.exportiere(o / "ergebnis", name[4:], o / "fem", o.name)
+            return f, f"{o.name} {titel}{f.suffix}"
         f = self.pfad(projekt) / "ergebnis" / Path(name).name
         if f.suffix not in (".step", ".stl", ".inp", ".html", ".json") or not f.is_file():
             raise FileNotFoundError("Datei nicht gefunden")
@@ -640,7 +646,8 @@ def mach_server(ordner=None, port=0):
                     l = W.lauf
                     return self._sende(200, dict(version=__version__, projekte=W.projekte(), werkstoffe=W.db.liste(), werkstoffmeldung=W.db.meldung, gruppen={k: g["titel"] for k, g in ermuedung.GRUPPEN.items()}, geschaetzt=sorted(ermuedung.AUSSERHALB),
                                                  wechsel={k: {q: g[q] for q in ("fw", "sw", "rm") if q in g} for k, g in ermuedung.GRUPPEN.items()}, guss=[k for k, g in ermuedung.GRUPPEN.items() if g["guss"]], fkm=list(fkm.WERTE),
-                                                 verfahren=[dict(key=k, titel=v["titel"], kurz=v["kurz"], zug=v.get("zwang") == "zug", gruppen=v.get("gruppen")) for k, v in fertigung.VERFAHREN.items()], loeser=direkt.art() or "SuperLU", ccx=bool(nachweis.finde_ccx()),
+                                                 verfahren=[dict(key=k, titel=v["titel"], kurz=v["kurz"], zug=v.get("zwang") == "zug", gruppen=v.get("gruppen")) for k, v in fertigung.VERFAHREN.items()], loeser=direkt.art() or "SuperLU",
+                                                 fem=[dict(key=k, titel=t, text=x, endung=e) for k, t, x, e in femdatei.PROGRAMME], ccx=bool(nachweis.finde_ccx()),
                                                  kerne=os.cpu_count(), ordner=str(W.ordner), rechnet=l.projekt if l and not l.ende else None, eigen=self.server.fenster is not None, mac=bool(getattr(self.server.fenster, "kopf", False)), menue=bool(getattr(self.server.fenster, "menue", None))))
                 if a == "dialog":
                     return self._sende(200, dialoge[q["nr"]].stand(20))

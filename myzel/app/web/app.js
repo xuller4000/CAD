@@ -321,13 +321,13 @@ const SEITEN = {
     const [w, u] = kilo(e.masse), voll = S.volumen * auf().werkstoff.rho, offen = ft?.punkte.filter(p => p.gut === false).length || 0;
     const rat = e.bestanden ? '' : e.voll ? `Selbst der volle Bauraum käme ${e.voll.stelle ? `bei ${e.voll.stelle} ` : ''}auf ${fk > 0 ? prozent(e.voll.max / e.grenze) : `${zahl(e.voll.max, 0)} von ${genau(e.grenze)} MPa`}. ${e.voll.haelt ? 'Dort ist fast kein Spielraum, sicher hält es erst mit' : 'Halten wird es nur mit'} mehr Platz an dieser Stelle, einer längeren oder größeren Bohrung, einem festeren Werkstoff oder weniger Last.` : e.stufe == 'entwurf' ? 'Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : e.stelle ? `Die Spitze sitzt an der Bohrung ${e.stelle}. Dort hilft eine längere oder dickere Bohrung mehr als zusätzliche Masse.` : 'Mehr Startmasse oder ein größerer Bauraum helfen.';
     const datei = (f, t, kl) => el(kl ? 'a.knopf' + kl : 'a.zeile.wahl', { href: `/api/datei?name=${encodeURIComponent(f.name)}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}${f.name.endsWith('.html') ? '&zeigen=1' : ''}`, ...(f.name.endsWith('.html') ? { target: '_blank' } : { download: '' }), onclick: e => { if (S.start.eigen) { e.preventDefault(); f.name.endsWith('.html') ? sicher(hol)('zeigen', { name: f.name }) : sichern(f.name); } } }, t);
-    const heisst = f => ({ step: f.name.includes('_rohteil') ? 'STEP als Rohteil' : 'STEP sichern', stl: 'STL für den Druck', html: '3D-Bericht', inp: f.name == 'bauteil.inp' ? 'INP für CalculiX' : `INP ${f.name.match(/_(\d+)\.inp/)?.[1] || ''}` })[f.name.split('.').pop()], haupt = e.dateien.find(f => f.name == 'bauteil.step');
+    const heisst = f => ({ step: f.name.includes('_rohteil') ? 'STEP als Rohteil' : 'STEP sichern', stl: 'STL für den Druck', html: '3D-Bericht' })[f.name.split('.').pop()], haupt = e.dateien.find(f => f.name == 'bauteil.step');
     return [e.veraltet && el('div.hinweis.fehler', { style: 'margin-top:0' }, el('span', null, 'Eingaben geändert. ', el('button.textknopf', { onclick: () => geh('rechnen') }, 'Neu berechnen'))),
       el('div.masse', null, el('strong', null, w, el('em', null, u)), !e.veraltet && voll > e.masse && el('p', null, `${zahl(100 * (1 - e.masse / voll), 0)} % leichter als der Bauraum`)),
       el('div.urteil' + (e.bestanden ? '' : '.nein'), null, zeichen(e.bestanden ? 'gut' : 'nein'), el('span', null, e.bestanden ? 'Hält' : 'Grenze überschritten', rat && el('small', null, rat))),
       el('div.gruppe', { style: 'margin-top:14px' }, last.map(l => el('div.stufe' + (l.x > 1 ? '.nein' : ''), null, el('div', null, el('span', null, l.t, l.s && el('small', null, l.s)), el('b', null, prozent(l.x))), el('div.balken', { style: `--w:${Math.min(100, 100 * l.x / 1.2).toFixed(1)}`, title: 'Der Strich ist die Grenze' }, el('i'))))),
       haupt && datei(haupt, 'STEP sichern', '.blau.breit.haupt'),
-      el('div.gruppe', null, e.dateien.filter(f => f !== haupt).map(f => datei(f, [el('span', null, heisst(f)), herunter()], '')), el('button.zeile.wahl', { onclick: sicher(() => hol('ordner', {})) }, el('span', null, 'Ordner öffnen'), pfeil())),
+      el('div.gruppe', null, e.dateien.filter(f => f !== haupt && !f.name.endsWith('.inp')).map(f => datei(f, [el('span', null, heisst(f)), herunter()], '')), e.dateien.some(f => f.name.endsWith('.inp')) && el('button.zeile.wahl', { onclick: femWaehlen }, el('span', null, 'Input für FEM-Programme'), pfeil()), el('button.zeile.wahl', { onclick: sicher(() => hol('ordner', {})) }, el('span', null, 'Ordner öffnen'), pfeil())),
       ft && klapp('fertigungspruefung', ['Fertigung', offen ? `${offen} offen` : 'erfüllt'], offen > 0, el('div.gruppe', null, ft.punkte.map(p => { const s = [p.soll && p.gut != null && `Vorgabe ${p.soll}.`, p.text].filter(Boolean); return el('div.zeile', null, zeichen(p.gut === false ? 'offen' : p.gut ? 'gut' : 'ohne'), el('span', { style: 'flex:1;min-width:0' }, p.gut === false ? [p.titel, el('small', null, s.join(' '))] : mit(p.titel, ...s)), el('b', null, p.wert)); })), offen > 0 && ft.marken.length > 0 && el('p.klein', null, '„Fertigung“ unter dem Bild zeigt die Stellen.')),
       e.ringe?.length > 0 && !e.veraltet && klapp('ringe', ['Noch leichter', `bis ${gewicht(e.ringe.reduce((s, r) => s + r.spart, 0))}`], false, el('div.gruppe', null, e.ringe.map(r => { const a = auf().anschluesse.find(a => a.name == r.name); return a && el('div.zeile', null, el('span', { style: 'flex:1;min-width:0' }, mit(`${r.name} kürzen`, `Der Ring wiegt ${gewicht(r.masse)} und trägt höchstens ${zahl(r.spannung, 0)} MPa. Kürzen geht nur, wenn dein Lager mit ${zahl(r.kurz, 0)} mm auskommt.`), el('small', null, `${zahl(r.laenge, 0)} auf ${zahl(r.kurz, 0)} mm, spart bis ${gewicht(r.spart)}`)), el('button.textknopf', { onclick: () => { const alt = a.laenge; a.laenge = r.kurz; geaendert(true); melde(`${r.name} ist jetzt ${zahl(r.kurz, 0)} mm lang. Zum Übernehmen neu berechnen.`, { text: 'Rückgängig', tu: () => { a.laenge = alt; geaendert(true); } }); } }, 'Kürzen')); }))),
       klapp('nachweis', 'Nachweis', false, el('div.gruppe', null, zeile('Höchste Spannung', el('b', null, `${genau(mises)} MPa`)), zeile('Verschiebung', el('b', null, `${fest(n.u, n.u < .1 ? 4 : 2)} mm`)), zeile(mit('99 % liegen unter', 'Spitzen an einzelnen Knoten zählen hier nicht mit.'), wert(n.p99)), e.nachweis.map(x => zeile(`Netz ${zahl(x.netz, 1)} mm`, wert(x.max))), e.feinnetz && zeile(mit('Netzkontrolle', `Viel feineres Netz mit ${zahl(e.feinnetz.netz, 1)} mm. Die Spitze ändert sich um ${zahl(100 * e.feinnetz.aenderung, 1)} %.`), wert(e.feinnetz.max)), e.gegenprobe && zeile(mit('CalculiX', 'Gegenprobe mit einem unabhängigen Programm.'), wert(e.gegenprobe.max)), e.flaeche?.kehle && zeile('Kleinster Kehlradius', el('b', null, `${zahl(e.flaeche.kehle, 1)} mm`)), zeile('Lagersitz', el('b', null, e.sitz == 'starr' ? 'starr' : 'elastisch')),
@@ -395,6 +395,14 @@ const frage = (titel, text, antworten) => new Promise(fertig => {
   const k = el('dialog.frage', { 'aria-label': titel }, el('h2', null, titel), el('p', null, text), antworten.map(([w, t, s], i) => el('button.knopf.breit' + (i ? '' : '.blau'), { onclick: () => zu(w) }, t, el('small', null, s))), el('button.textknopf', { onclick: () => zu(null) }, 'Abbrechen'));
   k.addEventListener('cancel', e => { e.preventDefault(); zu(null); }); document.body.append(k); k.showModal();
 });
+// Das fertige Rechenmodell mit Netz, Lagern und Lasten für ein anderes Programm
+function femWaehlen() {
+  const zu = () => { k.classList.add('geht'); setTimeout(() => { k.close(); k.remove(); }, 170); };
+  const nimm = async p => { zu(); const n = `fem_${p.key}`; if (S.start.eigen) return sichern(n); const r = await fetch(`/api/datei?name=${n}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}`); if (!r.ok) throw new Error((await r.json()).fehler);
+    const a = el('a', { href: URL.createObjectURL(await r.blob()), download: `${S.name} ${p.titel}${r.headers.get('Content-Disposition').includes('.zip') ? '.zip' : p.endung}` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4); };
+  const k = el('dialog.frage.fem', { 'aria-label': 'Input für FEM-Programme' }, el('h2', null, 'Input für FEM-Programme'), el('p', null, 'Netz, Werkstoff, Lager und Lasten in mm, N und MPa.'), el('div.gruppe', null, S.start.fem.map(p => el('button.zeile.wahl', { onclick: sicher(() => nimm(p)) }, el('span', null, p.titel, p.text && el('small', null, p.text)), herunter()))), el('button.textknopf', { onclick: zu }, 'Abbrechen'));
+  k.addEventListener('cancel', e => { e.preventDefault(); zu(); }); k.addEventListener('click', e => { if (e.target == k) zu(); }); document.body.append(k); k.showModal();
+}
 const starten = sicher(async () => {
   if (zugleich() && !S.P.nacheinander && !fehler().length) {
     const w = await frage('Wirken die Kräfte gleichzeitig?', `${auf().lasten.length} Lastfälle greifen an derselben Stelle an. Zusammen belasten sie das Teil stärker als jeder für sich.`, [['zugleich', 'Gleichzeitig', 'Ein Lastfall mit allen Kräften'], ['nacheinander', 'Nacheinander', 'Das Teil hält jede Kraft nur einzeln aus']]);
@@ -445,7 +453,7 @@ async function fertig(L) {
   B.leere(); A.setze('form', null); geh('rechnen'); if (L.zustand == 'fehler') melde(L.fehler); if (e) { await ergebnisLaden(); await verlaufLaden(); }
 }
 async function verlaufLaden() { const n = S.name, r = await hol('verlauf'); if (S.name == n && !B.liste.length) { B.dazu(r.bilder); szene(); } }
-async function ergebnisLaden() { A.setze('form', null); if (!S.ergebnis) return; const n = S.name, d = await hol('ergebnisnetz'); if (S.name != n || !S.ergebnis) return; A.smax = S.ergebnis.grenze; A.netz('spannung', d, { farbe: METALL }); const { s, k, ...o } = d; A.netz('form', o, { farbe: METALL }); S.zeig.spannung ??= true;
+async function ergebnisLaden() { A.setze('form', null); if (!S.ergebnis) return; const n = S.name, d = await hol('ergebnisnetz'); if (S.name != n || !S.ergebnis) return; S.skala = [0, 1]; A.netz('spannung', d, { farbe: METALL }); const { s, k, ...o } = d; A.netz('form', o, { farbe: METALL }); S.zeig.spannung ??= true;
   A.setze('knick', null); if (k) { const P = zerlege(d.p, Float32Array), K = zerlege(k, Float32Array), g = .06 * A.g; for (let i = 0; i < P.length; i++) P[i] += g * K[i]; A.netz('knick', { ...o, p: P }, { farbe: [.98, .55, .16] }); } }
 
 /* ---------- 3D ---------- */
@@ -482,8 +490,19 @@ function szene() {
   if (!fertigTeil) { const [lo, hi] = A.box, o = lo.map((x, k) => x - .06 * g); [0, 1, 2].forEach(k => { const e = [0, 0, 0]; e[k] = 1; A.koerper('achse' + k, [Ansicht.pfeil(o, o.map((x, i) => x + .11 * g * e[i]), .0028 * g)], ACHSFARBE[k]); schild.push({ p: o.map((x, i) => x + .135 * g * e[i]), text: 'XYZ'[k], art: 'achse' }); }); } else [0, 1, 2].forEach(k => A.setze('achse' + k, null));
   A.beschrifte(schild);
   A.waehlbar = in3 == 'anschluesse' || S.ziel ? S.P.bohrungen : [];
-  $('#skala').hidden = !(fertigTeil && !leiste && S.zeig.spannung && !knickt); if (fertigTeil) $('#skala').replaceChildren(el('i'), el('div', null, ...[1, .75, .5, .25, 0].map(q => el('span', null, S.ergebnis.nachweis.some(x => x.ermuedung || x.fkm) ? `${100 * q} %` : `${zahl(q * S.ergebnis.grenze, 0)}${q == 1 ? ' MPa' : ''}`))));
+  $('#skala').hidden = !(fertigTeil && !leiste && S.zeig.spannung && !knickt); if (fertigTeil) skala();
   blickMalen(leiste);
+}
+// Farbskala: die obere Hälfte ziehen verschiebt die obere Grenze, die untere Hälfte die untere. Doppelklick stellt sie zurück
+function skala() {
+  const E = S.ergebnis, k = $('#skala'), [u, o] = S.skala ||= [0, 1], anteil = E.nachweis.some(x => x.ermuedung || x.fkm), f = anteil ? 100 : E.grenze, st = (o - u) * f < 8 ? ((o - u) * f < .8 ? 2 : 1) : 0;
+  A.smin = u * E.grenze; A.smax = o * E.grenze; k.replaceChildren(el('i'), el('div', null, ...[1, .75, .5, .25, 0].map(q => el('span', null, `${zahl((u + q * (o - u)) * f, st)}${anteil ? ' %' : q == 1 ? ' MPa' : ''}`)))); A.neu();
+}
+function skalaZiehen() {
+  const k = $('#skala'); let z = null;
+  k.onpointerdown = e => { if (e.button) return; const r = k.getBoundingClientRect(); z = { y: e.clientY, h: r.height, oben: e.clientY < r.top + r.height / 2, von: [...S.skala] }; k.setPointerCapture(e.pointerId); e.preventDefault(); };
+  k.onpointermove = e => { if (!z || !S.ergebnis) return; const d = (e.clientY - z.y) / z.h, [u, o] = z.von; S.skala = z.oben ? [u, Math.min(10, u + Math.max(.01, (o - u) * Math.exp(-1.8 * d)))] : [Math.max(0, Math.min(o - .01, u - d * (o - u))), o]; skala(); };
+  k.onpointerup = k.onpointercancel = () => { z = null; }; k.ondblclick = () => { S.skala = [0, 1]; skala(); };
 }
 const einheit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
 let blickwas = '';
@@ -571,6 +590,7 @@ const ablegen = sicher(async unter => {
 });
 
 (async () => {
+  skalaZiehen();
   A = new Ansicht($('#bild'), $('#schilder'), fehlt => { $('#ohnebild').hidden = !fehlt; });
   B = new Aufbau($('#aufbau'), A, nr => hol(`bild?nr=${nr}`), () => 0);
   K = new Kosten({ S, hol, melde, feld, klapp, wahlfeld, geaendert, bald, speichern, tipp, sicher, sichern, schritte: schritteMalen, verweis: n => `/api/datei?name=${n}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}` });

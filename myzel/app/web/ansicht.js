@@ -8,11 +8,11 @@ layout(location=0) in vec3 a;layout(location=1) in vec3 q;layout(location=2) in 
 uniform mat3 R;uniform vec3 M;uniform vec4 z;uniform float tiefe,zurueck;out vec3 m;out float t;
 void main(){vec3 v=R*(a-(dot(q,q)>0.?normalize(q):q)*s*zurueck-M);m=R*q;t=s;gl_Position=vec4((v.xy+z.zw)*z.xy,-v.z*tiefe,1.);}`;
 const PIXEL = `#version 300 es
-precision highp float;in vec3 m;in float t;uniform vec4 c;uniform float smax,licht,wander,glut;out vec4 o;${FARBE}
+precision highp float;in vec3 m;in float t;uniform vec4 c;uniform float smin,smax,licht,wander,glut;out vec4 o;${FARBE}
 void main(){if(licht<.5){o=c;return;}
 vec3 n=normalize(m);if(!gl_FrontFacing)n=-n;
 float d=max(dot(n,normalize(vec3(.35,.55,.85))),0.),e=max(dot(n,normalize(vec3(-.8,-.1,.45))),0.),h=.5+.5*n.y,f=pow(1.-max(n.z,0.),3.);
-vec3 g=smax>0.?k(t/smax):c.rgb;if(wander>0.)g=mix(g,t>0.?vec3(.13,.74,.36):vec3(.98,.20,.30),glut*smoothstep(.03,.25,abs(t)/wander));o=vec4(g*(.30+.16*h+.52*d+.16*e)+vec3(.10)*f+vec3(.16)*pow(max(dot(n,normalize(vec3(.2,.35,1.))),0.),48.),c.a);}`;
+vec3 g=smax>0.?k((t-smin)/(smax-smin)):c.rgb;if(wander>0.)g=mix(g,t>0.?vec3(.13,.74,.36):vec3(.98,.20,.30),glut*smoothstep(.03,.25,abs(t)/wander));o=vec4(g*(.30+.16*h+.52*d+.16*e)+vec3(.10)*f+vec3(.16)*pow(max(dot(n,normalize(vec3(.2,.35,1.))),0.),48.),c.a);}`;
 
 // Drehmatrix (spaltenweise) und Quaternion
 function quat(R) {
@@ -71,7 +71,7 @@ function drehkoerper(p, a, profil, n = 48, s0 = 0, zug = null) {
 export class Ansicht {
   constructor(c, schilder, ohne = () => 0) {
     this.ohne = ohne; this.versuch = 0; this.schilder = schilder; this.teile = new Map(); this.R = [1, 0, 0, 0, 1, 0, 0, 0, 1]; this.M = [0, 0, 0]; this.g = 100; this.zoom = 1; this.s = [0, 0]; this.namen = []; this.waehlbar = [];
-    this.smax = 0; this.zurueck = 0; this.glut = 1; this.rand = { l: 0, r: 0, o: 0, u: 0 };
+    this.smin = this.smax = 0; this.zurueck = 0; this.glut = 1; this.rand = { l: 0, r: 0, o: 0, u: 0 };
     this.ruhig = matchMedia('(prefers-reduced-motion: reduce)'); this.fahrt = 0; this.waechter = new ResizeObserver(() => this.neu()); this.nimm(c);
     this.dreh(-.6, 0); this.dreh(0, -1.0);
   }
@@ -98,7 +98,7 @@ export class Ansicht {
     const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
     const p = this.p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, ECKE)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, PIXEL)); gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'Programm nicht gebunden');
-    this.U = Object.fromEntries(['R', 'M', 'z', 'tiefe', 'c', 'smax', 'licht', 'zurueck', 'wander', 'glut'].map(k => [k, gl.getUniformLocation(p, k)]));
+    this.U = Object.fromEntries(['R', 'M', 'z', 'tiefe', 'c', 'smin', 'smax', 'licht', 'zurueck', 'wander', 'glut'].map(k => [k, gl.getUniformLocation(p, k)]));
     return gl;
   }
   // teil: {P, Q, I?, S?, farbe, deckt, linien}
@@ -270,7 +270,7 @@ export class Ansicht {
     if (c.width != W || c.height != H) { c.width = W; c.height = H; }
     const m = this.masse(); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(this.p); gl.enable(gl.DEPTH_TEST);
     gl.uniformMatrix3fv(U.R, false, this.R); gl.uniform3fv(U.M, this.M); gl.uniform4f(U.z, m.x, m.y, m.ox, m.oy); gl.uniform1f(U.tiefe, 1 / (2.2 * this.g));
-    const male = t => { gl.uniform1f(U.zurueck, t.wander ? this.zurueck : 0); gl.uniform1f(U.wander, t.wander); gl.uniform1f(U.glut, this.glut); gl.uniform4f(U.c, ...t.farbe, t.deckt); gl.uniform1f(U.smax, t.spannung ? this.smax : 0); gl.uniform1f(U.licht, t.linien ? 0 : 1); gl.bindVertexArray(t.vao); const a = t.linien ? gl.LINES : gl.TRIANGLES; t.indiziert ? gl.drawElements(a, t.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(a, 0, t.n); };
+    const male = t => { gl.uniform1f(U.zurueck, t.wander ? this.zurueck : 0); gl.uniform1f(U.wander, t.wander); gl.uniform1f(U.glut, this.glut); gl.uniform4f(U.c, ...t.farbe, t.deckt); gl.uniform1f(U.smin, this.smin); gl.uniform1f(U.smax, t.spannung ? this.smax : 0); gl.uniform1f(U.licht, t.linien ? 0 : 1); gl.bindVertexArray(t.vao); const a = t.linien ? gl.LINES : gl.TRIANGLES; t.indiziert ? gl.drawElements(a, t.n, gl.UNSIGNED_INT, 0) : gl.drawArrays(a, 0, t.n); };
     const T = [...this.teile.values()].filter(t => t.sichtbar);
     gl.disable(gl.BLEND); gl.depthMask(true); T.filter(t => t.deckt >= 1).forEach(male);
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
