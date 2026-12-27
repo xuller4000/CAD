@@ -23,7 +23,8 @@ _N = np.c_[_L * (2 * _L - 1), np.stack([4 * _L[:, a] * _L[:, b] for a, b in ((0,
 
 
 def rechne(auf, g, loch, o, h, netz):
-    """FE-Rechnung an der Form g. arbeit: Formänderungsarbeit über alle Lastfälle, das Maß für den Umweg, den die Kräfte nehmen."""
+    """FE-Rechnung an der Form g. arbeit: Formänderungsarbeit über alle Lastfälle mal Volumen, das Maß für den
+    Umweg, den die Kräfte nehmen. Mit dem Volumen vergleicht es auch Formen, die ein wenig schwerer geworden sind."""
     f = flaeche.bohrfeld(auf.verfahren.boden(g, h), h)
     f = np.maximum(f, -umlage.fasen(auf, f, loch, o, h))
     X, T, satz, vol, _ = nachweis.volumennetz((f, o, h), netz, auf, melde=lambda *_: None)
@@ -35,7 +36,7 @@ def rechne(auf, g, loch, o, h, netz):
         w = (1 + nu) * ((s[:, :3]**2).sum(1) + 2 * (s[:, 3:]**2).sum(1)) - nu * s[:, :3].sum(1)**2
         arbeit += float((w[T].mean(1) * vol).sum() / (2 * E))
         S.append(s)
-    return SimpleNamespace(X=X, T=T, vol=vol, S=S, arbeit=arbeit)
+    return SimpleNamespace(X=X, T=T, vol=vol, S=S, arbeit=arbeit * float(vol.sum()))
 
 
 def achsen(g, h, duenn):
@@ -116,7 +117,9 @@ def ausrichten(auf, z, netz, runden=8, melde=print, merken=None, mass=0.5, hoech
         frei = np.maximum(frei, stirn)
     fest = np.maximum(fest, frei)
     voxel, zellen = umlage.augen(auf, g.shape, o, h, bau, loch), ((g < 0) & (loch > 0)).sum()
-    lose, zp = len(umlage.lose_augen(auf, g, o, h, bau, voxel, hals)[0]), V.teilung(g, h)
+    # Zwei Grenzen: Wer schon an einem schmalen Hals hängt, darf ihn nicht noch weiter verlieren
+    haelse = lambda g: [len(umlage.lose_augen(auf, g, o, h, bau, voxel, q * hals)[0]) for q in (1.0, 0.85)]  # noqa: E731
+    lose, zp = haelse(g), V.teilung(g, h)
     bei = lambda f, x: ndimage.map_coordinates(f, (x / h).T, order=1, mode="nearest")  # noqa: E731
     g = kern.abstand(np.asarray(g, np.float32), h)
     beste, verlauf = (np.inf, g), []
@@ -149,14 +152,17 @@ def ausrichten(auf, z, netz, runden=8, melde=print, merken=None, mass=0.5, hoech
         jetzt, dann = bei(frei, P) + r + 0.3, bei(frei, P + U) + r + 0.3                    # die Strebe bleibt mit ihrer ganzen Dicke im Bauraum
         U *= np.where((dann > 0) & (dann > jetzt), np.clip(-jetzt / np.maximum(dann - jetzt, 1e-6), 0, 1), 1)[:, None]
         U *= np.clip((bei(fest, P) - 1) / 10, 0, 1)[:, None]
-        neu = np.minimum(np.maximum(verschiebe(g, h, fest, P, U, duenn), frei), fest).astype(np.float32)
-        neu = np.maximum(haut.mindestdicke(kern.abstand(neu, h), h, V.dicke(dicke)), frei)
-        neu = np.minimum(neu, fest)                             # Pflichtmaterial überlebt auch das Entfernen haarfeiner Reste
-        if not V.frei:
-            neu = V.formen(neu, h, frei, fest, zp)
-        neu = kern.abstand(umlage._groesstes(neu), h)
-        neu = kern.abstand(umlage.auf_gewicht(neu, frei, loch, zellen), h)
-        if len(umlage.lose_augen(auf, neu, o, h, bau, voxel, hals)[0]) > lose:
+        for teil, stark in ((1.0, 1.0), (1.0, 1.45), (0.5, 1.45)):      # löst sich ein Auge, erst die dünnsten Streben stärken, dann den Schritt halbieren
+            neu = np.minimum(np.maximum(verschiebe(g, h, fest, P, teil * U, duenn), frei), fest).astype(np.float32)
+            neu = np.maximum(haut.mindestdicke(kern.abstand(neu, h), h, stark * V.dicke(dicke)), frei)
+            neu = np.minimum(neu, fest)                         # Pflichtmaterial überlebt auch das Entfernen haarfeiner Reste
+            if not V.frei:
+                neu = V.formen(neu, h, frei, fest, zp)
+            neu = kern.abstand(umlage._groesstes(neu), h)
+            neu = kern.abstand(umlage.auf_gewicht(neu, frei, loch, zellen), h)
+            if all(a <= b for a, b in zip(haelse(neu), lose)):
+                break
+        else:
             break
         g = neu
     if verlauf:
