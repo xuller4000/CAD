@@ -733,16 +733,19 @@ def kleinste_wand(g, h, bis):
 
 
 def stabanteil(g, h, wand):
-    """1 in Stäben, 0 in Wänden der Dicke wand: Im Umkreis eines Stabes ist rund fünfmal weniger Material als bei einer Wand."""
+    """1 in Stäben, 0 in Wänden. Ein Stab hat eine Mittellinie, eine Wand eine Mittelfläche: Gezählt wird, wie viel Mitte im Umkreis liegt.
+    Das hängt nicht an der Dicke, und auch ein Knoten, in dem mehrere Stäbe zusammenlaufen, bleibt ein Knoten aus Stäben."""
     from scipy.signal import fftconvolve
+    from .kern import nd
     R = 2.5 * wand
     x = np.arange(-int(R / h), int(R / h) + 1) * h
     k = (x[:, None, None]**2 + x[None, :, None]**2 + x[None, None, :]**2 <= R * R).astype(np.float32)
-    anteil = fftconvolve(np.clip(0.5 - g / h, 0, 1).astype(np.float32), k / k.sum(), mode="same")
-    # Am Rand einer Wand oder eines flachen Stabs fehlt die halbe Umgebung. Zählte er deshalb als Stab, bekäme die Kante mit jedem Aufruf
-    # neue Knubbel. Darum gilt für ein Glied überall, was in seiner Mitte gilt
-    anteil = ndimage.maximum_filter(np.where(g < 0, anteil, 0).astype(np.float32), 2 * int(np.ceil(1.5 * wand / h)) + 1)
-    return np.clip((0.17 - anteil) / 0.05, 0, 1).astype(np.float32)
+    mitte = (g < -0.35 * h) & (g <= nd.minimum_filter(g, 3) + 0.25 * h)
+    flaeche = fftconvolve(mitte.astype(np.float32), k, mode="same") * h * h / (np.pi * R * R)
+    # Am Rand einer Wand fehlt die halbe Umgebung. Zählte er deshalb als Stab, bekäme die Kante mit jedem Aufruf neue Knubbel.
+    # Darum gilt für ein Glied überall, was in seiner Mitte gilt
+    flaeche = ndimage.maximum_filter(np.where(mitte, flaeche, 0).astype(np.float32), 2 * int(np.ceil(1.5 * wand / h)) + 1)
+    return np.clip((0.4 - flaeche) / 0.15, 0, 1).astype(np.float32)
 
 
 def tiefe(g, h):

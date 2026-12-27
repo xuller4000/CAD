@@ -143,3 +143,22 @@ def test_flacher_stab_bekommt_keine_knubbel():
         flaeche.append(np.clip(0.5 - g / h, 0, 1)[20:70].sum((1, 2)))
     assert flaeche[-1].mean() < 1.01 * flaeche[0].mean()
     assert flaeche[-1].std() < 1.05 * flaeche[0].std()
+
+
+def test_knoten_aus_staeben_gilt_nicht_als_wand():
+    """Wo mehrere Stäbe zusammenlaufen, liegt viel Material beieinander. Die Arme müssen trotzdem bis in den Knoten die Stabdicke behalten,
+    sonst steht kurz davor ein Absatz."""
+    from scipy import ndimage
+
+    from myzel.fertigung import stabanteil
+    h = 1.0
+    x, y, z = np.meshgrid(np.arange(-45, 45) * h, np.arange(-45, 45) * h, np.arange(-14, 14) * h, indexing="ij")
+    arme = [np.hypot(x * np.sin(a) - y * np.cos(a), z) - 4 for a in np.radians((15, 75, 135))]
+    rand = np.maximum(np.abs(x), np.abs(y)) - 38
+    knoten = kern.abstand(np.maximum(np.min(arme, 0), rand).astype(np.float32), h)
+    wand = kern.abstand(np.maximum(np.maximum(np.abs(z) - 3, np.abs(y) - 11), rand).astype(np.float32), h)
+    assert stabanteil(knoten, h, 6.0)[knoten < 0].min() > 0.7 and stabanteil(wand, h, 6.0)[wand < 0].max() < 0.3
+    v = lastweg.wandstark(knoten, h, 3.0, 1.75)
+    a = np.radians(15)
+    dicke = [-2 * ndimage.map_coordinates(v, np.array([[r * np.cos(a) + 45], [r * np.sin(a) + 45], [14.0]]), order=1)[0] for r in range(12, 32, 2)]
+    assert min(dicke) > 9.0 and max(dicke) - min(dicke) < 1.5, dicke

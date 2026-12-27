@@ -101,13 +101,14 @@ def oberflaeche(auf, xf, h, wand, kehle, melde=print):
 
 def wandstark(g, h, wand, stab=1.5):
     """Mindestdicke 2 x wand, für Stäbe das 1,5-Fache: Eine Wand stützt sich in der Breite selbst, ein Stab gleicher Dicke knickt.
-    Unterschieden wird nach dem Materialanteil in der Umgebung, bei einem Stab ist er rund fünfmal kleiner als bei einer Wand."""
+    Der Übergang dazwischen läuft über rund eine Wanddicke, sonst steht dort ein Absatz."""
     g = kern.abstand(np.asarray(g, np.float32), h)
     v = haut.mindestdicke(g, h, wand)
-    w = stabanteil(v, h, 2 * wand)
+    w, da = stabanteil(v, h, 2 * wand), (v < 0).astype(np.float32)
+    w = nd.gaussian_filter(w * da, wand / h) / np.maximum(nd.gaussian_filter(da, wand / h), 1e-3)     # nur im Material gemittelt, die leere Umgebung zählt nicht
     dick = haut.mindestdicke(v, h, stab * wand)
     # Nach dem Überblenden stimmen die Abstände nicht mehr, und jedes Ausrunden danach würde kräftig auftragen
-    return kern.abstand(np.where(np.abs(v) < 4 * wand, v + nd.gaussian_filter(w, 1.0 / h) * (np.minimum(dick, v) - v), v).astype(np.float32), h)
+    return kern.abstand(np.where(np.abs(v) < 4 * wand, v + np.clip(w, 0, 1) * (np.minimum(dick, v) - v), v).astype(np.float32), h)
 
 
 def bauraum(auf, X):
