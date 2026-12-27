@@ -9,6 +9,7 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+from scipy import ndimage
 
 from . import direkt, fertigung, flaeche, haut, kern, knicken, nachweis
 from .aufgabe import kehl_min, weich_max
@@ -234,7 +235,6 @@ def duenne_waende(g, h, r):
 def wandkanten(g, h, r):
     """Oberfläche am freien Rand dünner Wände: Geradeaus nach innen läuft man dort die Wand entlang statt quer hindurch. Diese Kante darf
     zurückweichen, ohne dass die Wand dünner wird. Ein Stab hat keine, er ist in jede Richtung dünn. r: halbe Mindestwand."""
-    from scipy import ndimage
     aus = np.zeros(g.shape, bool)
     k = np.argwhere(np.abs(g) < h)
     if len(k):
@@ -339,7 +339,6 @@ def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15, halb=np.inf):
     Das Abtragen allein schafft das nicht, denn bis auf die Mindestwand geschrumpft gelten sie als dünne Wand und sind geschützt.
     halb: größte halbe Dicke, die noch als Nase gilt. Kalte Ecken eines dicken Klotzes trägt das Umlagern Schritt für Schritt ab.
     X, s: Knoten und ihre Spannung. Rückgabe: (Feld, abgenommenes Volumen in mm³)."""
-    from scipy import ndimage
     from scipy.spatial import cKDTree
     innen, warm = g < 0, np.zeros(g.shape, np.float32)
     k = np.argwhere(innen)
@@ -434,6 +433,11 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     def gestrakt(g, staerke, bis=9.0):
         """Wellen und ausgefranste Ränder aus der ganzen Fläche nehmen, die mittlere Dicke bleibt."""
         g = kern.abstand(g, h)
+        if V.v.get("taschen") and V.achse is not None:          # nur die Umrisse in der Ebene: Räumlich geglättet reißen Böden und Stufen auf
+            weite = np.full(3, 2.5 / h)
+            weite[V.achse] = 0
+            v = ndimage.gaussian_filter(g, weite)
+            return sauber(v + 0.95 * (v - ndimage.gaussian_filter(v, weite)))
         v, weg = haut.begradigen(g, o, h, duenn=1.6 * (P["dicke"] or V.dicke(1.6)), fest=fest)
         v = kern.abstand(np.minimum(np.maximum(v, frei), fest).astype(np.float32), h)
         if weg > 0.05 and ganz(v) and flaeche.euler(flaeche.dreiecke(v, o, h)[1]) == flaeche.euler(flaeche.dreiecke(g, o, h)[1]):     # nichts gerissen, nichts zusammengewachsen
