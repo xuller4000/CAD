@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import __version__, ermuedung, femdatei, fertigung, fkm, kosten, werkstoffe
+from .. import __version__, ermuedung, femdatei, fertigung, fkm, fkmbericht, kosten, werkstoffe
 from . import projektdatei
 from .pruefung import pruefe
 
@@ -164,7 +164,7 @@ class Werkstatt:
         self.ordner.mkdir(parents=True, exist_ok=True)
         self.db = werkstoffe.Datenbank(self.ordner)
         self.offen, self.lauf, self.schloss = None, None, threading.RLock()
-        self.netz, self.masse, self.kostenschloss = {}, {}, threading.Lock()
+        self.netz, self.masse, self.kostenschloss, self.berichtschloss = {}, {}, threading.Lock(), threading.Lock()
         self.inp = set()                                        # schon geprüfte Rechendateien: (Pfad, Stand)
 
     def pfad(self, name=None):
@@ -377,7 +377,7 @@ class Werkstatt:
         return aus
 
     def datei(self, name, projekt=None):
-        """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts. Kostenblatt und Rechenmodelle (fem_<Programm>) entstehen erst beim Holen."""
+        """(Pfad, Name zum Sichern) einer Ergebnisdatei des Projekts. Kostenblatt, Rechenmodelle (fem_<Programm>) und FKM-Bericht entstehen erst beim Holen."""
         if name == "kostenblatt.csv":
             o = self.pfad(projekt)
             p = json.loads((o / "projekt.json").read_text(encoding="utf-8"))
@@ -386,10 +386,14 @@ class Werkstatt:
             return o / name, f"{o.name} Kosten.csv"
         if name.startswith("fem_") and name[4:] in femdatei.ENDUNG:
             o, titel = self.pfad(projekt), next(t for k, t, *_ in femdatei.PROGRAMME if k == name[4:])
-            with self.kostenschloss:
+            with self.berichtschloss:
                 shutil.rmtree(o / "fem", ignore_errors=True)
                 f = femdatei.exportiere(o / "ergebnis", name[4:], o / "fem", o.name)
             return f, f"{o.name} {titel}{f.suffix}"
+        if name == "fkm.pdf":
+            o = self.pfad(projekt)
+            with self.berichtschloss:
+                return fkmbericht.schreibe(o / "ergebnis", o / name, o.name), f"{o.name} FKM-Nachweis.pdf"
         f = self.pfad(projekt) / "ergebnis" / Path(name).name
         if f.suffix not in (".step", ".stl", ".inp", ".html", ".json") or not f.is_file():
             raise FileNotFoundError("Datei nicht gefunden")
@@ -680,13 +684,15 @@ def mach_server(ordner=None, port=0):
                     f, ziel = W.datei(q["name"], p)
                     ziel = urllib.parse.quote(ziel)
                     art = "inline" if q.get("zeigen") else "attachment"
-                    return self._sende(200, f.read_bytes(), "text/html; charset=utf-8" if f.suffix == ".html" else "application/octet-stream",
+                    return self._sende(200, f.read_bytes(), {".html": "text/html; charset=utf-8", ".pdf": "application/pdf"}.get(f.suffix, "application/octet-stream"),
                                        Content_Disposition=f"{art}; filename*=UTF-8''{ziel}", **BERICHT if f.suffix == ".html" else {})
                 self._sende(404, dict(fehler="unbekannt"))
             except FileNotFoundError as e:
                 self._sende(404, dict(fehler=str(e)))
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
+            except ValueError as e:                             # schon ein ganzer Satz für den Nutzer
+                self._sende(400, dict(fehler=str(e)))
             except Exception as e:
                 self._sende(500, dict(fehler=f"{type(e).__name__}: {e}"))
 

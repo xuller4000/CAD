@@ -667,11 +667,11 @@ def abweichung(g, o, h, e, X, vm, grenze, bisher=None, umkreis=8.0, hoechstens=1
     return k if bisher is None else np.maximum(k, bisher)
 
 
-def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=4.0, hoechstens=0.5):
+def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5, steil=4.0, weich=0.6):
     """Wenige Prozent zu viel am CAD-Körper: genau dort Zehntel auftragen, im Bauraum, alles andere bleibt unberührt. Je weiter eine Stelle
-    über ziel * grenze liegt, desto mehr. X, vm: Knoten und ihre Vergleichsspannung."""
+    über ziel * grenze liegt, desto mehr. X, vm: Knoten und ihre Vergleichsspannung. weich: Auslauf der Zugabe als Vielfaches von weite."""
     heiss = vm > ziel * grenze
-    mm = np.clip(4 * (vm[heiss] / (ziel * grenze) - 1), 0, hoechstens)
+    mm = np.clip(steil * (vm[heiss] / (ziel * grenze) - 1), 0, hoechstens)
     # Am Lochrand liegt die nächste Fläche, die wachsen darf, oft erst hinter dem Ring. Dort muss der Auftrag weiter greifen
     platz = nd.maximum_filter(((np.abs(g) < h) & (bau < g - 0.3)).astype(np.float32), 2 * int(np.ceil(weite / h)) + 1)
     k = np.clip(np.rint((X[heiss] - o) / h).astype(int), 0, np.array(g.shape) - 1)
@@ -679,8 +679,60 @@ def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=4.0, hoechstens=0.5)
     for wahl, r in ((nah, weite), (~nah, 2.5 * weite)):
         if wahl.any():
             b = nd.maximum_filter(_aufs_gitter(g.shape, o, h, X[heiss][wahl], mm[wahl], True), 2 * int(np.ceil(r / h)) + 1)
-            beule = np.maximum(beule, nd.gaussian_filter(b, 0.6 * weite / h))
+            beule = np.maximum(beule, nd.gaussian_filter(b, weich * weite / h))
     return kern.abstand(np.minimum(g, np.maximum(g - beule, bau)).astype(np.float32), h)
+
+
+def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, runden=9, melde=print, merken=None, staerken=((10.0, 9.0), (10.0, 4.0)), mehr=1.03):
+    """Huggel, Riefen und ausgefranste Ränder zum Schluss aus der ganzen Fläche nehmen. Das Umlagern legt Runde für Runde Zehntel auf, und davon
+    bleibt eine unruhige Haut. Das Glätten kostet örtlich Festigkeit: Wo danach etwas über der Grenze liegt, kommt Material in langen, weichen
+    Übergängen dazu statt als Pickel, bis wieder alles hält. staerken: (Stärke, größter Radius in mm) für straken(), die erste, die hält und
+    höchstens mehr-mal so schwer ist, zählt. rest wie beim Umlagern. Rückgabe: (g, geschlichtet)."""
+    g0, _, bau, o, h = z
+    h, o, V = float(h), np.asarray(o, float), auf.verfahren
+    if V.v.get("taschen"):                                      # gefräste Wände sind eben, räumlich geglättet reißen Böden und Stufen auf
+        return g0, False
+    loch, raum, r = bohrungen(auf, g0.shape, o, h), nd.Gitter(o, h, g0.shape), float(np.clip(V.dicke(dicke or 1.6), 1.6, 3.0))
+    fest, frei, stirn = weich_max(auf.formfelder(raum)[0], bau, 1.0).astype(np.float32), np.maximum(bau + 0.2, -1e3), sperrraum(auf, raum)
+    if stirn is not None:
+        frei, fest = np.maximum(frei, stirn), np.maximum(fest, stirn)
+    voxel, zp = augen(auf, g0.shape, o, h, bau, loch), V.teilung(g0, h)
+    lose, zahl = len(lose_augen(auf, g0, o, h, bau, voxel)[0]), flaeche.euler(flaeche.dreiecke(g0, o, h)[1])
+    rand = np.clip((fest - 1) / 4, 0, 1).astype(np.float32)     # Ringe und Auflagen bleiben, wie sie sind
+    masse = lambda g: float((np.maximum(g, -loch) < 0).sum()) * h**3 * auf.werkstoff["rho"]  # noqa: E731
+
+    def sauber(g, zellen=0):
+        """Was die Fertigung verlangt. Dünne Stränge verlieren beim Glätten ein paar Prozent, bis zur Zahl zellen kommt es gleichmäßig zurück."""
+        g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)
+        zellen = max(zellen, ((g < 0) & (loch > 0)).sum())
+        if not V.frei:
+            g = V.formen(g, h, frei, fest, zp)
+        if V.zwang == "zug":                                    # Entformt wird Spalte für Spalte, das hinterlässt feine Riefen quer zur Wand
+            g = rand * haut.straken(g, o, h, 6.0, 9.0, runden=1, bis=2.5) + (1 - rand) * g
+            g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)
+        g = kern.abstand(_groesstes(g), h)
+        return kern.abstand(auf_gewicht(g, np.where(rand > 0.5, frei, g), loch, zellen), h)
+    for staerke, bis in staerken:
+        g = haut.straken(g0, o, h, staerke, 15.0 if bis > 4 else 9.0, bis=bis)
+        g = np.minimum(g, haut.mindestdicke(g, h, V.dicke(dicke or 1.6)))
+        g = sauber(rand * g + (1 - rand) * g0, ((g0 < 0) & (loch > 0)).sum())
+        if len(lose_augen(auf, g, o, h, bau, voxel)[0]) > lose or flaeche.euler(flaeche.dreiecke(g, o, h)[1]) != zahl:
+            melde(f"Schlichten mit Radius bis {bis:g} mm verändert die Stränge und bleibt aus")
+            continue
+        for i in range(runden):
+            e = spannungen(auf, g, loch, o, h, netz, sitze, knick=1.02 * knick)
+            smax = float(e.s.max())
+            haelt = (smax <= grenze or smax <= rest * grenze and (e.s > grenze).sum() < 30) and (not knick or e.knick >= 1.02 * knick)
+            melde(f"Schlichten {i + 1}: {e.masse:.3f} kg statt {masse(g0):.3f} kg, Spitze {smax:.0f} von {grenze:.0f} MPa, {int((e.s > grenze).sum())} Knoten darüber")
+            if merken:
+                merken(g)
+            if haelt or masse(g) > mehr * masse(g0):
+                break
+            g = nachlegen(g, frei, o, h, e.X, e.s, grenze, ziel=0.96 - 0.01 * i, weite=2.5 * r + 1, hoechstens=0.25 * r, steil=r, weich=0.75)
+            g = sauber(g - 0.1 if smax <= grenze else g)        # nur das Knicken fehlt: überall etwas dicker
+        if haelt and masse(g) <= mehr * masse(g0):
+            return g, True
+    return g0, False
 
 
 def feinlegen(auf, z, grenze, netze, sitz=None, runden=8, melde=print, merken=None):

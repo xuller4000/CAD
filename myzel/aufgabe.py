@@ -168,7 +168,10 @@ class Aufgabe:
         # Spannungen und Masse bleiben dadurch die des wirklichen Teils. global_() rechnet auf echte Maße zurück.
         self.m = m = float(massstab or d.get("massstab", 1))
         self.werkstoff = {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}
-        self.tri = (lade_netz(self.pfad.parent / d["bauraum"], 0.05 * m) - self.o) @ self.Q.T / m
+        raum = self.pfad.parent / d["bauraum"]
+        if not raum.is_file():                              # Projekt umbenannt oder aus einer .mycel-Datei geöffnet: Der Bauraum liegt neben dem Ergebnis
+            raum = next((q for q in (self.pfad.parent / raum.name, self.pfad.parent.parent / raum.name) if q.is_file()), raum)
+        self.tri = (lade_netz(raum, 0.05 * m) - self.o) @ self.Q.T / m
         drehe = lambda v: self.Q @ np.asarray(v, float)  # noqa: E731
         for l in d.get("sperrzonen_loeschen", []):             # Löcher im Bauraum, die Material sein dürfen
             p = self.lokal(l["mitte"]) if "mitte" in l else np.array(l["mitte_lokal"], float) / m

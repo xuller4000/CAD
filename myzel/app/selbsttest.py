@@ -100,6 +100,9 @@ def _pruefe(args):
         assert e["fertigung"]["verfahren"] == "sandguss" and len(e["fertigung"]["punkte"]) > 4 and e["nachweis"][-1]["ermuedung"] and e["nachweis"][-1]["fkm"]["nutzung"] > 0 and e["knicken"], sorted(e)
         sag("Fertigung: " + ", ".join(f"{q['titel']} {q['wert']}" for q in e["fertigung"]["punkte"]))
         assert json.loads(hol("ergebnisnetz", roh=True))["s"]
+        pdf = hol("datei?name=fkm.pdf", roh=True)
+        assert pdf[:5] == b"%PDF-" and len(pdf) > 2e5, pdf[:200]
+        sag(f"FKM-Bericht als PDF, {len(pdf) / 1e6:.1f} MB")
         w = hol("verlauf")["bilder"]
         assert len(w) == bilder and [b["nr"] for b in w] == list(range(1, bilder + 1)) and w[-1]["plus"] is not None, w[-3:]
         fertig = e["masse"] * 1e3

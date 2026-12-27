@@ -171,7 +171,7 @@ def main():
         alte_macs()
     trenner = ";" if WIN else ":"
     M = REPO / "myzel"
-    dazu = [(M / "app" / "web", "myzel/app/web"), (M / "aufgaben" / "kragarm.json", "myzel/aufgaben"), (M / "aufgaben" / "kragarm_bauraum.stl", "myzel/aufgaben")]
+    dazu = [(M / "app" / "web", "myzel/app/web"), (M / "aufgaben" / "kragarm.json", "myzel/aufgaben"), (M / "aufgaben" / "kragarm_bauraum.stl", "myzel/aufgaben"), (M / "schrift", "myzel/schrift")]
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--name", "Myzel", "--windowed", "--paths", str(REPO), "--icon", str(zeichen(bau)),
            "--distpath", str(dist), "--workpath", str(bau), "--specpath", str(bau), "--collect-submodules", "myzel", "--hidden-import", "pypardiso",
            "--copy-metadata", "trimesh", "--copy-metadata", "scikit-image"]

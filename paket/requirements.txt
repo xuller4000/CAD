@@ -7,6 +7,7 @@ cadquery-ocp-novtk>=7.8
 pypardiso; platform_machine == "x86_64" or platform_machine == "AMD64"
 ziglang; platform_system == "Windows"
 pillow
+reportlab>=4.2
 pyinstaller
 pywebview>=6.2; platform_system != "Linux"
 dmgbuild>=2; platform_system == "Darwin"

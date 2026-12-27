@@ -30,4 +30,4 @@ Myzel: © 2026 Tristan Glas
 
 Enthaltene Fremdsoftware (Auszug)
   TetGen (AGPL 3), OpenCASCADE (LGPL 2.1 mit Ausnahme), Intel MKL (Intel Simplified Software License, nicht auf Macs),
-  NumPy, SciPy, scikit-image, trimesh, Pillow, pywebview, Python. Wer Myzel weitergibt oder verkauft, muss vor allem die Bedingungen von TetGen beachten.
+  NumPy, SciPy, scikit-image, trimesh, Pillow, ReportLab, pywebview, Python, Schrift Inter (SIL Open Font License). Wer Myzel weitergibt oder verkauft, muss vor allem die Bedingungen von TetGen beachten.

@@ -173,7 +173,7 @@ class Strecke:
     Der Aufwand ist in Sekunden angesetzt, gemessen an einem Teil mit 300.000 Zellen; auf die Verhältnisse kommt es an."""
 
     def __init__(self, runden, wege, anfaenge, schliff):
-        teile = dict(lesen=20, suche=480 * anfaenge, duenner=330 if anfaenge > 1 else 0, umlagern=74 * runden * wege, schliff=100 * schliff, cad=350)
+        teile = dict(lesen=20, suche=480 * anfaenge, duenner=330 if anfaenge > 1 else 0, umlagern=74 * runden * wege, schlichten=450, schliff=100 * schliff, cad=350)
         self.von, summe, ganz = {}, 0, sum(teile.values())
         for k, q in teile.items():
             self.von[k] = 0.98 * summe / ganz, 0.98 * (summe + q) / ganz
@@ -285,6 +285,14 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
                 g, v, haelt = leichterer(los, wege, {"sitze": sitze, **um}, z, B.werkstoff["rho"], verlauf, stand, melde)
             else:
                 g, v, haelt = los(**{"sitze": sitze, **um})
+            if haelt:                                           # die Runden hinterlassen eine unruhige Haut
+                runden = []
+
+                def ruhiger(g):
+                    runden.append(0)
+                    phase("Oberfläche schlichten", strecke("schlichten", len(runden) / 6))
+                    zeige(g)
+                g, _ = umlage.schlichten(B, (g, z[1], rund, *z[3:]), reserve * zul, um["netz"], um.get("sitze", sitze), knick=B.knicken, dicke=um.get("dicke"), rest=um["rest"], melde=melde, merken=ruhiger)
             if haelt and fein["kontrolle"]:
                 schliff = []
 

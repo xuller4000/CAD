@@ -286,3 +286,29 @@ def test_auf_gewicht_fuellt_genau():
     neu = umlage.auf_gewicht(g, frei, loch, 9000)
     assert abs(((neu < 0) & (loch > 0)).sum() - 9000) < 250 and (neu >= frei - 1e-6).all() and (neu <= g + 1e-6).all()
     assert umlage.auf_gewicht(g, frei, loch, 10) is g
+
+
+def test_schlichten_nimmt_huggel_und_haelt(tmp_path):
+    """Stab mit Huggeln von einem Millimeter: Danach ist er glatt, kaum schwerer, die Augen stehen noch und die Grenze hält."""
+    B, (g, loch, bau, o, h) = kragarm(tmp_path, 8.5)
+    P = np.moveaxis(np.indices(g.shape), 0, -1) * h + o
+    welle = 1.0 * np.sin(2 * np.pi * P[..., 0] / 11) * np.cos(2 * np.arctan2(P[..., 2], P[..., 1])) * (np.abs(P[..., 0]) < 21)
+    rau = np.maximum((g + welle).astype(np.float32), bau)
+
+    def huggel(g):                                              # Schwankung des Halbmessers längs des Stabs, in vier Richtungen
+        mitte, aus = [int(round(-c / h)) for c in o], []
+        x = slice(mitte[0] - 14, mitte[0] + 15)
+        for y, z in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            r = np.stack([g[x, mitte[1] + y * k, mitte[2] + z * k] for k in range(5, 12)], 1)
+            aus.append(np.std([np.interp(0, q, np.arange(5, 12)) for q in r]))
+        return max(aus)
+    texte, e = [], umlage.spannungen(B, rau, loch, o, h, 4.0, ((None, 1.0),))
+    neu, ging = umlage.schlichten(B, (rau, loch, bau, o, h), float(e.s.max()), 4.0, ((None, 1.0),), melde=texte.append)
+    print("\n".join(texte), huggel(rau), huggel(neu))
+    n = umlage.spannungen(B, neu, loch, o, h, 4.0, ((None, 1.0),))
+    assert ging and n.s.max() <= e.s.max() and n.masse < 1.03 * e.masse
+    assert huggel(rau) > 0.5 and huggel(neu) < 0.15 * huggel(rau)
+    assert (neu[(rau < -h) & (np.abs(P[..., 0]) > 36)] < 0).all()
+    # Lässt sich die Grenze so nicht halten, bleibt die alte Form
+    alt, ging = umlage.schlichten(B, (rau, loch, bau, o, h), 0.5 * float(e.s.max()), 4.0, ((None, 1.0),), runden=2, melde=texte.append)
+    assert not ging and alt is rau
