@@ -403,9 +403,10 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
 
     voxel = augen(auf, g.shape, o, h, bau, loch)
 
-    def ganz(g):
-        """Hängen alle Augen fest genug am größten Körper?"""
-        return not lose_augen(auf, g, o, h, bau, voxel, P["hals"])[0]
+    def ganz(g, spiel=0.85):
+        """Hängen alle Augen fest genug am größten Körper? Etwas Spiel gehört dazu: Ein Hals genau an der Grenze rutscht durch bloßes Runden
+        darunter, und dann ginge kein Schritt mehr."""
+        return not lose_augen(auf, g, o, h, bau, voxel, spiel * P["hals"])[0]
 
     V, zp = auf.verfahren, None
     if P["dicke"]:
@@ -453,7 +454,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     ab, bis = 0, min([*strak, P["runden"]])
     t0, bestwert, verlauf, beste, grund = time.time(), [], [], None, np.full(g.shape, 99, np.float32)
     g = sauber(g, dick=not V.frei)
-    if not ganz(g):
+    if not ganz(g, 1.0):
         g = sauber(anbinden(auf, (g, z[1], bau, o, h), melde=melde, hals=P["hals"])[0])
         if not ganz(g):
             melde("Umlagern: ein Auge hängt nur über einen dünnen Hals am Bauteil")
@@ -586,14 +587,19 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         rand = (np.abs(g) < h).astype(np.float32)
         weit = P["netz"] / h
         d = 0.7 * nd.gaussian_filter(d * rand, weit) / np.maximum(nd.gaussian_filter(rand, weit), 1e-3) + 0.3 * nd.gaussian_filter(d, 1.5 / h)
-        for teil in (1.0, 0.5, 0.25, 0.0):                      # reißt ein Auge ab, die Runde mit kleinerem Schritt wiederholen
+        for teil in (1.0, 0.5, 0.25):                           # reißt ein Auge ab, die Runde mit kleinerem Schritt wiederholen
             neu = np.where(nah, g - teil * d, g).astype(np.float32)
-            if P["glatt"] and teil:                             # im Takt mit der Schrittweite, sonst dünnt das Glätten am Ende mehr aus, als nachgelegt wird
+            if P["glatt"]:                                      # im Takt mit der Schrittweite, sonst dünnt das Glätten am Ende mehr aus, als nachgelegt wird
                 neu = glaetten(neu, P["glatt"] * min(1.0, takt / 0.35)**0.5, h)
             neu = np.where(grund < 50, np.minimum(neu, grund), neu)     # dünne Stege dürfen wachsen, aber nie unter ihre erste Lage
             neu = sauber(neu)
             if ganz(neu):
                 break
+        else:                                                   # auch der kleinste Schritt löst ein Auge: neu anschließen statt stehen zu bleiben
+            try:
+                neu = sauber(anbinden(auf, (neu, z[1], bau, o, h), melde=melde, hals=P["hals"])[0])
+            except RuntimeError:                                # kein Weg frei: diese Runde bleibt die Form, wie sie ist
+                neu, teil = g, 0.0
         if teil < 1:
             melde(f"  Schritt auf {100 * teil:.0f} % verkleinert, sonst verliert ein Auge seinen Halt")
         soll = inhalt + teil * (soll - inhalt)

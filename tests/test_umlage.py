@@ -244,3 +244,23 @@ def test_nase_an_einem_fast_kalten_stab_geht_weg_der_stab_bleibt():
     assert not (neu[:, 36:] < 0).any(), "die Nase ist weg"
     a, b = ((q[:, :26] < 0).sum((1, 2)) for q in (g, neu))
     assert (b[8:92] > 0.9 * a[[20]]).all(), "der Stab hat überall noch seinen Querschnitt"
+
+
+def test_loses_auge_wird_angeschlossen_statt_alles_anzuhalten(tmp_path, monkeypatch):
+    """Meldet auch der kleinste Schritt ein loses Auge, bekommt es wieder einen Steg, und das Umlagern geht weiter. Früher blieb die Form
+    ab da bis zum Schluss stehen."""
+    B, z = kragarm(tmp_path, 9.0)
+    echt, an, gemeldet, gerufen = umlage.lose_augen, umlage.anbinden, [0], []
+
+    def lose(auf, g, o, h, bau, voxel, hals=1.4):
+        l, haupt = echt(auf, g, o, h, bau, voxel, hals)
+        if hals < 1.4 and gemeldet[0] < 3:
+            gemeldet[0] += 1
+            l = l | {"B"}
+        return l, haupt
+    monkeypatch.setattr(umlage, "lose_augen", lose)
+    monkeypatch.setattr(umlage, "anbinden", lambda *a, **k: gerufen.append(1) or an(*a, **k))
+    _, v, _ = umlage.umlagern(B, z, 260.0, melde=lambda *_: None, sitze=((None, 1.0),), runden=4, netz=5.0, hals=1.4)
+    assert gemeldet[0] == 3 and gerufen
+    m = [q["masse"] for q in v]
+    assert len(set(np.round(m, 5))) == len(m), m
