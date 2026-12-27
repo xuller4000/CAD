@@ -671,7 +671,7 @@ def abweichung(g, o, h, e, X, vm, grenze, bisher=None, umkreis=8.0, hoechstens=1
     return k if bisher is None else np.maximum(k, bisher)
 
 
-def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5, steil=4.0, weich=0.6, fern=0.98, umkreis=12.0):
+def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5, steil=4.0, weich=0.6, fern=0.97, umkreis=12.0):
     """Wenige Prozent zu viel am CAD-Körper: genau dort Zehntel auftragen, im Bauraum, alles andere bleibt unberührt. Je weiter eine Stelle
     über ziel * grenze liegt, desto mehr. X, vm: Knoten und ihre Vergleichsspannung. weich: Auslauf der Zugabe als Vielfaches von weite.
     fern: weiter als umkreis von jeder Stelle über der Grenze gilt dieses Ziel. Bei einem gut ausgelasteten Teil liegt fast alles über 92 %,
@@ -750,7 +750,7 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
                 w = _aufs_gitter(g.shape, o, h, e.X[e.s > grenze], np.ones((e.s > grenze).sum(), np.float32), True)
                 alt = np.maximum(alt, nd.gaussian_filter(nd.maximum_filter(w, 2 * int(np.ceil(8.0 / h)) + 1), 3.0 / h))
                 g = kern.abstand((alt * g0 + (1 - alt) * g).astype(np.float32), h)
-            g = nachlegen(g, frei, o, h, e.X, e.s, grenze, ziel=0.96 - 0.01 * i, weite=2.5 * r + 1, hoechstens=0.25 * r, steil=r, weich=0.75)
+            g = nachlegen(g, frei, o, h, e.X, e.s, grenze, ziel=0.96 - 0.01 * i, weite=2.5 * r + 1, hoechstens=0.25 * r, steil=r, weich=0.75, fern=0.98)
             g = sauber(g - 0.1 if smax <= grenze else g)        # nur das Knicken fehlt: überall etwas dicker
         if haelt and masse(g) <= mehr * masse(g0):
             return g, True
@@ -780,7 +780,7 @@ def feinlegen(auf, z, grenze, netze, sitz=None, runden=8, melde=print, merken=No
             merken(g)
         if max(spitzen) <= grenze or i == runden - 1:
             break
-        g = nachlegen(g, bau, o, h, np.vstack(X), np.concatenate(s), grenze, ziel=0.95 - 0.01 * i)     # jede Runde etwas früher ansetzen, Einzelspitzen wandern von Netz zu Netz
+        g = nachlegen(g, bau, o, h, np.vstack(X), np.concatenate(s), grenze, ziel=0.95 - 0.01 * i, fern=0.0)     # überall und jede Runde etwas früher ansetzen, Einzelspitzen wandern von Netz zu Netz
     return beste
 
 
