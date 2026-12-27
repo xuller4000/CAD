@@ -566,6 +566,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         # Kaltes Material geht auch dann weg, wenn anderswo noch einzelne Spitzen über der Grenze liegen: Was nahe an der Grenze arbeitet, ist
         # geschont. Das gilt in der ersten Hälfte, danach wird nur noch umgeschichtet, bis es hält. Weit darüber fehlt schlicht Material.
         grenzrate = P["rate"] * max(np.clip((1.03 - smax / grenze) / 0.03, 0, 1), (1 - 0.7 * breit) * max(0, 1 - 2 * teilweg)) * (g < 0).sum() * h**3
+        if smax > 1.1 * grenze:                                 # liegen dagegen viele Stellen darüber, erst halten und dann abmagern, sonst werden es mit jeder Runde mehr
+            grenzrate *= 1 - np.clip(((e.s > grenze).mean() - 5e-4) / 1e-3, 0, 1)
         grenzrate *= 1 + 1.5 * np.clip((0.9 - smax / grenze) / 0.2, 0, 1)      # weit unter der Grenze zügiger
         grenzrate -= plus * breit * np.clip((smax / grenze - 1.2) / 0.2, 0, 0.8)
         if not haelt and not beste[0][0] and bis == P["runden"] and teilweg >= 0.8:
