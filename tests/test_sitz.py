@@ -52,6 +52,36 @@ def test_sitz_wie_calculix(tmp_path, fall):
     assert abs(a.max() / b.max() - 1) < 0.01 and a.argmax() == b.argmax()      # der Rand der Bohrung zählt mit
 
 
+@pytest.mark.parametrize("fall", ["starr", "weich", "gemischt", "verteilt"])
+def test_inp_bleibt_in_prepomax_ganz(tmp_path, fall):
+    """PrePoMax liest nur einen Teil der Karten. Was es nicht kennt, muss in einem Block stehen, sonst fehlt nachher ein Stück."""
+    _, (X, T, satz, vol, rk), auf, last = lasche()
+    for a, k in zip(auf.anschluesse, dict(starr=[None] * 3, weich=[2e4] * 3).get(fall, [2e4, None, 4e4])):
+        a.sitz = k
+    auf.werkstoff["name"] = "EN-GJS-450-18 für Öfen"
+    last.update(M=np.array([0, 700., 0]), verteilt=fall == "verteilt")
+    nachweis.schreibe_inp(tmp_path / "b.inp", X, T, satz, auf, last)
+    karten = []
+    for z in (tmp_path / "b.inp").read_text(encoding="utf-8").splitlines():
+        if z.startswith("*"):                                   # so trennt PrePoMax: Der Stern muss ganz vorn stehen
+            karten.append([z])
+        else:
+            karten[-1].append(z)
+    namen = [k[0].split(",")[0] for k in karten]
+    kennt = {"*HEADING", "*NODE", "*NSET", "*ELEMENT", "*MATERIAL", "*ELASTIC", "*SOLID SECTION", "*STEP", "*STATIC", "*BOUNDARY", "*CLOAD",
+             "*NODE FILE", "*EL FILE", "*NODE PRINT", "*END STEP"}
+    fremd = [n for n in namen if n not in kennt]
+    assert len(fremd) == (2 if fall == "verteilt" else 1) and all(n.startswith("* ") for n in fremd)
+    assert namen.index("*BOUNDARY") > namen.index("*STEP") > namen.index(fremd[0])      # Lager vor *STEP verwirft PrePoMax
+    assert [k[0] for k in karten if k[0].startswith("*ELEMENT")] == ["*ELEMENT, TYPE=C3D10, ELSET=TEIL"]
+    assert "*MATERIAL, NAME=EN_GJS_450_18_FUER_OEFEN" in [k[0] for k in karten]
+    mengen = {k[0].split("NSET=")[1] for k in karten if "NSET=" in k[0] and k[0].startswith(("*NODE,", "*NSET"))}
+    for k in karten:
+        if k[0] in ("*BOUNDARY", "*CLOAD"):
+            assert len(k) > 1 and {z.split(",")[0] for z in k[1:]} <= mengen
+        assert "SPOOLES" not in k[0]                            # sonst rechnet nur ein CalculiX mit SPOOLES
+
+
 def test_vernetze_haelt_form_und_topologie():
     (f, o, s), *_ = lasche()
     V, F = flaeche.dreiecke(f, o, s)
