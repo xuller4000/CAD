@@ -120,6 +120,17 @@ def straken(f, o, h, staerke=3.0, breite=9.0, runden=2, kante=1.7, melde=None, b
     return g
 
 
+def dickentreu(neu, alt, h, weite=4.0):
+    """Glätten macht dünne Streben dünner. Der Verlust kommt dort zurück, wo er entstand: Der örtliche Mittelwert der Verschiebung zwischen
+    alter und neuer Fläche fällt heraus, übrig bleibt, dass kurze Wellen verschwinden. weite: so weit reicht die Mittelung in mm."""
+    neu, rand = kern.abstand(np.asarray(neu, np.float32), h), (np.abs(alt) < h).astype(np.float32)
+    flaeche = np.maximum(nd.gaussian_filter(rand, weite / h), 1e-3)
+    for _ in range(2):
+        d = nd.gaussian_filter((np.clip(neu - alt, -2, 2) * rand).astype(np.float32), weite / h) / flaeche
+        neu = kern.abstand(np.where(np.abs(alt) < 8, neu - d, neu).astype(np.float32), h)
+    return neu
+
+
 def mittellinien(innen, h, laenge=15.0):
     """Die Achsen aller Stränge von Knoten zu Knoten, je ein Feld aus Gitterpunkten der Reihe nach. laenge: kürzere in mm fallen weg."""
     from skimage.morphology import skeletonize

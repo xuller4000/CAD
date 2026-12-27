@@ -687,7 +687,7 @@ def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5,
     return kern.abstand(np.minimum(g, np.maximum(g - beule, bau)).astype(np.float32), h)
 
 
-def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, runden=9, melde=print, merken=None, staerken=((10.0, 9.0), (10.0, 4.0), (5.0, 2.5)), mehr=1.03):
+def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, runden=9, melde=print, merken=None, staerken=((10.0, 9.0), (10.0, 4.0)), mehr=1.03):
     """Huggel, Riefen und ausgefranste Ränder zum Schluss aus der ganzen Fläche nehmen. Das Umlagern legt Runde für Runde Zehntel auf, und davon
     bleibt eine unruhige Haut. Das Glätten kostet örtlich Festigkeit: Wo danach etwas über der Grenze liegt, kommt Material in langen, weichen
     Übergängen dazu statt als Pickel, bis wieder alles hält. staerken: (Stärke, größter Radius in mm) für straken(), die erste, die hält und
@@ -723,12 +723,13 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
         g = kern.abstand(_groesstes(g), h)
         return kern.abstand(auf_gewicht(g, np.where(rand > 0.5, frei, g), loch, zellen), h)
     for staerke, bis in staerken:
-        g = haut.straken(g0, o, h, staerke, 15.0 if bis > 4 else 9.0, bis=bis)
+        g = haut.dickentreu(haut.straken(g0, o, h, staerke, 15.0 if bis > 4 else 9.0, bis=bis), g0, h)
         g = np.minimum(g, haut.mindestdicke(g, h, V.dicke(dicke or 1.6)))
         g = sauber(rand * g + (1 - rand) * g0, ((g0 < 0) & (loch > 0)).sum(), True)
         if len(lose_augen(auf, g, o, h, bau, voxel)[0]) > lose or flaeche.euler(flaeche.dreiecke(g, o, h)[1]) != zahl:
             melde(f"Schlichten mit Radius bis {bis:g} mm verändert die Stränge und bleibt aus")
             continue
+        alt = np.zeros(g.shape, np.float32)
         for i in range(runden):
             e = spannungen(auf, g, loch, o, h, netz, sitze, knick=1.02 * knick)
             smax = float(e.s.max())
@@ -738,6 +739,10 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
                 merken(g)
             if haelt or masse(g) > mehr * masse(g0):
                 break
+            if i >= 2 and smax > grenze:                        # Hilft Auftragen nicht, ist beim Glätten eine Kerbe entstanden: dort bleibt die alte Fläche, die hielt ja
+                w = _aufs_gitter(g.shape, o, h, e.X[e.s > grenze], np.ones((e.s > grenze).sum(), np.float32), True)
+                alt = np.maximum(alt, nd.gaussian_filter(nd.maximum_filter(w, 2 * int(np.ceil(8.0 / h)) + 1), 3.0 / h))
+                g = kern.abstand((alt * g0 + (1 - alt) * g).astype(np.float32), h)
             g = nachlegen(g, frei, o, h, e.X, e.s, grenze, ziel=0.96 - 0.01 * i, weite=2.5 * r + 1, hoechstens=0.25 * r, steil=r, weich=0.75)
             g = sauber(g - 0.1 if smax <= grenze else g)        # nur das Knicken fehlt: überall etwas dicker
         if haelt and masse(g) <= mehr * masse(g0):
