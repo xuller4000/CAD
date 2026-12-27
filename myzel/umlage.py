@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from . import direkt, fertigung, flaeche, haut, kern, knicken, nachweis
 from .aufgabe import kehl_min, weich_max
@@ -343,7 +344,6 @@ def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15, halb=np.inf):
     Das Abtragen allein schafft das nicht, denn bis auf die Mindestwand geschrumpft gelten sie als dünne Wand und sind geschützt.
     halb: größte halbe Dicke, die noch als Nase gilt. Kalte Ecken eines dicken Klotzes trägt das Umlagern Schritt für Schritt ab.
     X, s: Knoten und ihre Spannung. Rückgabe: (Feld, abgenommenes Volumen in mm³)."""
-    from scipy.spatial import cKDTree
     innen, warm = g < 0, np.zeros(g.shape, np.float32)
     k = np.argwhere(innen)
     warm[innen] = s[cKDTree(X).query(np.asarray(o, float) + h * k, workers=-1)[1]]
@@ -671,11 +671,18 @@ def abweichung(g, o, h, e, X, vm, grenze, bisher=None, umkreis=8.0, hoechstens=1
     return k if bisher is None else np.maximum(k, bisher)
 
 
-def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5, steil=4.0, weich=0.6):
+def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5, steil=4.0, weich=0.6, fern=0.98, umkreis=12.0):
     """Wenige Prozent zu viel am CAD-Körper: genau dort Zehntel auftragen, im Bauraum, alles andere bleibt unberührt. Je weiter eine Stelle
-    über ziel * grenze liegt, desto mehr. X, vm: Knoten und ihre Vergleichsspannung. weich: Auslauf der Zugabe als Vielfaches von weite."""
-    heiss = vm > ziel * grenze
-    mm = np.clip(steil * (vm[heiss] / (ziel * grenze) - 1), 0, hoechstens)
+    über ziel * grenze liegt, desto mehr. X, vm: Knoten und ihre Vergleichsspannung. weich: Auslauf der Zugabe als Vielfaches von weite.
+    fern: weiter als umkreis von jeder Stelle über der Grenze gilt dieses Ziel. Bei einem gut ausgelasteten Teil liegt fast alles über 92 %,
+    und wegen einer einzelnen Spitze würde sonst das ganze Teil dicker."""
+    zu, ab = vm > grenze, np.full(len(vm), max(ziel, fern) * grenze)
+    if zu.any():
+        ab[cKDTree(X[zu]).query(X, distance_upper_bound=umkreis, workers=-1)[0] <= umkreis] = ziel * grenze
+    heiss = vm > ab
+    if not heiss.any():
+        return g
+    mm = np.clip(steil * (vm[heiss] / ab[heiss] - 1), 0, hoechstens)
     # Am Lochrand liegt die nächste Fläche, die wachsen darf, oft erst hinter dem Ring. Dort muss der Auftrag weiter greifen
     platz = nd.maximum_filter(((np.abs(g) < h) & (bau < g - 0.3)).astype(np.float32), 2 * int(np.ceil(weite / h)) + 1)
     k = np.clip(np.rint((X[heiss] - o) / h).astype(int), 0, np.array(g.shape) - 1)

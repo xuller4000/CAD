@@ -108,10 +108,15 @@ def test_einzelner_knoten_ist_keine_spitze():
 def test_nachlegen_dosiert_nach_der_ueberschreitung():
     h, o = 1.0, np.zeros(3)
     z = np.indices((90, 40, 30))[2].astype(np.float32)
-    X = np.array([[10.0, 20, 15], [45, 20, 15], [80, 20, 15]])
-    neu = umlage.nachlegen(z - 15, z - 25, o, h, X, np.array([192.0, 205, 150]), 200.0)
-    zu = (z - 15 - neu)[:, 20, 15]
-    assert 0.1 < zu[10] < zu[45] < 0.5 and abs(zu[80]) < 0.02
+    X = np.array([[10.0, 20, 15], [36, 20, 15], [45, 20, 15], [80, 20, 15]])
+    s = np.array([192.0, 192, 205, 150])
+    zu = (z - 15 - umlage.nachlegen(z - 15, z - 25, o, h, X, s, 200.0))[:, 20, 15]
+    assert 0.1 < zu[34] < zu[45] < 0.5 and abs(zu[80]) < 0.02
+    assert abs(zu[10]) < 0.02                                   # 96 % weit weg von der Spitze: ausgelastet, aber in Ordnung
+    zu = (z - 15 - umlage.nachlegen(z - 15, z - 25, o, h, X, s, 200.0, fern=0.92))[:, 20, 15]
+    assert 0.1 < zu[10] < zu[45]
+    glatt = z - 15
+    assert umlage.nachlegen(glatt, z - 25, o, h, X, 0.9 * s, 200.0) is glatt
 
 
 def test_nachlegen_greift_am_lochrand_hinter_den_ring():

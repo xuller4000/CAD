@@ -342,7 +342,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         # Kommt dieselbe Stelle zum dritten Mal, ist dort kein Platz zum Auftragen. Dann muss die Kraft einen anderen Weg nehmen
         schon = sum(np.linalg.norm(np.subtract(n["ort"], q)) < 12 for q in orte) > 1
         orte = [] if schon else orte + [n["ort"]]
-        umgelagert = haelt and not schon and spitze <= 1.12 * zul and spitze == n["max"]
+        einzeln = np.concatenate([q for _, q in heiss]) > zul if heiss else np.ones(99, bool)       # wenige Knoten: eine Spitze, kein schwacher Strang
+        umgelagert = haelt and not schon and spitze <= (1.25 if einzeln.sum() < 40 else 1.12) * zul and spitze == n["max"]
         if umgelagert:                                          # nur einzelne Stellen, und Knicken passt: der Kraftfluss bleibt, wie er ist
             melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, an diesen Stellen kommen ein paar Zehntel dazu")
             g = umlage.nachlegen(g, rund, np.asarray(z[3], float), float(z[4]), np.vstack([X for X, _ in heiss]), np.concatenate([s for _, s in heiss]), zul, ziel=max(0.92 - 0.015 * versuch, 0.86))   # jede Runde etwas früher ansetzen
