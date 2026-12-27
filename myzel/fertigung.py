@@ -740,12 +740,12 @@ def stabanteil(g, h, wand):
     R = 2.5 * wand
     x = np.arange(-int(R / h), int(R / h) + 1) * h
     k = (x[:, None, None]**2 + x[None, :, None]**2 + x[None, None, :]**2 <= R * R).astype(np.float32)
-    mitte = (g < -0.35 * h) & (g <= nd.minimum_filter(g, 3) + 0.25 * h)
+    mitte = (g < -0.35 * h) & (g <= nd.minimum_filter(g, 3) + 0.35 * h)      # mit Spiel, sonst reißt die Mitte in schräg zulaufenden Wänden auf
     flaeche = fftconvolve(mitte.astype(np.float32), k, mode="same") * h * h / (np.pi * R * R)
     # Am Rand einer Wand fehlt die halbe Umgebung. Zählte er deshalb als Stab, bekäme die Kante mit jedem Aufruf neue Knubbel.
     # Darum gilt für ein Glied überall, was in seiner Mitte gilt
     flaeche = ndimage.maximum_filter(np.where(mitte, flaeche, 0).astype(np.float32), 2 * int(np.ceil(1.5 * wand / h)) + 1)
-    return np.clip((0.4 - flaeche) / 0.15, 0, 1).astype(np.float32)
+    return np.clip((0.42 - flaeche) / 0.1, 0, 1).astype(np.float32)
 
 
 def tiefe(g, h):

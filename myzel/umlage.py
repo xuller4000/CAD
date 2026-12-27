@@ -429,7 +429,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             return g
         if V.stab > 1:
             from .lastweg import wandstark
-            return sauber(np.minimum(g, wandstark(g, h, P["dicke"], V.stab)))
+            return sauber(np.minimum(g, wandstark(g, h, P["dicke"], V.stab / 1.04)))      # der Vorhalt der Wand ist für Stäbe unnötig viel
         return sauber(np.minimum(g, haut.mindestdicke(kern.abstand(g, h), h, P["dicke"])))
 
     def gestrakt(g, staerke, bis=9.0):
