@@ -287,6 +287,7 @@ class Verfahren:
             return None
         m, v, punkte, marken = self.m, self.v, [], []
         o = np.asarray(o, float)
+        g = kern.abstand(np.asarray(g, np.float32), h)          # der Rauschfilter vor dem CAD stumpft die Wandmitten ab, das sähe zu dünn aus
 
         def sag(titel, wert, soll, gut, text=""):
             punkte.append(dict(titel=titel, wert=wert, soll=soll, gut=None if gut is None else bool(gut), text=text))    # NumPys False ist nicht False

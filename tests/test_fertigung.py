@@ -316,3 +316,28 @@ def test_wand_neben_gebohrtem_loch_zaehlt_nicht_als_gusswand(tmp_path):
         return next(p for p in A.verfahren.pruefe(A, feld, A.g0, 1.0, feld, netz)["punkte"] if p["titel"] == "Kleinste Wand")
     assert wand(5)["gut"], "Bohrung ⌀ 10 wird gebohrt"
     assert not wand(11)["gut"], "Loch ⌀ 22 wird gegossen, der 4-mm-Ring ist zu dünn"
+
+
+def test_geglaettetes_feld_misst_die_wand_nicht_zu_duenn(tmp_path):
+    """Vor dem CAD läuft ein Rauschfilter über das Feld. In der Wandmitte stehen danach keine Abstände mehr, und eine gute Wand galt als zu dünn."""
+    from myzel import flaeche
+    from myzel.aufgabe import Aufgabe
+    netz = trimesh.creation.box((80, 60, 24))
+    netz.export(tmp_path / "b.stl")
+    naben = [dict(name=n, typ=t, mitte=[x, 0, 0], achse=[0, 0, 1], radius=3, laenge=24, wand=6) for n, t, x in (("A", "lager", -28), ("B", "last", 28))]
+    d = dict(name="t", bauraum="b.stl", werkstoff=dict(name="Probe", gruppe="gjs", E=169000, nu=0.275, rho=7.1e-6, Rp=310, Rm=450, sigma_zul=233),
+             fertigung=dict(verfahren="sandguss", zug="z", wand=6), lasten=[dict(name="F", punkt=[25, 0, 0], kraft=[0, 0, 100], an=["B"])], anschluesse=naben)
+    (tmp_path / "a.json").write_text(json.dumps(d))
+    h = 0.8
+    A = Aufgabe(tmp_path / "a.json", h)
+    P = A.punkte()
+
+    def wand(dick):
+        feld = np.max([np.abs(P[..., 0]) - 28, np.abs(P[..., 1]) - dick / 2, np.abs(P[..., 2]) - 10], 0)
+        for x in (-28, 28):
+            feld = np.minimum(feld, np.maximum(np.hypot(P[..., 0] - x, P[..., 1]) - 9, np.abs(P[..., 2]) - 12))
+        feld = flaeche.bohrfeld(kern.abstand(feld.astype(np.float32), h), h)
+        return next(p for p in A.verfahren.pruefe(A, feld, A.g0, h, feld, netz)["punkte"] if p["titel"] == "Kleinste Wand")
+    soll = A.verfahren.wand
+    assert wand(1.06 * soll)["gut"]
+    assert not wand(0.8 * soll)["gut"], "eine wirklich dünne Wand fällt weiter auf"
