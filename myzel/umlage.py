@@ -40,6 +40,7 @@ UMLAGE = dict(
     auskosten=False,    # hält die Form, weiter abnehmen, bis vier Runden zusammen kein halbes Prozent mehr bringen
     schlagen=None,      # so leicht (kg) ist ein anderer Weg schon: Kommt dieser nicht mehr heran, wird er nicht weiter verlängert
     nur_halten=False,   # mit der ersten haltenden Runde aufhören statt weiter abzunehmen
+    laenger=True,       # über runden hinaus weitermachen, solange es vorangeht
     knicken=0.0,        # geforderter Abstand zur Knicklast, 0 = nicht rechnen
     gewicht=None,       # Zielgewicht in kg: so schwer soll die Form werden und dabei die kleinste Spitze haben. None = so leicht, wie die Grenze es zulässt
 )
@@ -280,7 +281,8 @@ def lose_augen(auf, g, o, h, bau, voxel, hals=1.4):
     voll = g.copy()
     for z in bolzen.values():                                   # gefüllte Bohrungen, sonst zählt die Wand des Auges selbst als Hals
         voll = np.minimum(voll, z)
-    t = label(voll < -hals)[0]
+    # Auch über Ecken verbunden: Zwei Zellen so tief im Material trennt nichts, und schräge dünne Streben zerfielen sonst auf dem Gitter
+    t = label(voll < -hals, np.ones((3, 3, 3)))[0]
     haupt = np.bincount(t[t > 0]).argmax()
     for name, z in bolzen.items():
         k = z < -hals - 0.5 * h
@@ -468,7 +470,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     g, ziel, echt = sauber(g, dick=not V.frei), P["gewicht"], grenze
     if ziel:
         g = sauber(auf_gewicht(g, frei, loch, ziel / auf.werkstoff["rho"] / h**3))
-    if not ganz(g, 1.0):
+    if not ganz(g):
         g = sauber(anbinden(auf, (g, z[1], bau, o, h), melde=melde, hals=P["hals"])[0])
         if not ganz(g):
             melde("Umlagern: ein Auge hängt nur über einen dünnen Hals am Bauteil")
@@ -513,6 +515,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             letzte += 3                                         # hält und wird noch deutlich leichter, oder hält gerade erst: jetzt kann noch etwas weg
         if i == letzte and (P["auskosten"] or ziel) and lohnt and beste[0][0] and letzte < 3 * P["runden"] - 1 and bestwert[-1] < 0.995 * vorher:
             letzte += 4
+        if not P["laenger"]:
+            letzte = min(letzte, P["runden"] - 1)
         if i == letzte or gut and P["nur_halten"]:
             break
         # Liegt ein großer Teil der Form weit über der Grenze, ist ein Strang gerissen oder alles viel zu dünn. Umschichten hilft da nicht,
@@ -683,7 +687,7 @@ def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5,
     return kern.abstand(np.minimum(g, np.maximum(g - beule, bau)).astype(np.float32), h)
 
 
-def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, runden=9, melde=print, merken=None, staerken=((10.0, 9.0), (10.0, 4.0)), mehr=1.03):
+def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, runden=9, melde=print, merken=None, staerken=((10.0, 9.0), (10.0, 4.0), (5.0, 2.5)), mehr=1.03):
     """Huggel, Riefen und ausgefranste Ränder zum Schluss aus der ganzen Fläche nehmen. Das Umlagern legt Runde für Runde Zehntel auf, und davon
     bleibt eine unruhige Haut. Das Glätten kostet örtlich Festigkeit: Wo danach etwas über der Grenze liegt, kommt Material in langen, weichen
     Übergängen dazu statt als Pickel, bis wieder alles hält. staerken: (Stärke, größter Radius in mm) für straken(), die erste, die hält und

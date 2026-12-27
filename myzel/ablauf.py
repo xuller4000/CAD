@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import ansicht, feinform, fertigung, haut, kern, lastweg, nachweis, umlage
+from . import ansicht, feinform, fertigung, haut, kern, lastweg, nachweis, stuetzlinie, umlage
 from .aufgabe import Aufgabe, lade_netz
 from .fkm import Statik
 from .kerben import kerbwachstum
@@ -168,12 +168,38 @@ def leichterer(los, wege, um, z, rho, verlauf, stand, melde):
     return beste[1]
 
 
+def gerade_streben(B, z, rund, grenze, sitze, um, leicht, weiter, zeige, melde, zwischen=8):
+    """Die Streben auf ihre Kraftlinie schieben. Danach sind sie zu dick, und sobald sie dünner werden, verteilt sich die Kraft neu. Für das
+    leichteste Teil wird darum kurz umgelagert und ein zweites Mal ausgerichtet. weiter(Anteil 0..1) meldet den Fortschritt. Rückgabe: g."""
+    dicke, hals, zahl = um.get("dicke") or 1.6, um.get("hals", 1.4), []
+    ganz = 20 + 1.5 * zwischen if leicht else 9
+
+    def merken(g, schritt=1.0):
+        zahl.append(schritt)
+        weiter(min(1.0, sum(zahl) / ganz))
+        zeige(g)
+    weiter(0.0)
+    g, arbeit = stuetzlinie.ausrichten(B, z, um["netz"], melde=melde, merken=merken, dicke=dicke, hals=hals)
+    if leicht and arbeit and min(arbeit) < 0.97 * arbeit[0]:
+        kurz = {**um, "runden": zwischen, "strak": (), "auskosten": False, "gewicht": None, "laenger": False, "sitze": sitze, "rest": 1.06, "knicken": B.knicken}
+        formen = [(float("inf"), g)]
+
+        def leichter(_, q, e):                                  # gesucht ist hier eine schlanke Form, halten muss erst die fertige
+            if e.s.max() < 1.25 * grenze:
+                formen.append((e.masse, q))
+            merken(q, 1.5)
+        melde("Erst dünner werden, dann noch einmal ausrichten")
+        umlage.umlagern(B, (g, z[1], rund, *z[3:]), grenze, melde=melde, merken=leichter, **kurz)
+        g, _ = stuetzlinie.ausrichten(B, (min(formen, key=lambda q: q[0])[1], *z[1:]), um["netz"], melde=melde, merken=merken, dicke=dicke, hals=hals)
+    return g
+
+
 class Strecke:
     """Fortschritt, der gleichmäßig läuft. Jeder Abschnitt bekommt so viel von der Strecke, wie er Zeit braucht, und darin zählen die Runden.
     Der Aufwand ist in Sekunden angesetzt, gemessen an einem Teil mit 300.000 Zellen; auf die Verhältnisse kommt es an."""
 
     def __init__(self, runden, wege, anfaenge, schliff):
-        teile = dict(lesen=20, suche=480 * anfaenge, duenner=330 if anfaenge > 1 else 0, umlagern=74 * runden * wege, schlichten=450, schliff=100 * schliff, cad=350)
+        teile = dict(lesen=20, suche=480 * anfaenge, duenner=330 if anfaenge > 1 else 0, stuetzlinie=1000 if anfaenge > 1 else 300, umlagern=74 * runden * wege, schlichten=450, schliff=100 * schliff, cad=350)
         self.von, summe, ganz = {}, 0, sum(teile.values())
         for k, q in teile.items():
             self.von[k] = 0.98 * summe / ganz, 0.98 * (summe + q) / ganz
@@ -257,16 +283,17 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     # wird darum gleich in einem Bauraum mit runden Kanten, geprüft wird gegen den echten
     rund = np.maximum(z[2], haut.oeffnen(np.asarray(z[2], np.float32), float(z[4]), 3.0))
     rund = (rund + np.minimum(rund - z[2], 0.15)).astype(np.float32)
+    weich = any(a.sitz for a in B.anschluesse)
+    sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
+    reserve = 0.975                                             # der CAD-Körper weicht in der dritten Stelle vom Gitter ab
+    g = gerade_streben(B, (g, *z[1:]), rund, reserve * zul, sitze, um, leicht, lambda x: phase("Streben ausrichten", strecke("stuetzlinie", x)), zeige, melde)
     verlauf, stand = [], [0, 1]                                 # stand: der wievielte von wie vielen Wegen gerade umgelagert wird
 
     def runde(i, g, e):
         verlauf.append(dict(masse=e.masse, max=float(e.s.max()), **({"knick": e.knick} if np.isfinite(e.knick) else {})))
         phase("Umlagern bis jeder Knoten hält", strecke("umlagern", (stand[0] + e.anteil) / stand[1]))
         zeige(g)
-    weich = any(a.sitz for a in B.anschluesse)
-    sitze = ((1.0, 1.0), (0.4, 1.0)) if weich else ((None, 1.0),)
     um.update(knicken=B.knicken, rest=1.06)
-    reserve = 0.975                                             # der CAD-Körper weicht in der dritten Stelle vom Gitter ab
     pruefung = []
 
     def moeglich():
