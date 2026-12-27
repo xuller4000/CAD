@@ -1,7 +1,7 @@
 // Urheber: Tristan Glas, © 2026
 import { Ansicht, kantig, zerlege } from './ansicht.js';
 import { Aufbau } from './aufbau.js';
-import { Kosten, euro } from './kosten.js';
+import { Kosten } from './kosten.js';
 import { BAURAUM, ausWinkel, ausX, ausZ, gedreht, heraus, hinein, rund, zuWinkel } from './kos.js';
 import { Stoffe, abweichung, benenne, rechneZul, uebernimm } from './stoffe.js';
 import { ablage, el, glatt, haken, herunter, kopf, kreuz, lies, merkeFeld, mit, pfeil, svg, teil, zahl, zeile } from './teile.js';
@@ -58,7 +58,6 @@ function wahlfeld(paare, wert, nimm, name) {
 }
 const schalter = (an, nimm, name) => el('input.schalter', { type: 'checkbox', checked: an, 'aria-label': name, role: 'switch', 'data-spur': +an, onchange: e => { tipp(); nimm(e.target.checked); } });
 const auswahl = (paare, wert, nimm, name) => el('select', { 'aria-label': name, onchange: e => nimm(paare[e.target.selectedIndex][0]) }, paare.map(([k, t]) => el('option', { selected: k === wert }, t)));
-const regler = (min, max, wert, nimm, fertig, name) => { const i = el('input', { type: 'range', min, max, value: wert, 'aria-label': name, oninput: () => { fuell(); nimm(+i.value); }, onchange: fertig }), fuell = () => i.style.setProperty('--p', `${100 * (i.value - min) / (max - min)}%`); fuell(); return i; };
 // Seiten werden bei jeder Änderung neu gebaut. Damit Schieber und Schalter trotzdem gleiten, starten sie dort, wo sie vorher standen
 const spuren = new Map();
 function gleite(t) {
@@ -289,11 +288,10 @@ const SEITEN = {
   },
   fertigung() {
     const f = auf().fertigung ??= {}, V = S.start.verfahren, { gruppe: g, verfahren: ueblich } = auf().werkstoff, passt = v => v.key == 'frei' || (ueblich?.length ? ueblich.includes(v.key) : !v.gruppen || !g || g == 'sonst' || v.gruppen.includes(g)), v = V.find(v => v.key == f.verfahren), W = S.werte || {};
-    const nimm = k => { if (k != v?.key) tipp(); auf().fertigung = { verfahren: k, ...(f.zug && { zug: f.zug }) }; geaendert(true); }, reihe = q => el('button.zeile.wahl' + (q === v ? '.an' : ''), { 'aria-pressed': String(q === v), onclick: () => nimm(q.key) }, el('span', { style: 'flex:1' }, q.titel, q === v && el('small', null, q.kurz)), q === v && haken(), preis(q));
-    const preis = q => { const p = K.preisFuer(q.key); return p && el('b' + (p.nein.length ? '.fraglich' : ''), null, euro(p.stueck)); }, zeigt = K.d && V.some(q => K.preisFuer(q.key));
+    const nimm = k => { if (k != v?.key) tipp(); auf().fertigung = { verfahren: k, ...(f.zug && { zug: f.zug }) }; geaendert(true); }, reihe = q => el('button.zeile.wahl' + (q === v ? '.an' : ''), { 'aria-pressed': String(q === v), onclick: () => nimm(q.key) }, el('span', { style: 'flex:1' }, q.titel, q === v && el('small', null, q.kurz)), q === v && haken());
     const da = V.filter(passt), rest = V.filter(q => !passt(q)), zug = f.zug ?? 'auto', eigen = Array.isArray(zug), zahlen = [['wand', 'Mindestwand', 'mm'], ['schraege', 'Formschräge', '°'], ['radius', 'Mindestradius', 'mm'], ['oeffnung', 'Kleinste Öffnung', 'mm']].filter(([k]) => W[k] != null);
     return [kopf('Fertigung', 'Myzel hält Mindestwand, Radien und Formschrägen des Verfahrens von selbst ein.'),
-      el('div.gruppe', null, da.map(reihe)), zeigt && el('p.klein', null, `Preis je Stück bei ${zahl(K.d.menge, 0)} Stück`),
+      el('div.gruppe', null, da.map(reihe)),
       rest.length > 0 && klapp('rest', 'Für diesen Werkstoff unüblich', rest.includes(v), el('div.gruppe', null, rest.map(reihe))),
       v?.zug && [teil(v.key == 'fraesen3' ? 'Werkzeugachse' : 'Entformungsrichtung', ['Auto:', 'Myzel nimmt die Richtung, in der am wenigsten aufgefüllt werden muss.'], v.key != 'fraesen3' && ['X, Y, Z:', 'Die beiden Formhälften öffnen sich längs dieser Achse.']), wahlfeld([['auto', 'Auto'], ['x', 'X'], ['y', 'Y'], ['z', 'Z'], ['eigen', 'Eigene']], eigen ? 'eigen' : zug, k => { f.zug = k == 'eigen' ? [0, 0, 1] : k; geaendert(true); }, 'Entformungsrichtung'),
         eigen && vektor(zug, ['X', 'Y', 'Z'], { name: 'Richtung', neu: true })],
@@ -303,13 +301,13 @@ const SEITEN = {
   rechnen() {
     if (S.lauf?.projekt == S.name && S.lauf.zustand == 'rechnet') return laufseite();
     const p = S.P;
-    const rho = auf().werkstoff.rho, text = () => `${zahl(100 * p.anteil, 0)} %` + (rho ? `, ${gewicht(p.anteil * S.volumen * rho)}` : ''), wert = el('span', null, text());
+    const rho = auf().werkstoff.rho, voll = S.volumen * rho; if (!p.leicht && !p.ziel && voll > 0) p.ziel = +(.2 * voll).toPrecision(2);
     return [kopf('Rechnen', 'Dauert je nach Teil einige Minuten bis Stunden. Du siehst zu, wie das Teil wächst. Ein vorhandenes Ergebnis bleibt, bis das neue fertig ist.'), S.lauf?.projekt == S.name && ['fehler', 'abgebrochen'].includes(S.lauf.zustand) && el('div.hinweis.fehler', null, S.lauf.zustand == 'abgebrochen' ? 'Die letzte Rechnung wurde abgebrochen.' : `Die letzte Rechnung ist gescheitert: ${S.lauf.fehler.replace(/[^.!?]$/, '$&.')}`, S.ergebnis ? ' Das vorige Ergebnis ist noch da.' : ''),
       el('div.gruppe', null, ['anschluesse', 'lasten', 'werkstoff', 'fertigung'].map(k => el('button.zeile.wahl', { onclick: () => geh(k) }, el('span', { style: 'flex:1' }, SCHRITTE.find(q => q[0] == k)[1]), el('b' + (fehler(k).length ? '.offen' : ''), null, stand(k)), pfeil()))),
       teil('Gründlichkeit', ['Entwurf:', 'Grobes Netz, zeigt schnell, wohin das Material will. Kein Nachweis.'], ['Standard:', 'Passt für die meisten Teile, geprüft auf zwei Netzen.'], ['Fein:', 'Das leichteste Ergebnis, dauert am längsten.']), wahlfeld([['entwurf', 'Entwurf'], ['standard', 'Standard'], ['fein', 'Fein']], p.stufe, k => { p.stufe = k; geaendert(true); }, 'Gründlichkeit'),
-      teil('Gewicht', ['So leicht wie möglich:', 'Myzel sucht von mehreren Anfängen aus und rechnet mit dem leichtesten Teil weiter, das hält. Dauert länger.'], ['Startmasse:', 'Eine Suche, die mit dieser Masse beginnt. Auch hier nimmt Myzel ab, bis die Grenze erreicht ist. Es ist kein Zielgewicht.']), wahlfeld([['leicht', 'So leicht wie möglich'], ['start', 'Startmasse']], p.leicht ? 'leicht' : 'start', k => { p.leicht = k == 'leicht'; geaendert(true); }, 'Gewicht'),
-      !p.leicht && el('div.gruppe', null, zeile('Start mit', wert), el('div.mehr', null, regler(5, 50, Math.round(100 * p.anteil), v => { p.anteil = v / 100; wert.textContent = text(); }, () => geaendert(), 'Startmasse in Prozent des Bauraums'), el('p.klein', null, 'Nur der Anfang der Suche, kein Zielgewicht.'))),
-      hinweisbox, el('button.knopf.blau.breit', { id: 'starten', style: 'margin-top:16px;position:relative', disabled: !!fehler().length, onclick: starten }, S.ergebnis ? 'Neu berechnen' : 'Berechnen')];
+      teil('Gewicht', ['So leicht wie möglich:', 'Myzel sucht von mehreren Anfängen aus und rechnet mit dem leichtesten Teil weiter, das hält.'], ['Zielgewicht:', 'Das Teil wird so schwer und nutzt das Material für möglichst wenig Spannung. Hält es damit nicht, nimmt Myzel das leichteste Teil, das hält.']), wahlfeld([['leicht', 'So leicht wie möglich'], ['ziel', 'Zielgewicht']], p.leicht ? 'leicht' : 'ziel', k => { p.leicht = k == 'leicht'; geaendert(true); }, 'Gewicht'),
+      !p.leicht && el('div.gruppe', null, zeile('Zielgewicht', feld(p, 'ziel', 'kg', { name: 'Zielgewicht', ueber: 0, max: voll || 1e6 }))),
+      hinweisbox, el('button.knopf.blau.breit', { id: 'starten', style: 'margin-top:16px;position:relative', disabled: !!fehler().length || !p.leicht && !p.ziel, onclick: starten }, S.ergebnis ? 'Neu berechnen' : 'Berechnen')];
   },
   kosten() { return K.seite(); },
   ergebnis() {
@@ -319,11 +317,11 @@ const SEITEN = {
     const wert = x => el('b', null, erm > 0 || fk > 0 ? `${prozent(x / e.grenze)} ausgelastet` : `${zahl(x, 0)} MPa`);      // bei schwingender Last ist x eine Auslastung mal Grenze, keine Spannung
     const last = [fk > 0 ? { t: 'Festigkeit', x: fk, s: `nach FKM, Gesamtsicherheit ${zahl(e.fkm.j_ges, 2)}` } : { t: 'Festigkeit', x: mises / e.grenze, s: `${genau(mises)} von ${genau(e.grenze)} MPa` }, erm > 0 && { t: 'Ermüdung', x: erm }, kn && { t: 'Knicken', x: kn.faktor ? kn.soll / kn.faktor : 0, s: kn.faktor ? `${zahl(kn.faktor, kn.faktor < 10 ? 2 : 0)}-fache Last, gefordert ${zahl(kn.soll, 2)}-fach` : 'nichts steht unter Druck' }].filter(Boolean);
     const [w, u] = kilo(e.masse), voll = S.volumen * auf().werkstoff.rho, offen = ft?.punkte.filter(p => p.gut === false).length || 0;
-    const rat = e.bestanden ? '' : e.voll ? `Selbst der volle Bauraum käme ${e.voll.stelle ? `bei ${e.voll.stelle} ` : ''}auf ${fk > 0 ? prozent(e.voll.max / e.grenze) : `${zahl(e.voll.max, 0)} von ${genau(e.grenze)} MPa`}. ${e.voll.haelt ? 'Dort ist fast kein Spielraum, sicher hält es erst mit' : 'Halten wird es nur mit'} mehr Platz an dieser Stelle, einer längeren oder größeren Bohrung, einem festeren Werkstoff oder weniger Last.` : e.stufe == 'entwurf' ? 'Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : e.stelle ? `Die Spitze sitzt an der Bohrung ${e.stelle}. Dort hilft eine längere oder dickere Bohrung mehr als zusätzliche Masse.` : 'Mehr Startmasse oder ein größerer Bauraum helfen.';
+    const rat = e.bestanden ? '' : e.voll ? `Selbst der volle Bauraum käme ${e.voll.stelle ? `bei ${e.voll.stelle} ` : ''}auf ${fk > 0 ? prozent(e.voll.max / e.grenze) : `${zahl(e.voll.max, 0)} von ${genau(e.grenze)} MPa`}. ${e.voll.haelt ? 'Dort ist fast kein Spielraum, sicher hält es erst mit' : 'Halten wird es nur mit'} mehr Platz an dieser Stelle, einer längeren oder größeren Bohrung, einem festeren Werkstoff oder weniger Last.` : e.stufe == 'entwurf' ? 'Beim Entwurf ist das normal, mit Standard oder Fein weiterrechnen.' : e.stelle ? `Die Spitze sitzt an der Bohrung ${e.stelle}. Dort hilft eine längere oder dickere Bohrung mehr als zusätzliche Masse.` : 'Ein größerer Bauraum oder ein festerer Werkstoff helfen.';
     const datei = (f, t, kl) => el(kl ? 'a.knopf' + kl : 'a.zeile.wahl', { href: `/api/datei?name=${encodeURIComponent(f.name)}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}${f.name.endsWith('.html') ? '&zeigen=1' : ''}`, ...(f.name.endsWith('.html') ? { target: '_blank' } : { download: '' }), onclick: e => { if (S.start.eigen) { e.preventDefault(); f.name.endsWith('.html') ? sicher(hol)('zeigen', { name: f.name }) : sichern(f.name); } } }, t);
     const heisst = f => ({ step: f.name.includes('_rohteil') ? 'STEP als Rohteil' : 'STEP sichern', stl: 'STL für den Druck', html: '3D-Bericht' })[f.name.split('.').pop()], haupt = e.dateien.find(f => f.name == 'bauteil.step');
     return [e.veraltet && el('div.hinweis.fehler', { style: 'margin-top:0' }, el('span', null, 'Eingaben geändert. ', el('button.textknopf', { onclick: () => geh('rechnen') }, 'Neu berechnen'))),
-      el('div.masse', null, el('strong', null, w, el('em', null, u)), !e.veraltet && voll > e.masse && el('p', null, `${zahl(100 * (1 - e.masse / voll), 0)} % leichter als der Bauraum`)),
+      el('div.masse', null, el('strong', null, w, el('em', null, u)), !e.veraltet && voll > e.masse && el('p', null, e.ziel && e.masse > 1.03 * e.ziel ? `Ziel ${gewicht(e.ziel)} nicht erreicht, leichter hält es nicht` : `${zahl(100 * (1 - e.masse / voll), 0)} % leichter als der Bauraum`)),
       el('div.urteil' + (e.bestanden ? '' : '.nein'), null, zeichen(e.bestanden ? 'gut' : 'nein'), el('span', null, e.bestanden ? 'Hält' : 'Grenze überschritten', rat && el('small', null, rat))),
       el('div.gruppe', { style: 'margin-top:14px' }, last.map(l => el('div.stufe' + (l.x > 1 ? '.nein' : ''), null, el('div', null, el('span', null, l.t, l.s && el('small', null, l.s)), el('b', null, prozent(l.x))), el('div.balken', { style: `--w:${Math.min(100, 100 * l.x / 1.2).toFixed(1)}`, title: 'Der Strich ist die Grenze' }, el('i'))))),
       haupt && datei(haupt, 'STEP sichern', '.blau.breit.haupt'),
@@ -543,7 +541,7 @@ async function kopfzeile() { if (!S.start?.mac && !S.start?.menue) return; if (m
 let gemalt;
 function male() {
   const t = $('#tafel'), y = t.scrollTop, zurueck = gemalt == S.schritt ? merkeFeld(t) : null;
-  if (['fertigung', 'kosten'].includes(S.schritt)) K.frisch();
+  if (S.schritt == 'kosten') K.frisch();
   t.replaceChildren(...SEITEN[S.schritt]().flat(9).filter(Boolean)); t.scrollTop = y; schritteMalen(); hinweiseMalen(); gleite(t); rollt(); gemalt = S.schritt; frisch = false;
   zurueck?.();      // wer mit der Tabulatortaste arbeitet, bleibt an seiner Stelle
 }

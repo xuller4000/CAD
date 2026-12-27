@@ -83,7 +83,7 @@ def test_feinguss_wie_im_leitfaden():
     V = 1.8 * LB / s["rho"]
     r = kosten.rechne("feinguss", kugel(V, 35000, (110, 110, 40)), s, 5000)
     for name, dollar, faktor in (("Keramikschale", 3.5, 1.15), ("Schmelzen, Gießen, Ausschlagen", 4.8, 1.15), ("Abtrennen und Verputzen", 6.2, 1.15), ("Wachsmodell spritzen und Traube bauen", 0.94, 2.6), ("Metall", 10.34, 1.5)):
-        x = posten(r, name) / kosten.USD
+        x = posten(r, name, *(["Rücklauf umschmelzen"] if name == "Metall" else [])) / kosten.USD
         assert dollar / faktor < x < dollar * faktor, (name, x)
     ohne = sum(p["betrag"] for p in r["posten"] if p["name"] not in ("Ausschuss", "Gemeinkosten", "Gewinn", "Wärmebehandlung", "Auftrag abwickeln")) / kosten.USD
     assert 0.75 * 28.18 < ohne < 1.25 * 28.18
@@ -95,7 +95,7 @@ def test_druckguss_wie_im_leitfaden():
     V = 0.085 / s["rho"]
     F = kugel(V, V / 1.25, (110, 70, 25))
     r = kosten.rechne("druckguss", F, s, 100000, eigen=dict(stunde=110 * kosten.USD, werkzeug=18000 * kosten.USD))
-    x = (posten(r, "Metall", "Gießen", "Abgraten und Trowalisieren", "Druckgussform")) / kosten.USD
+    x = (posten(r, "Metall", "Rücklauf umschmelzen", "Gießen", "Abgraten und Trowalisieren", "Druckgussform")) / kosten.USD
     assert 0.8 < x < 1.6, x
 
 
@@ -121,7 +121,7 @@ def test_metalldruck_nach_simpson():
     s = w("Ti-6Al-4V (L-PBF, geglüht)")
     F = teil((100, 60, 40), 0.2)
     r = kosten.rechne("lpbf", F, s, 1)
-    assert posten(r, "Belichten") == pytest.approx(1.15 * F["V"] / (0.8 * 9.0) / 3600 * kosten.H["lpbf"][1])
+    assert posten(r, "Belichten") == pytest.approx(1.15 * F["V"] / (0.8 * 9.0) / 3600 * kosten.stundensatz("lpbf")[0])
     druck = posten(r, "Pulver", "Belichten", "Beschichten")
     n = posten(r, "Vorbereiten, Abtrennen, Stützen entfernen")
     assert n / (n + druck) == pytest.approx(0.35)
@@ -232,7 +232,7 @@ def test_kostenblatt():
     t = kosten.tabelle(v, s, 'Hebel; "groß"')
     assert t.startswith("\ufeffKostenblatt;\"Hebel; \"\"groß\"\"\"\r\n") and "Stückzahl;1234" in t and "Materialpreis in €/kg;1,8" in t
     for r in v["verfahren"]:
-        assert all(f"{r['titel']};{z};" in t.replace('"', "") for z in ("Herstellkosten", "Gemeinkosten", "Gewinn", "Preis"))
+        assert "Rechenweg" in t and "Abschreibung" in t and all(f"{r['titel']};{z};" in t.replace('"', "") for z in ("Herstellkosten", "Gemeinkosten", "Gewinn", "Preis"))
 
 
 @pytest.mark.parametrize("k", [k for k in fertigung.VERFAHREN if k != "frei"])
@@ -256,7 +256,39 @@ def test_fraessatz_zerlegt():
     """85 €/h am Markt sind 68 €/h Maschine und Bediener, dazu 25 % Gemeinkosten und Gewinn. Heraus kommt derselbe Preis."""
     r = kosten.rechne("fraesen3", teil(), w("EN AW-6082 T6"), 100)
     p = next(q for q in r["posten"] if q["name"] == "Schruppen")
-    assert p["betrag"] == pytest.approx(p["minuten"] / 60 * 68) and p["teile"]["Lohn"] == pytest.approx(p["minuten"] / 60 * 49.5)
+    assert p["betrag"] == pytest.approx(p["minuten"] / 60 * 68, rel=0.003) and p["teile"]["Lohn"] == pytest.approx(p["minuten"] / 60 * 49.5)
+
+
+def test_stundensaetze_aus_bestandteilen():
+    """Abschreibung, Zinsen, Raum, Energie, Instandhaltung und Lohn geben zusammen den Satz, der auch am Markt gilt."""
+    a, z = kosten.stundensatz(("Beispiel Symestic", 360e3, 10, 35, 12, 100 * 8500 / 360e3, 3240, 3500 / 3240 + 12 * (0.2 - kosten.STROM)))
+    assert a == pytest.approx(21.84, abs=0.01) and [q[0] for q in z][:5] == ["Abschreibung", "Zinsen", "Raum", "Energie", "Instandhaltung"]
+    for k in kosten.MASCHINEN:
+        a, z = kosten.stundensatz(k)
+        satz = (a + (0 if k in ("lpbf", "sls", "fdm") else kosten.H["hand"][1])) * (1.25 if "fraesen" in k else 1)
+        assert satz == pytest.approx(kosten.H[k][1], rel=0.03) and a == pytest.approx(sum(q[2] for q in z)), k
+    for art, paare in ((kosten.DRUCKGUSS, ((2000, 71), (20000, 134))), (kosten.PRESSE, ((3000, 214),))):
+        for x, soll in paare:
+            assert kosten.stundensatz(kosten._anlage(art, x))[0] + 49.5 == pytest.approx(soll, rel=0.02)
+
+
+@pytest.mark.parametrize("k", [k for k in fertigung.VERFAHREN if k != "frei"])
+def test_jeder_posten_mit_rechenweg(k):
+    """Kein Betrag ohne Rechenweg. Wo Arbeitszeit und Stundensatz stehen, ergeben sie zusammen Maschine und Lohn."""
+    s = next(q for q in werkstoffe.mitgeliefert() if k in q["verfahren"])
+    achsen = [dict(q, kerne=2, kernvolumen=4e4, hinterschnitt=0.02) for q in teil()["achsen"]]
+    F = teil(achsen=achsen, stellen=[dict(name="Lager A", art="Bohrung", d=20, l=40, cm2=25)] * 3, richtungen=2)
+    zahl = lambda t: float(t.split(" ")[0].replace(".", "").replace(",", "."))  # noqa: E731
+    for n in (1, 80, 5000):
+        r = kosten.rechne(k, F, s, n, 2)
+        for p in r["posten"]:
+            assert p["weg"] and all(len(q) == 2 and q[0] and q[1] and "nan" not in q[1] for q in p["weg"]), p["name"]
+            z = dict(map(tuple, p["weg"]))
+            if p["minuten"] and "Stundensatz" in z and p["name"] not in ("Schmelzen, Gießen, Ausschlagen", "Gedruckte Sandform", "Erwärmen und Schmieden"):
+                assert p["teile"].get("Lohn", 0) + p["teile"].get("Maschine", 0) == pytest.approx(p["minuten"] / 60 * zahl(z["Stundensatz"]), rel=0.02), p["name"]
+        assert r["saetze"] and all(sum(q[2] for q in x["zeilen"]) == pytest.approx(x["summe"]) for x in r["saetze"])
+    e = kosten.rechne(k, F, s, 80, eigen=dict(stunde=99))
+    assert [x["eigen"] for x in e["saetze"]].count(99.0) == 1, [(x["titel"], x["eigen"]) for x in e["saetze"]]
 
 
 def test_server_rechnet_kosten(tmp_path):

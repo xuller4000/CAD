@@ -184,8 +184,9 @@ class Strecke:
         return a + (b - a) * min(1.0, max(0.0, x))
 
 
-def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None, leicht=False):
+def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=print, phase=lambda *_: None, vorschau=lambda *_: None, leicht=False, ziel=None):
     """leicht: mehrere Anfänge durchsuchen und mit dem leichtesten weitermachen, statt nur mit der Startmasse anteil.
+    ziel: Zielgewicht in kg. Das Teil wird so schwer und nutzt die Masse für die kleinste Spitze. Hält es damit nicht, wird es so leicht wie möglich.
     Von der Aufgabendatei bis zu STEP, STL, INP, HTML und Bericht. phase(Name, Anteil 0..1), vorschau(Feld, Ursprung, h, Aufgabe)."""
     t0, ordner = time.time(), Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
@@ -198,18 +199,18 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     norm = ordner / "aufgabe_norm.json"
     echt = {**d, "massstab": m, "bauraum": str((Path(pfad).parent / d["bauraum"]).resolve())}
     norm.write_text(json.dumps(echt), encoding="utf-8")
-    grob, fein, um = einstellungen({**d, "werkstoff": {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}}, volumen(tri) / m**3, stufe, anteil)
+    grob, fein, um = einstellungen({**d, "werkstoff": {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}}, (V := volumen(tri) / m**3), stufe, ziel / (V * d["werkstoff"]["rho"] * m**3) if ziel else anteil)
     voll = {**VOREINSTELLUNG, **grob}
     zugrichtung(norm, echt, m, 1.6 * voll["h"], melde)
     zul = fein["grenze"]
     um["strak"] = STUFEN[stufe]["strak"]
     wege = glaettungen(um["strak"]) if leicht else [um["strak"]]
-    strecke = Strecke(um["runden"], len(wege), 3 if leicht else 1, 5 if fein["kontrolle"] else 0)
+    strecke = Strecke(um["runden"], len(wege), 3 if leicht or ziel else 1, 5 if fein["kontrolle"] else 0)
     # Abschnitt der Suche: (Titel, von, bis, Anzahl Bilder). Die Stränge sind der Notweg, wenn das feine Gitter nichts Tragendes liefert
     suche = dict(naehrboden=("Nährboden", 0, 0.08, 1), lastweg=("Lastwege suchen", 0.08, 0.4, 51), wand=("Wandstärken anpassen", 0.42, 1, 37), keimung=("Keimung", 0.08, 0.1, 1),
                  anpassung=("Stränge anpassen", 0.1, 0.15, voll["anpassung"]), optimum=("Lastwege suchen", 0.15, 0.35, voll["optimum"]), haut=("Form wachsen lassen", 0.35, 0.6, voll["haut"] * voll["runden"]),
                  fein=("Feinschritt", 0.6, 0.8, voll["haut_fein"]), form=("Glätten und dimensionieren", 0.8, 1, 2 * fein["schritte"]))
-    zaehler, anfang = {}, [0, 1]
+    zaehler, anfang = {}, [0, 3 if ziel else 1]
 
     def merken(stufe_, A, f, *_):
         titel, a, e, n = suche.get(stufe_, suche["form"])
@@ -232,10 +233,19 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             zaehler.clear()
         weg = partial(lastweg.leichteste, runde=runde) if leicht else lastweg.suche
         B, z, kg = weg(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
-        if leicht:
+        if ziel and kg > 0.97 * ziel:                           # knapp: vielleicht trägt ein anderer Anfang mit weniger
+            melde(f"Zielgewicht {ziel:.3f} kg, der erste Weg braucht {kg:.3f} kg: weitere Anfänge")
+            try:
+                n = lastweg.leichteste(norm, 1.8 * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], anfaenge=(0.6, 1.6), h_form=voll["h_form"], melde=melde, merken=merken, runde=lambda k, _: runde(k + 1, 3))
+                B, z, kg = min(((B, z, kg), n), key=lambda q: q[2])
+            except MemoryError:
+                raise
+            except Exception as e:
+                melde(f"Kein weiterer Anfang trägt ({type(e).__name__}, {e})")
+        if leicht or ziel and kg > 0.97 * ziel:
             B, z, _ = lastweg.ausduennen(B, z, kg, 0.975 * zul, melde=melde, merken=merken)
         g = z[0]
-        um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, auskosten=leicht)
+        um.update(dicke=lastweg.WAND - 0.1, kehle=2.0, hals=0.8 * lastweg.WAND, auskosten=leicht, gewicht=ziel)
     except MemoryError:
         raise
     except Exception as e:
@@ -303,7 +313,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             g = umlage.nachlegen(g, rund, np.asarray(z[3], float), float(z[4]), np.vstack([X for X, _ in heiss]), np.concatenate([s for _, s in heiss]), zul, ziel=max(0.92 - 0.015 * versuch, 0.86))   # jede Runde etwas früher ansetzen
             continue
         reserve *= 0.99
-        um = {**um, "rest": 1.03, "runden": 6, "schritt": 0.12, "tausch": 0.008, "rate": 0.004, "nur_halten": True, "auskosten": False, "strak": ()}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
+        um = {**um, "rest": 1.03, "runden": 6, "schritt": 0.12, "tausch": 0.008, "rate": 0.004, "nur_halten": True, "auskosten": False, "gewicht": None, "strak": ()}     # fehlt nur noch wenig: nichts mehr abnehmen, fertig sobald es hält
         melde(f"CAD-Nachweis: Auslastung {100 * spitze / zul:.0f} %, noch eine Runde für diese Stellen")
         if n["max"] > zul:                                      # nur dort tiefer zielen, wo der CAD-Körper mehr misst als das Gitter
             o, h = np.asarray(z[3], float), float(z[4])
@@ -345,7 +355,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     b["stelle"] = bohrung_bei(C, max(b["nachweis"], key=lambda n: n["max"])["ort"])
     for i, l in enumerate(C.nachweise):
         nachweis.schreibe_inp(ordner / (f"{name}.inp" if len(C.nachweise) == 1 else f"{name}_{i + 1}.inp"), X, E, satz, C, l)
-    b.update(name=name, stufe=stufe, dauer=time.time() - t0, sitz="elastisch" if weich else "starr", **({"fkm": B.fkm.beschreibung()} if B.fkm else {}), werkstoff=d["werkstoff"], verlauf=verlauf)
+    b.update(name=name, stufe=stufe, dauer=time.time() - t0, sitz="elastisch" if weich else "starr", **({"fkm": B.fkm.beschreibung()} if B.fkm else {}), werkstoff=d["werkstoff"], verlauf=verlauf, **({"ziel": ziel} if ziel else {}))
     (ordner / f"{name}.json").write_text(json.dumps(b, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     ansicht.aus_nachweis(ordner / f"{name}.html", b, bild, d.get("name", name))
     shutil.rmtree(ordner / "ccx", ignore_errors=True)

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -491,7 +492,7 @@ def rechne(*a, phase, **k):
     import trimesh
     loch_schliessen(trimesh.creation.box((1, 1, 1)).triangles, np.zeros(3), np.array([0, 0, 1.0]), 0.1)
 ablauf.rechne = rechne
-sys.exit(rechner.main("x.json", sys.argv[1], "bauteil", "entwurf", 0.2))"""
+sys.exit(rechner.main("x.json", sys.argv[1], "bauteil", "entwurf", "leicht"))"""
     for art, erwartet in (("fremd", "Im Schritt „Keimung“"), ("eigen", "Kein Loch mit Radius 0.1"), ("voll", "Die Festplatte ist voll")):
         assert subprocess.run([sys.executable, "-c", skript, str(tmp_path / art), art], cwd=Path(__file__).parents[1]).returncode == 2
         fehler = json.loads((tmp_path / art / "fortschritt.jsonl").read_text(encoding="utf-8").splitlines()[-1])["fehler"]
@@ -695,7 +696,7 @@ def _mit_ergebnis(W):
     """Beispielprojekt mit allem, was sich einstellen lässt, und einem Ergebnis aus kleinen Dateien."""
     d = W.beispiel()
     p = d["projekt"]
-    p.update(stufe="fein", leicht=False, anteil=0.31, nacheinander=True, kosten=dict(menge=250, lose=2, material=1.9))
+    p.update(stufe="fein", leicht=False, ziel=0.31, nacheinander=True, kosten=dict(menge=250, lose=2, material=1.9))
     p["aufgabe"].update(fertigung=dict(verfahren="sandguss"), knicken=4, systeme=[dict(name="System 1", winkel=[10, 0, 0], aus=dict(art="flaeche", achse=[0, 0, 1]))])
     p["aufgabe"]["werkstoff"]["sigma_zul"] = 201.5
     W.speichere(p, d["name"])
@@ -728,14 +729,14 @@ def test_mycel_datei_traegt_alles(dienst, tmp_path):
     assert d["ergebnis"]["masse"] == 1.25 and [q["name"] for q in d["ergebnis"]["dateien"]] == ["bauteil.html", "bauteil.step", "bauteil.stl"] and d["ergebnis"]["veraltet"] == W.ergebnis(name)["veraltet"]
     assert next(q for q in dort.db.liste() if q["name"] == "Mein Guss")["preis"] == 7.5 and dort.bilder(d["name"]) == []
     # seit dem Sichern geändert: Beides bleibt, die Datei geht als eigenes Projekt auf
-    p["anteil"] = 0.5
+    p["ziel"] = 0.5
     W.speichere(p, name)
     neu = W.auspacken(name + ".mycel", roh)
-    assert neu["name"] == name + " 2" and neu["projekt"]["anteil"] == 0.31 and W.lade(name)["projekt"]["anteil"] == 0.5
+    assert neu["name"] == name + " 2" and neu["projekt"]["ziel"] == 0.31 and W.lade(name)["projekt"]["ziel"] == 0.5
     # ohne Ergebnis geht es genauso
     shutil.rmtree(W.pfad(name) / "ergebnis")
     ohne = dort.auspacken("ohne.mycel", W.projektdatei(name)[0])
-    assert ohne["ergebnis"] is None and ohne["projekt"]["anteil"] == 0.5
+    assert ohne["ergebnis"] is None and ohne["projekt"]["ziel"] == 0.5
 
 
 def test_mycel_datei_sichern_fragt_nur_einmal(dienst, tmp_path):
@@ -750,17 +751,17 @@ def test_mycel_datei_sichern_fragt_nur_einmal(dienst, tmp_path):
     ziel.parent.mkdir()
     f.sicher = ziel.with_suffix("")                             # Endung vergessen
     assert sichere() == str(ziel) and f.gefragt == 2
-    p["anteil"] = 0.44
+    p["ziel"] = 0.44
     W.speichere(p, name)
     assert sichere() == str(ziel) and f.gefragt == 2            # wieder in dieselbe Datei
-    assert server.projektdatei.lies(ziel.read_bytes())["projekt"]["anteil"] == 0.44 and [q.name for q in ziel.parent.iterdir()] == ["Halter.mycel"]
+    assert server.projektdatei.lies(ziel.read_bytes())["projekt"]["ziel"] == 0.44 and [q.name for q in ziel.parent.iterdir()] == ["Halter.mycel"]
     ziel.write_bytes(ziel.read_bytes() + b"\0")                 # jemand anders war an der Datei
     f.sicher = tmp_path / "Ablage" / "Zweite.mycel"
     assert sichere() == str(f.sicher) and f.gefragt == 3 and f.vorschlag == "Halter.mycel"
     f.sicher = tmp_path / "Dritte.mycel"
     assert sichere(unter=True) == str(f.sicher) and f.gefragt == 4
     # aus dem Finder geöffnet: Sichern geht in diese Datei zurück
-    p["anteil"] = 0.2
+    p["ziel"] = 0.2
     W.speichere(p, name)
     f.gebracht = str(tmp_path / "Ablage" / "Zweite.mycel")
     assert json.loads(dienst("api/gebracht", {})[1])["name"] == "Zweite"
@@ -795,7 +796,7 @@ def test_mycel_datei_von_fremden(tmp_path):
             return d
         return f
     # Pfade nach draußen: der Bauraum heißt immer bauraum.*, fremde Dateien fallen weg
-    d = W.auspacken("a.mycel", bau(anders("projekt.json", lambda j: (j.update(anteil=0.11), j["aufgabe"].update(bauraum="../../raus.stl"))), [("../raus.txt", "x"), ("ergebnis/../../raus.txt", "x"), ("ergebnis/lauf.sh", "x"), ("/tmp/raus_mycel", "x")]))
+    d = W.auspacken("a.mycel", bau(anders("projekt.json", lambda j: (j.update(ziel=0.11), j["aufgabe"].update(bauraum="../../raus.stl"))), [("../raus.txt", "x"), ("ergebnis/../../raus.txt", "x"), ("ergebnis/lauf.sh", "x"), ("/tmp/raus_mycel", "x")]))
     assert d["projekt"]["aufgabe"]["bauraum"] == "bauraum.stl" and not list(tmp_path.rglob("raus*")) and not list(tmp_path.rglob("*.sh"))
     vorher = sorted(q.name for q in W.ordner.iterdir())
     for schlecht, text in ((b"kein zip", "beschädigt"), (gut[:-400], "beschädigt"), (bau(lambda d: {k: v for k, v in d.items() if not k.startswith("bauraum")}), "beschädigt"),
@@ -804,3 +805,26 @@ def test_mycel_datei_von_fremden(tmp_path):
         with pytest.raises(ValueError, match=text):
             W.auspacken("b.mycel", schlecht)
     assert sorted(q.name for q in W.ordner.iterdir()) == vorher
+
+
+def test_zielgewicht_im_projekt(tmp_path, monkeypatch):
+    """Alte Projekte mit Startmasse rechnen so leicht wie möglich. Ein Zielgewicht geht als Masse an den Rechner, ohne Zahl startet nichts."""
+    befehle = []
+    monkeypatch.setattr(server, "rechenbefehl", lambda *a: befehle.append(a) or ["true"])
+    monkeypatch.setattr(server, "Lauf", lambda *a, **k: types.SimpleNamespace(ende=True, projekt=None))
+    W = server.Werkstatt(tmp_path)
+    p = W.beispiel()["projekt"]
+    n = p["aufgabe"]["name"]
+    assert "anteil" not in p and p["leicht"]
+    alt = {**p, "anteil": 0.35, "leicht": False}
+    W.speichere(alt, n)
+    W.rechnen()
+    p.update(leicht=False, ziel=1.25)
+    W.speichere(p, n)
+    W.rechnen()
+    assert [b[-1] for b in befehle] == ["leicht", 1.25]
+    for falsch in (None, 0, "schwer"):
+        p["ziel"] = falsch
+        W.speichere(p, n)
+        with pytest.raises(ValueError, match="Zielgewicht"):
+            W.rechnen()

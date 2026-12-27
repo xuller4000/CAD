@@ -41,6 +41,7 @@ UMLAGE = dict(
     schlagen=None,      # so leicht (kg) ist ein anderer Weg schon: Kommt dieser nicht mehr heran, wird er nicht weiter verlängert
     nur_halten=False,   # mit der ersten haltenden Runde aufhören statt weiter abzunehmen
     knicken=0.0,        # geforderter Abstand zur Knicklast, 0 = nicht rechnen
+    gewicht=None,       # Zielgewicht in kg: so schwer soll die Form werden und dabei die kleinste Spitze haben. None = so leicht, wie die Grenze es zulässt
 )
 
 
@@ -381,6 +382,17 @@ def nasen_weg(g, fest, o, h, X, s, grenze, anteil=0.15, halb=np.inf):
     return g, weg
 
 
+def auf_gewicht(g, frei, loch, zellen):
+    """Die Form rundum gleichmäßig dicker, bis sie ohne die Bohrungen so viele Zellen füllt. Schwerere bleiben, wie sie sind."""
+    a, b, voll = 0.0, float(np.max(g)), loch > 0
+    if ((g < 0) & voll).sum() >= zellen:
+        return g
+    for _ in range(30):
+        m = (a + b) / 2
+        a, b = (m, b) if ((np.maximum(g - m, frei) < 0) & voll).sum() < zellen else (a, m)
+    return np.maximum(g - np.float32(a), frei).astype(np.float32)
+
+
 def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **kw):
     """z: (g, loch, bau, o, h) wie aus endform(). Rückgabe: (g der leichtesten haltenden Form, Verlauf, gehalten).
     moeglich: wird vor jeder Verlängerung gefragt, ob die Grenze überhaupt erreichbar ist."""
@@ -453,7 +465,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     druck, strak = None, {max(1, int(a * P["runden"])): s for a, *s in P["strak"]}
     ab, bis = 0, min([*strak, P["runden"]])
     t0, bestwert, verlauf, beste, grund = time.time(), [], [], None, np.full(g.shape, 99, np.float32)
-    g = sauber(g, dick=not V.frei)
+    g, ziel, echt = sauber(g, dick=not V.frei), P["gewicht"], grenze
+    if ziel:
+        g = sauber(auf_gewicht(g, frei, loch, ziel / auf.werkstoff["rho"] / h**3))
     if not ganz(g, 1.0):
         g = sauber(anbinden(auf, (g, z[1], bau, o, h), melde=melde, hals=P["hals"])[0])
         if not ganz(g):
@@ -465,33 +479,39 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         e = spannungen(auf, g, loch, o, h, P["netz"], P["sitze"], grenze, P["p"], knick=knick, betonung=None if druck is None else lambda X: vom_gitter(druck, o, h, X))
         smax, ort = float(e.s.max()), e.X[e.s.argmax()]
         lam = e.knick if knick else lam
-        text = f"Spitze {smax:.0f} von {grenze:.0f} MPa bei {np.round(ort).astype(int).tolist()}, {int((e.s > grenze).sum())} Knoten darüber"
+        text = f"Spitze {smax:.0f} von {echt:.0f} MPa bei {np.round(ort).astype(int).tolist()}, {int((e.s > echt).sum())} Knoten darüber"
         if P["knicken"]:                                        # ab hier zählt die schärfere der beiden Auslastungen
-            smax = max(smax, 1.02 * P["knicken"] / lam * grenze)
+            smax = max(smax, 1.02 * P["knicken"] / lam * echt)
             text += f", Knickfaktor {lam:.2f}" + ("" if knick else " (zuletzt)")
-        haelt = smax <= grenze
-        verlauf.append(dict(runde=i, masse=e.masse, max=smax, u=e.sitze[0][1], ueber=int((e.s > grenze).sum()), sitze=e.sitze, knick=lam if P["knicken"] else None))
+        if ziel:
+            # Die Runde rechnet mit der Spitze, die bei genau dem Zielgewicht zu erwarten ist (Biegung: Spannung etwa wie Masse hoch -1,5).
+            # Ist die Form schwerer, liegt sie darüber und es wird abgenommen, ist sie am Ziel, sinkt nur noch die Spitze
+            grenze = min(echt, smax * float(np.clip((e.masse / ziel)**1.5, 0.9, 1.5)))
+        haelt = smax <= echt
+        verlauf.append(dict(runde=i, masse=e.masse, max=smax, u=e.sitze[0][1], ueber=int((e.s > echt).sum()), sitze=e.sitze, knick=lam if P["knicken"] else None))
         melde(f"Umlagern {i + 1}/{letzte + 1}: {e.masse:.3f} kg, {text} ({time.time() - t0:.0f} s)")
         if merken:
             e.anteil = (i + 1) / (letzte + 1)
             merken(i, g, e)
         # Ein paar Knoten knapp darüber genügen, wenn danach am CAD-Körper nachgelegt wird: Sie wandern mit jedem Netz woandershin
-        gut = haelt or bool(e.s.max() <= P["rest"] * grenze and (e.s > grenze).sum() < 30 and (not P["knicken"] or lam >= 1.02 * P["knicken"]))
-        wert = (gut, -e.masse * max(1.0, smax / grenze)**0.5 if gut else -smax)
+        gut = haelt or bool(e.s.max() <= P["rest"] * echt and (e.s > echt).sum() < 30 and (not P["knicken"] or lam >= 1.02 * P["knicken"]))
+        # Am Zielgewicht (auf 1 %) zählt die Spitze, daneben vor allem der Abstand zum Ziel
+        kosten = ziel * (1 + 5 * max(0.0, abs(e.masse / ziel - 1) - 0.01) + 0.2 * smax / echt) if ziel else e.masse * max(1.0, smax / echt)**0.5
+        wert = (gut, -kosten if gut else -smax)
         if beste is None or wert > beste[0]:
             beste = wert, g.copy(), i
         bestwert.append(-beste[0][1] if beste[0][0] else np.inf)
         if i == letzte and not beste[0][0] and letzte < 3 * P["runden"] - 1:
             q = [e_["max"] for e_ in verlauf[ab:]]              # noch nicht am Ziel, aber es geht voran: weitermachen. Vor dem Straken zählt nicht, das hob die Spitze
             n = [e_["ueber"] for e_ in verlauf[ab:]]            # eine einzelne Spitze springt, die Zahl der Stellen darüber zeigt, ob es vorangeht
-            if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze or min(n[-3:]) < 0.9 * min(n[:-3])) and (min(q[-3:]) < 1.06 * grenze or moeglich()):
+            if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * echt or min(n[-3:]) < 0.9 * min(n[:-3])) and (min(q[-3:]) < 1.06 * echt or moeglich()):
                 letzte += 3
         vorher = min(bestwert[ab:-4], default=np.inf)
         # Der Gewinn je Runde lässt nach, mehr als das Dreifache der letzten vier Runden kommt nicht mehr. Reicht das nicht gegen einen fertigen Weg, ist Schluss
         lohnt = P["schlagen"] is None or not np.isfinite(vorher) or bestwert[-1] - 3 * (vorher - bestwert[-1]) < P["schlagen"]
-        if i == letzte and lohnt and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and (verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"] or sum(q["max"] <= grenze for q in verlauf[-4:]) in (1, 2)):
+        if i == letzte and lohnt and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and (not ziel or e.masse > 1.01 * ziel) and (verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"] or sum(q["max"] <= echt for q in verlauf[-4:]) in (1, 2)):
             letzte += 3                                         # hält und wird noch deutlich leichter, oder hält gerade erst: jetzt kann noch etwas weg
-        if i == letzte and P["auskosten"] and lohnt and beste[0][0] and letzte < 3 * P["runden"] - 1 and bestwert[-1] < 0.995 * vorher:
+        if i == letzte and (P["auskosten"] or ziel) and lohnt and beste[0][0] and letzte < 3 * P["runden"] - 1 and bestwert[-1] < 0.995 * vorher:
             letzte += 4
         if i == letzte or gut and P["nur_halten"]:
             break
@@ -552,6 +572,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         breit = float(np.clip((A * (e.s > grenze)).sum() / A.sum() / 0.01, 0, 1))
         eng = 1.02 * P["knicken"] / lam - 1 if P["knicken"] else 0.0
         mehr = P["rate"] * (P["zuwachs"] + breit / max(1 - breit, 1e-3) + np.clip(eng / 0.05, 0, 1)) * (g < 0).sum() * h**3 - beifang
+        if ziel:                                                # unter dem Zielgewicht darf die Form zügig wachsen
+            mehr = max(mehr, float(np.clip(ziel / auf.werkstoff["rho"] - inhalt, 0, 0.03 * inhalt)))
         netto = lambda tau: (bewegung(tau) * haut_).sum() * h * h  # noqa: E731
         if netto(np.exp(a)) > mehr:
             b = np.log(max(np.abs(Gn).max(), 1e-11))
@@ -577,6 +599,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             grenzrate = min(grenzrate, -P["rate"] * mut * max(breit, np.clip((smax / grenze - 1.05) / 0.3, 0, 0.5)) * (g < 0).sum() * h**3)
         if P["auskosten"] and gut:                              # einzelne Knoten knapp darüber sind geschont, der kalte Rest kann weiter weg
             grenzrate = max(grenzrate, 0.5 * P["rate"] * (g < 0).sum() * h**3)
+        if ziel:                                                # nie unter das Ziel, und was fehlt, kommt dazu
+            grenzrate = min(grenzrate, float(np.clip(inhalt - ziel / auf.werkstoff["rho"], -0.02 * inhalt, 0.03 * inhalt)))
         grenzrate += beifang
         hub = P["tausch"] / max(1 - breit, 1e-3) * (g < 0).sum() * h**3 / max(plus, minus, 1e-9)
         if hub < 1:                                             # nur wenig auf einmal umschichten, sonst kippt bei schlanken Formen der Kraftfluss
@@ -627,7 +651,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             neu = wandhaltig(neu)
         verlauf[-1].update(halten=float((grund[nah] < 50)[haut_].mean()))
         g, i = neu, i + 1
-    wie = "Grenze nicht überall erreicht" if not beste[0][0] else "hält überall" if verlauf[beste[2]]["max"] <= grenze else "hält bis auf einzelne Knoten"
+    wie = "Grenze nicht überall erreicht" if not beste[0][0] else "hält überall" if verlauf[beste[2]]["max"] <= echt else "hält bis auf einzelne Knoten"
     melde(f"Umlagern: Runde {beste[2] + 1} gewählt, {wie}")
     V.boeden_lesen(beste[1], h, frei < 0, frei)
     return wandhaltig(beste[1]), verlauf, beste[0][0]

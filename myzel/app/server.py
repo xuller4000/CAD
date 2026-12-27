@@ -66,8 +66,11 @@ def _json(x):
 
 
 def _leicht(p):
-    """So leicht wie möglich? Projekte aus älteren Fassungen kennen die Wahl nicht, dort zählt eine selbst verstellte Startmasse."""
-    return bool(p.setdefault("leicht", p.get("anteil", 0.2) == 0.2))
+    """So leicht wie möglich? Sonst gilt das Zielgewicht. Ältere Projekte hatten eine Startmasse, auch die sollten leicht werden."""
+    p.pop("anteil", None)
+    if not p.get("leicht", True) and "ziel" not in p:
+        p["leicht"] = True
+    return bool(p.setdefault("leicht", True))
 
 
 def _ringe(p):
@@ -253,7 +256,7 @@ class Werkstatt:
                 raise ValueError("Der Körper in der Datei ist nicht geschlossen. Bitte als Volumenkörper exportieren.") from None
             raise ValueError(f"Die Datei ließ sich nicht lesen: {e}") from None
         d = dict(name=name, bauraum=f"bauraum{endung}", werkstoff={}, fertigung={}, anschluesse=[], lasten=[], knicken=3)      # Werkstoff, Nachweis und Fertigung legt der Mensch fest
-        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", anteil=0.2, leicht=True, ringe=True, behalten=True))
+        self._schreibe(o, dict(aufgabe=d, bohrungen=n["b"], stufe="standard", leicht=True, ringe=True, behalten=True))
         self.offen = name
         return self.lade(name)
 
@@ -344,9 +347,12 @@ class Werkstatt:
             f = [m["text"] for m in pruefe(p["aufgabe"]) if m["art"] == "fehler"]
             if f:
                 raise ValueError(f[0])
+            ziel = None if _leicht(p) else p.get("ziel")
+            if not _leicht(p) and not (isinstance(ziel, (int, float)) and 0 < ziel < 1e7):
+                raise ValueError("Zielgewicht: Bitte eine Masse eintragen.")
             e = _beiseite(o)
             (o / "aufgabe.json").write_text(json.dumps(p["aufgabe"], indent=1, ensure_ascii=False), encoding="utf-8")
-            self.lauf = Lauf(rechenbefehl(o / "aufgabe.json", e, "bauteil", p.get("stufe", "standard"), p.get("anteil", 0.2), *(["leicht"] if _leicht(p) else [])), e, lambda gut: _aufraeumen(o, gut))
+            self.lauf = Lauf(rechenbefehl(o / "aufgabe.json", e, "bauteil", p.get("stufe", "standard"), ziel or "leicht"), e, lambda gut: _aufraeumen(o, gut))
             self.lauf.projekt = o.name
         return dict(ok=True)
 

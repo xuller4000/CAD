@@ -264,3 +264,25 @@ def test_loses_auge_wird_angeschlossen_statt_alles_anzuhalten(tmp_path, monkeypa
     assert gemeldet[0] == 3 and gerufen
     m = [q["masse"] for q in v]
     assert len(set(np.round(m, 5))) == len(m), m
+
+
+def test_zielgewicht_wird_getroffen_und_senkt_die_spitze(tmp_path):
+    """Mit Zielgewicht wird das Teil so schwer wie verlangt, und die Spitze liegt klar unter der Grenze. Ein unerreichbares Ziel endet beim Teil, das noch hält."""
+    B, z = kragarm(tmp_path, 9.0)
+    lauf = lambda kg: umlage.umlagern(B, z, 260.0, melde=lambda *_: None, sitze=((None, 1.0),), runden=6, netz=5.0, rest=1.06, gewicht=kg)  # noqa: E731
+    _, v, _ = umlage.umlagern(B, z, 260.0, melde=lambda *_: None, sitze=((None, 1.0),), runden=6, netz=5.0, rest=1.06)
+    leicht = min(q["masse"] for q in v if q["max"] <= 1.06 * 260)
+    _, v, haelt = lauf(1.4 * leicht)
+    nah = [q for q in v if abs(q["masse"] / (1.4 * leicht) - 1) < 0.03]
+    assert haelt and nah and min(q["max"] for q in nah) < 0.85 * 260, [(q["masse"], q["max"]) for q in v]
+    _, v, haelt = lauf(0.3 * leicht)
+    assert haelt and all(q["masse"] > 0.45 * leicht for q in v if q["max"] <= 1.06 * 260)
+
+
+def test_auf_gewicht_fuellt_genau():
+    """Rundum dicker bis zur verlangten Zellenzahl, nie über den erlaubten Raum hinaus, Bohrungen zählen nicht mit."""
+    X = np.stack(np.meshgrid(*[np.arange(40.0)] * 3, indexing="ij"), -1) - 19.5
+    g, frei, loch = np.linalg.norm(X, axis=-1) - 6, np.abs(X).max(-1) - 14, np.linalg.norm(X[..., :2], axis=-1) - 3
+    neu = umlage.auf_gewicht(g, frei, loch, 9000)
+    assert abs(((neu < 0) & (loch > 0)).sum() - 9000) < 250 and (neu >= frei - 1e-6).all() and (neu <= g + 1e-6).all()
+    assert umlage.auf_gewicht(g, frei, loch, 10) is g

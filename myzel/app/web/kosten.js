@@ -22,12 +22,11 @@ export class Kosten {
     this.schluessel = jetzt; const nr = ++this.nr;
     try { const d = await this.u.hol('kosten', S.P); if (nr != this.nr || !S.P) return; this.d = d; this.fehler = null; }
     catch (e) { if (nr != this.nr) return; this.schluessel = null; this.d = null; this.fehler = e.message; }
-    this.u.schritte(); if (['kosten', 'fertigung'].includes(S.schritt)) this.u.bald();
+    this.u.schritte(); if (S.schritt == 'kosten') this.u.bald();
   }
   // Das betrachtete Verfahren: angetippt, sonst das der Auslegung, sonst das günstigste
   get r() { const L = this.d?.verfahren || []; return L.find(r => r.verfahren == this.wahl) || L.find(r => r.verfahren == this.S.P.aufgabe.fertigung?.verfahren) || L[0]; }
   stand() { return !this.S.ergebnis ? 'offen' : this.r ? euro(this.r.stueck) : this.fehler ? 'bitte prüfen' : '…'; }
-  preisFuer(key) { return this.d?.verfahren.find(r => r.verfahren == key); }
 
   seite() {
     const { S, feld, klapp, geaendert, tipp } = this.u; if (!S.ergebnis) return [kopf('Kosten'), el('p', null, 'Die Kosten folgen aus dem fertigen Teil. Erst berechnen.')];
@@ -53,6 +52,7 @@ export class Kosten {
         zeile(mit('Stundensatz', `Maschine und Bediener${/fraesen/.test(r.verfahren) ? ', samt Gemeinkosten und Gewinn' : ''}. Gilt wie Werkzeug und Angebot nur für ${r.titel}.`), feld(E, 'stunde', '€/h', { ueber: 0, max: 1e5, leer: 'Richtwert', name: 'Stundensatz', nach: raeum, neu: true })),
         !/fraesen|lpbf|sls|fdm/.test(r.verfahren) && zeile('Werkzeug', feld(E, 'werkzeug', '€', { ueber: 0, max: 1e8, leer: 'Richtwert', name: 'Werkzeugkosten', tausender: true, nach: raeum, neu: true })),
         zeile('Angebot je Stück', feld(E, 'angebot', '€', { ueber: 0, max: 1e8, leer: 'freiwillig', name: 'Angebot je Stück', nach: raeum, neu: true })))),
+      this.saetze(r),
       klapp('gemessen', 'Gemessen am Teil', false, el('div.gruppe', null, [['Masse', `${zahl(d.masse, 3)} kg`], ['Oberfläche', `${zahl(d.mass.flaeche, 0)} cm²`], ['Dickste Stelle', `${zahl(d.mass.dick, 1)} mm`], ['Kerne', zahl(d.mass.kerne, 0)], ['Anschlüsse', `${d.mass.stellen} aus ${d.mass.richtungen} ${d.mass.richtungen == 1 ? 'Richtung' : 'Richtungen'}`]].map(([t, x]) => zeile(t, el('b', null, x))))),
       klapp('belege', ['Belege', `${zahl(100 * r.belegt, 0)} % belegt`], false, el('div.gruppe', null, Object.entries(d.quellen).filter(([q]) => r.posten.some(p => p.beleg.includes(q))).map(([, [titel, ort, was]]) => zeile(mit(titel, was), ort && el('a.textknopf.klein', { href: ort, target: '_blank', rel: 'noopener noreferrer', title: ort }, 'Öffnen'))))),
       el('button.knopf.breit', { style: 'margin-top:16px', onclick: this.u.sicher(() => this.blatt()) }, 'Kostenblatt sichern')];
@@ -64,12 +64,25 @@ export class Kosten {
     const teile = p => { const T = d.herkunft.filter(h => p.teile[h] >= .005); return T.length > 1 && !nachArt ? T.map(h => `${h} ${euro(p.teile[h])}`).join(', ') : ''; };
     const reihe = ([a, P]) => { const x = summe(P), n = `${r.verfahren} ${this.sicht} ${a}`; if (!P.length || x < .005) return null;
       const D = el('details.art', { open: this.auf.has(n) }, el('summary', null, el('span', null, a), el('b', null, euro(x)), pfeil(), el('i', { style: `--w:${(100 * x / max).toFixed(1)}` })),
-        P.filter(p => p.betrag >= .0005).map(p => el('div', null, el('span', null, mit(p.name, ['Beleg:', [...p.beleg].map(q => d.quellen[q]?.[0]).filter(Boolean).join(', ') + '.']), el('small', null, p.zusatz ?? p.text), teile(p) && el('small', null, teile(p))), el('b', null, euro(p.betrag)))));
+        P.filter(p => p.betrag >= .0005).map(p => this.posten(p, n, teile(p), !nachArt)));
       D.ontoggle = () => D.open ? this.auf.add(n) : this.auf.delete(n); return D; };
     const strich = (t, x, end) => el('div.zeile.summe' + (end ? '.ende' : ''), null, el('span', null, t), el('b', null, euro(x)));
     return [teil('Kalkulation', ['Nach Schritt:', 'In der Reihenfolge der Fertigung.'], ['Nach Kostenart:', 'Dieselben Herstellkosten, sortiert nach Maschine, Lohn, Material, Zukauf und Werkzeug. Nennt eine Quelle nur den Betrag je Teil, ist diese Aufteilung geschätzt.']),
       r.hk != null && this.u.wahlfeld([['schritt', 'Nach Schritt'], ['art', 'Nach Kostenart']], this.sicht, k => { this.sicht = k; this.u.bald(); }, 'Kalkulation sortieren'),
       el('div.gruppe', null, hk.map(reihe), r.hk != null && strich('Herstellkosten', r.hk), auf.map(reihe), strich('Preis je Stück', r.stueck, true))];
+  }
+  // Ein Posten. Aufgeklappt zeigt er Größe für Größe, wie der Betrag entsteht
+  posten(p, n, teile, betrag) {
+    const k = `${n} ${p.name}`, D = el('details.posten', { open: this.auf.has(k) }, el('summary', null, el('span', null, p.name, el('small', null, p.zusatz ?? p.text), teile && el('small', null, teile)), el('b', null, euro(p.betrag))),
+      this.rechnung([...p.weg, betrag && ['Je Stück', euro(p.betrag)], ['Beleg', [...p.beleg].map(q => this.d.quellen[q]?.[0]).filter(Boolean).join(', ')]].filter(Boolean)));
+    D.ontoggle = () => D.open ? this.auf.add(k) : this.auf.delete(k); return D;
+  }
+  rechnung(L) { return el('dl.rechnung', null, L.map(([a, b]) => el('div', null, el('dt', null, a), el('dd', null, b)))); }
+  saetze(r) {
+    return r.saetze?.length > 0 && this.u.klapp('stundensätze', 'Stundensätze', false, el('div.gruppe', null, r.saetze.map(s => { const n = `satz ${s.titel}`;
+      const D = el('details.art', { open: this.auf.has(n) }, el('summary', null, el('span', null, s.titel, s.eigen && el('small', null, 'Gerechnet wird mit deinem Satz.')), el('b', null, `${zahl(s.eigen || s.summe, 2)} €/h`), pfeil()),
+        this.rechnung([...s.zeilen.map(([a, b, c]) => [a, [el('small', null, b), `${zahl(c, 2)} €/h`]]), ['Zusammen', `${zahl(s.summe, 2)} €/h`], s.markt.length && ['Am Markt', `${zahl(s.markt[0], 0)} bis ${zahl(s.markt[1], 0)} €/h`]].filter(Boolean)));
+      D.ontoggle = () => D.open ? this.auf.add(n) : this.auf.delete(n); return D; })));
   }
   satz() {
     const d = this.d, t = k => d.verfahren.find(r => r.verfahren == k).titel, B = d.bereiche; if (d.verfahren.length < 2) return ''; if (!B.length) return 'Diese Form lässt sich so mit keinem der Verfahren fertigen.'; if (B.length < 2) return '';
