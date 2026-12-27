@@ -376,7 +376,7 @@ class _Bau:
         self.dazu(self.tabelle(z, (38, 110, 22), rechts=(2,)))
         self.dazu(self.p("Annahmen", "h2"))
         folgen = {"hoch": "hoch", "mittel": "mittel", "gering": "gering"}[er.get("folgen", "hoch")]
-        z = [["Größe", "Festlegung", "Herkunft"], ["Schadensfolgen", folgen, "eingegeben" if "folgen" in er else "Vorgabe, strengster Fall"], ["Höchstlast tritt auf", "selten" if (d.get("fkm") or {}).get("selten") else "oft", "eingegeben" if D["eigenes"] else "Vorgabe, strengerer Fall"]]
+        z = [["Größe", "Festlegung", "Herkunft"], ["Schadensfolgen", folgen, "eingegeben" if "folgen" in er else "Vorgabe, strengster Fall"], ["Höchstlast tritt auf", "selten" if (d.get("fkm") or {}).get("selten") else "oft", "eingegeben" if "selten" in (d.get("fkm") or {}) else "Vorgabe, strengerer Fall"]]
         if f.guss:
             z.append(["Guss zerstörungsfrei geprüft", {"nein": "nein", "ja": "ja", "hochwertig": "ja, höhere Anforderungen"}[er.get("geprueft", "nein")], "eingegeben" if "geprueft" in er else "Vorgabe, strengster Fall"])
         if e:
@@ -574,7 +574,7 @@ class _Bau:
         self.luft(3)
         gut, p = D["a"] <= 1, D["punkte"][0]
         art = "Ermüdung" if p["a_e"] is not None and p["a_e"] > p["a_s"] else "statische Überlastung"
-        self.dazu(self.p(f"<b>Das Bauteil {'hält' if gut else 'hält nicht'}.</b> Maßgebend ist Stelle 1, Lastfall {_x(_massgebend(p)['name'])}, Versagensart {art}, mit a = {de(D['a'])}. " + (f"Bis zur Grenze der Richtlinie bleiben {de(100 * (1 / D['a'] - 1), 0)} % Last." if gut else f"Die Last müsste auf {de(100 / D['a'], 0)} % sinken, oder die Stelle braucht mehr Querschnitt, einen größeren Radius oder einen festeren Werkstoff.")))
+        self.dazu(self.p(f"<b>Das Bauteil {'hält' if gut else 'hält nicht'}.</b> Maßgebend ist Stelle 1, Lastfall {_x(_massgebend(p)['name'])}, Versagensart {art}, mit a = {de(D['a'])}. " + ("Damit ist die Festigkeit ausgeschöpft." if gut and D["a"] > 0.99 else f"Bis zur Grenze der Richtlinie bleiben {de(100 * (1 / D['a'] - 1), 0)} % Last." if gut else f"Die Last müsste auf {de(100 / D['a'], 0)} % sinken, oder die Stelle braucht mehr Querschnitt, einen größeren Radius oder einen festeren Werkstoff.")))
         k = D["bericht"].get("knicken")
         if k and k.get("faktor"):
             self.dazu(self.p(f"Knicken ist nicht Teil der Richtlinie, wurde aber mitgerechnet: Das Teil knickt beim {de(k['faktor'], 1)}-fachen der Last, gefordert ist das {de(k['soll'], 1)}-fache."))
