@@ -73,6 +73,7 @@ p{color:var(--leise);text-wrap:pretty}p.klein,.klein{font-size:12.5px;color:var(
 .zeile b{font-weight:550;font-variant-numeric:tabular-nums;text-align:right}.zeile>b{max-width:58%}
 .zeile small{display:block;color:var(--leise);font-size:12px;font-weight:400;line-height:1.35}
 .zeile.wahl{width:100%;text-align:left}
+.gruppe .zeile.wahl:focus-visible{outline-offset:-3px;border-radius:var(--r3)}
 .zeile.wahl:after{content:"";position:absolute;z-index:-1;inset:3px 5px;border-radius:var(--r3);background:var(--feld);opacity:0;transform:scale(.985);transition:opacity .3s,transform .5s var(--feder)}
 .zeile.wahl:hover:after{opacity:.6;transform:none}.zeile.wahl:active:after,.zeile.wahl.druck:after{opacity:1;transform:scale(.975);background:var(--feld2);transition-duration:.05s}
 .zeile.an:after,.zeile.an:hover:after{opacity:1;transform:none;background:color-mix(in srgb,var(--blauschrift) 11%,transparent)}

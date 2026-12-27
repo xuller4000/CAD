@@ -410,7 +410,7 @@ function femWaehlen() {
   const zu = () => { k.classList.add('geht'); setTimeout(() => { k.close(); k.remove(); }, 170); };
   const nimm = async p => { zu(); await erzeuge(`fem_${p.key}`); };
   const k = el('dialog.frage.fem', { 'aria-label': 'Input für FEM-Programme' }, el('h2', null, 'Input für FEM-Programme'), el('p', null, 'Netz, Werkstoff, Lager und Lasten in mm, N und MPa.'), el('div.gruppe', null, S.start.fem.map(p => el('button.zeile.wahl', { onclick: sicher(() => nimm(p)) }, el('span', null, p.titel, p.text && el('small', null, p.text)), herunter()))), el('button.textknopf', { onclick: zu }, 'Abbrechen'));
-  k.addEventListener('cancel', e => { e.preventDefault(); zu(); }); k.addEventListener('click', e => { if (e.target == k) zu(); }); document.body.append(k); k.showModal();
+  k.addEventListener('cancel', e => { e.preventDefault(); zu(); }); k.addEventListener('click', e => { if (e.target == k) zu(); }); document.body.append(k); k.showModal(); k.tabIndex = -1; k.focus();      // sonst trägt der erste Eintrag von selbst einen Rahmen
 }
 const starten = sicher(async () => {
   if (zugleich() && !S.P.nacheinander && !fehler().length) {
