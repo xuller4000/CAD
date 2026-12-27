@@ -199,6 +199,17 @@ def test_auskosten_nimmt_weiter_ab_wenn_es_haelt(tmp_path):
     assert m[True] < 0.985 * m[False]
 
 
+def test_aussichtsloser_zweiter_weg_wird_nicht_verlaengert(tmp_path):
+    """Ist ein anderer Weg schon viel leichter, hört das Abnehmen früher auf. Liegt er schwerer, läuft es weiter wie ohne ihn."""
+    B, z = kragarm(tmp_path, 9.0)
+    n = {}
+    for schon in (None, 1e-3, 1e3):
+        _, v, haelt = umlage.umlagern(B, z, 260.0, melde=lambda *_: None, sitze=((None, 1.0),), runden=3, netz=5.0, rest=1.06, auskosten=True, schlagen=schon)
+        assert haelt
+        n[schon] = len(v)
+    assert n[1e-3] < n[None] == n[1e3], n
+
+
 def test_rippe_darf_niedriger_werden_aber_nicht_duenner():
     h = 1.0
     x, y, z = np.meshgrid(*[np.arange(50) * h] * 3, indexing="ij")

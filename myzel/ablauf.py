@@ -158,7 +158,7 @@ def leichterer(los, wege, um, z, rho, verlauf, stand, melde):
     for k, strak in enumerate(wege):
         stand[0], n = k, len(verlauf)
         melde(f"Glätten {k + 1} von {len(wege)}: {'nur kurze Wellen' if k else 'über das ganze Teil'}")
-        g, v, haelt = los(**{**um, "strak": strak})
+        g, v, haelt = los(**{**um, "strak": strak, "schlagen": beste[0][1] if beste and not beste[0][0] else None})
         kg = float((np.maximum(g, -z[1]) < 0).sum()) * float(z[4])**3 * rho
         melde(f"Glätten {k + 1}: {kg:.3f} kg{'' if haelt else ', hält noch nicht'}")
         if beste is None or (not haelt, kg) < beste[0]:

@@ -38,6 +38,7 @@ UMLAGE = dict(
     hals=1.4,           # ein Auge gilt als angebunden, wenn sein Hals dicker als 2 x hals ist
     rest=1.0,           # so weit dürfen einzelne Knoten am Ende noch über der Grenze liegen (Vielfaches davon)
     auskosten=False,    # hält die Form, weiter abnehmen, bis vier Runden zusammen kein halbes Prozent mehr bringen
+    schlagen=None,      # so leicht (kg) ist ein anderer Weg schon: Kommt dieser nicht mehr heran, wird er nicht weiter verlängert
     nur_halten=False,   # mit der ersten haltenden Runde aufhören statt weiter abzunehmen
     knicken=0.0,        # geforderter Abstand zur Knicklast, 0 = nicht rechnen
 )
@@ -483,9 +484,12 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             q = [e_["max"] for e_ in verlauf[ab:]]              # noch nicht am Ziel, aber es geht voran: weitermachen. Vor dem Straken zählt nicht, das hob die Spitze
             if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze) and (min(q[-3:]) < 1.06 * grenze or moeglich()):
                 letzte += 3
-        if i == letzte and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and (verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"] or sum(q["max"] <= grenze for q in verlauf[-4:]) in (1, 2)):
+        vorher = min(bestwert[ab:-4], default=np.inf)
+        # Der Gewinn je Runde lässt nach, mehr als das Dreifache der letzten vier Runden kommt nicht mehr. Reicht das nicht gegen einen fertigen Weg, ist Schluss
+        lohnt = P["schlagen"] is None or not np.isfinite(vorher) or bestwert[-1] - 3 * (vorher - bestwert[-1]) < P["schlagen"]
+        if i == letzte and lohnt and beste[0][0] and letzte < 3 * P["runden"] - 1 and i > 5 and not P["nur_halten"] and (verlauf[-5]["masse"] > 1.012 * verlauf[-1]["masse"] or sum(q["max"] <= grenze for q in verlauf[-4:]) in (1, 2)):
             letzte += 3                                         # hält und wird noch deutlich leichter, oder hält gerade erst: jetzt kann noch etwas weg
-        if i == letzte and P["auskosten"] and beste[0][0] and letzte < 3 * P["runden"] - 1 and bestwert[-1] < 0.995 * min(bestwert[ab:-4], default=np.inf):
+        if i == letzte and P["auskosten"] and lohnt and beste[0][0] and letzte < 3 * P["runden"] - 1 and bestwert[-1] < 0.995 * vorher:
             letzte += 4
         if i == letzte or gut and P["nur_halten"]:
             break
