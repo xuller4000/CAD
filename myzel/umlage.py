@@ -483,7 +483,8 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         bestwert.append(-beste[0][1] if beste[0][0] else np.inf)
         if i == letzte and not beste[0][0] and letzte < 3 * P["runden"] - 1:
             q = [e_["max"] for e_ in verlauf[ab:]]              # noch nicht am Ziel, aber es geht voran: weitermachen. Vor dem Straken zählt nicht, das hob die Spitze
-            if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze) and (min(q[-3:]) < 1.06 * grenze or moeglich()):
+            n = [e_["ueber"] for e_ in verlauf[ab:]]            # eine einzelne Spitze springt, die Zahl der Stellen darüber zeigt, ob es vorangeht
+            if len(q) > 4 and (min(q[-3:]) < 0.985 * min(q[:-3]) or min(q[-3:]) < 1.1 * grenze or min(n[-3:]) < 0.9 * min(n[:-3])) and (min(q[-3:]) < 1.06 * grenze or moeglich()):
                 letzte += 3
         vorher = min(bestwert[ab:-4], default=np.inf)
         # Der Gewinn je Runde lässt nach, mehr als das Dreifache der letzten vier Runden kommt nicht mehr. Reicht das nicht gegen einen fertigen Weg, ist Schluss
@@ -569,7 +570,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         grenzrate -= plus * breit * np.clip((smax / grenze - 1.2) / 0.2, 0, 0.8)
         if not haelt and not beste[0][0] and bis == P["runden"] and teilweg >= 0.8:
             # gegen Ende zählt nur noch, dass es hält. Fehlt es an vielen Stellen, wächst die Form, für ein paar Knoten genügt Umschichten
-            grenzrate = min(grenzrate, -P["rate"] * max(breit, np.clip((smax / grenze - 1.05) / 0.3, 0, 0.5)) * (g < 0).sum() * h**3)
+            # Mit jeder Verlängerung etwas kräftiger: Was sich mit so viel Material nicht umschichten lässt, braucht mehr davon
+            mut = min(4.0, 1 + max(0, letzte + 1 - P["runden"]) / 3)
+            grenzrate = min(grenzrate, -P["rate"] * mut * max(breit, np.clip((smax / grenze - 1.05) / 0.3, 0, 0.5)) * (g < 0).sum() * h**3)
         if P["auskosten"] and gut:                              # einzelne Knoten knapp darüber sind geschont, der kalte Rest kann weiter weg
             grenzrate = max(grenzrate, 0.5 * P["rate"] * (g < 0).sum() * h**3)
         grenzrate += beifang
