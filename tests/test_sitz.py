@@ -47,6 +47,8 @@ def test_sitz_wie_calculix(tmp_path, fall):
     s, u, _ = direkt.loese(X, T, satz, auf, [last])[0]
     S, U, RF, fehler = nachweis.calculix(tmp_path, "sitz", X, T, satz, auf, last)
     a, b = mises(s), mises(S)
+    netz = (tmp_path / "sitz.frd").read_text(encoding="ascii").split("    3C")[1].split("\n -3")[0]
+    assert {z.split()[2] for z in netz.splitlines() if z.startswith(" -1")} == {"6"}      # nur Tetraeder: jede Feder wäre in PrePoMax ein Teil
     assert fehler < 1e-4
     assert abs(np.linalg.norm(U) / np.linalg.norm(u) - 1) < 2e-3
     assert abs(a.max() / b.max() - 1) < 0.01 and a.argmax() == b.argmax()      # der Rand der Bohrung zählt mit
@@ -92,10 +94,16 @@ Myzel-Nachweis, mm N t MPa
 *ELEMENT, TYPE=C3D10, ELSET=TEIL
 1,1,2,3,4,5,6,7,8,9,10
 *NODE, NSET=LL1
-11,0,0,0
+11,1,2,3
+*NODE, NSET=TL1
+12,1,2,3
 *EQUATION
 2
 12,1,1.,1,1,-1.
+2
+12,2,1.,1,2,-1.
+2
+12,3,1.,1,3,-1.
 *ELEMENT, TYPE=SPRING2, ELSET=FL11_5
 2,12,11
 *SPRING, ELSET=FL11_5
@@ -125,20 +133,28 @@ Myzel-Nachweis, mm N t MPa
 16,2,70
 *NODE FILE
 U
+*NODE PRINT, NSET=RL1
+RF
 *END STEP
 """, encoding="utf-8")
     assert nachweis.erneuere_inp(f)
     t = f.read_text(encoding="utf-8")
     assert not nachweis.erneuere_inp(f) and f.read_text(encoding="utf-8") == t and len(list(tmp_path.iterdir())) == 1
-    assert t.split("*SOLID SECTION, ELSET=TEIL, MATERIAL=GJS\n")[1] == """* EQUATION
-2
-12,1,1.,1,1,-1.
- *ELEMENT, TYPE=SPRING2, ELSET=FL11_5
-2,12,11
+    assert "NSET=LL1" not in t and t.split("*SOLID SECTION, ELSET=TEIL, MATERIAL=GJS\n")[1] == """* ELEMENT, TYPE=SPRING1, ELSET=FL11_5
+2,12
  *SPRING, ELSET=FL11_5
-1,1
+1
 2.000000e+04
- *RIGID BODY, NSET=LL1, REF NODE=13, ROT NODE=14
+ *EQUATION
+5
+12,1,1.,1,1,-1.,13,1,1.,14,2,3
+14,3,-2
+5
+12,2,1.,1,2,-1.,13,2,1.,14,1,-3
+14,3,1
+5
+12,3,1.,1,3,-1.,13,3,1.,14,1,2
+14,2,-1
  *RIGID BODY, NSET=BLAST, REF NODE=15, ROT NODE=16
 *STEP
 *STATIC
@@ -150,6 +166,8 @@ RLAST,1,500
 DLAST,2,70
 *NODE FILE
 U
+*NODE PRINT, NSET=TL1, TOTALS=ONLY
+RF
 *END STEP
 """
 

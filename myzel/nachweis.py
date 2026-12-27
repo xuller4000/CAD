@@ -262,6 +262,23 @@ def knotenkraefte(X, T, satz, last):
     return k, A[:, None] * (B @ c)
 
 
+def _federkopplung(hilf, teil, r, ref, achsen=None):
+    """*EQUATION: Weg des Hilfsknotens = Weg des Bauteilknotens minus Weg des starren Lagers an dieser Stelle (Hebel r zum Punkt ref).
+    Der Drehknoten ref + 1 zählt in den Achsen (erste Achse, Richtung der zweiten) wie bei *TRANSFORM, sonst in x, y, z."""
+    e = np.eye(3)
+    if achsen is not None:
+        x = np.asarray(achsen[0], float) / np.linalg.norm(achsen[0])
+        q = np.cross(x, achsen[1])
+        e = np.array([x, np.cross(q, x) / np.linalg.norm(q), q / np.linalg.norm(q)])
+    dreh = np.cross(e[None], np.asarray(r, float)[:, None])     # Knoten, Drehachse, Richtung
+    aus = ["*EQUATION"]
+    for h, t, c in zip(hilf, teil, dreh):
+        for d in range(3):
+            g = [f"{h},{d + 1},1.", f"{t},{d + 1},-1.", f"{ref},{d + 1},1."] + ["%d,%d,%.12g" % (ref + 1, i + 1, c[i, d]) for i in range(3) if abs(c[i, d]) > 1e-9]
+            aus += [str(len(g)), ",".join(g[:4])] + ([",".join(g[4:])] if len(g) > 4 else [])
+    return aus
+
+
 def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
     """knicken: Anzahl der gesuchten Knickfaktoren, 0 = statische Rechnung.
 
@@ -290,45 +307,45 @@ def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
         gruppen.append(("LAST" + "B" * j, np.unique(np.concatenate([satz[n] for n in last["an"] if (sitz[n] or 0) == q])), last["p"], None, q))
     for name, k, p, a, steif in sorted(gruppen, key=lambda g: bool(g[4])):      # starre Sitze zuerst, sie haben Vorrang
         if steif:
-            # Zwei deckungsgleiche Hilfsknoten je Sitzknoten: einer folgt dem Bauteil (*EQUATION), einer dem Lager, dazwischen
-            # die Feder. Direkt am Bauteil würde CalculiX die Spannung null des Federelements in den Knotenwert mitteln.
+            # Ein Hilfsknoten je Sitzknoten trägt den Weg des Bauteils gegen das starre Lager (*EQUATION) und hängt an einer Feder gegen
+            # null. Direkt am Bauteil würde CalculiX die Spannung null der Feder in den Knotenwert mitteln. Federn mit zwei Knoten
+            # stünden in der Ergebnisdatei, PrePoMax macht aus jeder ein eigenes Teil und hängt beim Öffnen. Die
+            # Lagerkraft ist die Summe der Federkräfte, am Lagerpunkt druckt CalculiX bis 2.21 bei *EQUATION null.
             A = knotenflaeche(X, T, k) * steif
             k, A = k[(A > 0) & ~np.isin(k, vergeben)], A[(A > 0) & ~np.isin(k, vergeben)]
             n = len(k)
-            for v, w_ in (("L", 1), ("T", 1 + n)):
-                z.append(f"*NODE, NSET={v}{name}")
-                z += ["%d,%.13g,%.13g,%.13g" % (i0 + w_ + j, *X[q]) for j, q in enumerate(k)]
-            block.append("*EQUATION")
-            block += ["2\n%d,%d,1.,%d,%d,-1." % (i0 + 1 + n + j, d, q + 1, d) for j, q in enumerate(k) for d in (1, 2, 3)]
+            z.append(f"*NODE, NSET=T{name}")
+            z += ["%d,%.13g,%.13g,%.13g" % (i0 + 1 + j, *X[q]) for j, q in enumerate(k)]
+            ref = refs.get("LAST") if name.startswith("LAST") else None      # mehrere Lastflächen folgen demselben Punkt
+            neu, ref = ref is None, ref or i0 + n + 1
+            block += _federkopplung(range(i0 + 1, i0 + 1 + n), k + 1, X[k] - p, ref, None if a is None else (a.a, a.s))
             stufe = np.round(np.log(A) * 40)                    # Steifigkeiten auf 1,3 % gebündelt, sonst ein *SPRING je Knoten
             for g in np.unique(stufe):
                 js = np.nonzero(stufe == g)[0]
                 for d in (1, 2, 3):
                     es = f"F{name}{d}_{int(g)}".replace("-", "M")
-                    block.append(f"*ELEMENT, TYPE=SPRING2, ELSET={es}")
+                    block.append(f"*ELEMENT, TYPE=SPRING1, ELSET={es}")
                     for j in js:
                         e0 += 1
-                        block.append(f"{e0},{i0 + 1 + n + j},{i0 + 1 + j}")
-                    block += [f"*SPRING, ELSET={es}", f"{d},{d}", "%.6e" % A[js].mean()]
-            menge = f"L{name}"
-            i0 += 2 * n
+                        block.append(f"{e0},{i0 + 1 + j}")
+                    block += [f"*SPRING, ELSET={es}", f"{d}", "%.6e" % A[js].mean()]
+            i0 += n
         else:
             k = np.setdiff1d(k, vergeben)
             nset(f"B{name}", k)
-            menge = f"B{name}"
+            neu, ref = True, i0 + 1
         vergeben = np.union1d(vergeben, k)
-        ref = i0 + 1
-        i0 += 2
+        if not neu:
+            continue
+        i0, refs[name] = ref + 1, ref
         z += [f"*NODE, NSET=R{name}", "%d,%.9g,%.9g,%.9g" % (ref, *p), f"*NODE, NSET=D{name}", "%d,%.9g,%.9g,%.9g" % (ref + 1, *p)]
-        block.append(f"*RIGID BODY, NSET={menge}, REF NODE={ref}, ROT NODE={ref + 1}")
+        if not steif:
+            block.append(f"*RIGID BODY, NSET=B{name}, REF NODE={ref}, ROT NODE={ref + 1}")
         if a is not None:
             # Drehung nur um die Bohrungsachse: örtliche 1-Achse des Drehknotens = Achse, auch wenn sie schräg liegt
-            block += [f"*TRANSFORM, NSET=D{name}, TYPE=R", ",".join("%.13g" % c for c in (*a.a, *a.s))]
+            if not steif:
+                block += [f"*TRANSFORM, NSET=D{name}, TYPE=R", ",".join("%.13g" % c for c in (*a.a, *a.s))]
             rand += [f"R{name},1,3", f"D{name},{2 if a.dreht else 1},3"]
-        refs[name] = ref
-    if "LASTB" in refs:                                         # starre und elastische Lastflächen folgen demselben Punkt
-        block.append("*EQUATION")
-        block += ["2\n%d,%d,1.,%d,%d,-1." % (refs["LASTB"] + q, d, refs["LAST"] + q, d) for q in (0, 1) for d in (1, 2, 3)]
     stoff = re.sub(r"[^A-Z0-9]+", "_", str(w.get("name") or "").upper().translate({196: "AE", 214: "OE", 220: "UE"})).strip("_")[:60] or "WERKSTOFF"
     z += [f"*MATERIAL, NAME={stoff}", "*ELASTIC", f"{w['E']},{w['nu']}", f"*SOLID SECTION, ELSET=TEIL, MATERIAL={stoff}"]
     if block:
@@ -349,7 +366,7 @@ def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
     z += ["*NODE FILE", "U", "*EL FILE", "S"]
     for a in auf.anschluesse:
         if a.typ == "lager":
-            z += [f"*NODE PRINT, NSET=R{kenn[a.name]}", "RF"]
+            z += [f"*NODE PRINT, NSET=T{kenn[a.name]}, TOTALS=ONLY" if a.sitz else f"*NODE PRINT, NSET=R{kenn[a.name]}", "RF"]
     z += ["*NODE PRINT, NSET=RLAST", "U"] if verteilt is None else []
     z.append("*END STEP")
     Path(pfad).write_text("\n".join(z) + "\n", encoding="utf-8")
@@ -358,30 +375,51 @@ def schreibe_inp(pfad, X, T, satz, auf, last, knicken=0):
 
 def erneuere_inp(pfad):
     """Rechendateien bis Myzel 1.13.6 brachen nach dem Import in PrePoMax ab. Schreibt so eine Datei in die heutige Form um, Netz,
-    Federn und Lasten bleiben Zeichen für Zeichen gleich. Ergebnis: True, wenn etwas umgeschrieben wurde."""
+    Steifigkeiten und Lasten bleiben gleich. Ergebnis: True, wenn etwas umgeschrieben wurde."""
     pfad = Path(pfad)
     t = pfad.read_text(encoding="utf-8")
     schritt = t.find("\n*STEP")
     if not t.startswith("*HEADING\nMyzel-Nachweis") or not 0 < t.find("\n*BOUNDARY\n") < schritt:
         return False
-    netz, block, punkt = [], [], {}
     karte = lambda x: [("*" + k).split("\n") for k in ("\n" + x).split("\n*")[1:]]      # noqa: E731
-    for k in karte(t[:schritt]):
+    alle = karte(t[:schritt])
+    zahl = lambda k: np.array([[float(q) for q in z.split(",")] for z in k[1:]])      # noqa: E731
+    satz = {k[0].split("NSET=")[1]: k for k in alle if k[0].startswith("*NODE, NSET=") and "NALL" not in k[0]}
+    achse = {k[0].split("=")[1].split(",")[0]: zahl(k)[0] for k in alle if k[0].startswith("*TRANSFORM")}
+    punkt = {k[1].split(",")[0]: n for n, k in satz.items() if n[0] in "RD"}
+    weich = {n[1:] for n in satz if n[0] == "L"}
+    netz, block, teil = [], [], {}
+    for k in alle:                                              # welcher Bauteilknoten zu welchem Hilfsknoten gehört
+        if k[0] == "*EQUATION" and k[2].split(",")[0] not in punkt:
+            teil.update({int(z.split(",")[0]): int(z.split(",")[3]) for z in k[2::2]})
+    for k in alle:
         art = k[0].split(",")[0]
-        if art == "*NODE" and len(k) == 2:                      # Bezugs- und Drehpunkte, je einer in einem eigenen Satz
-            punkt[k[1].split(",")[0]] = k[0].split("NSET=")[1]
+        if art == "*NODE" and k[0].split("NSET=")[1][0] == "L" and k[0].split("NSET=")[1] in satz:
+            continue
         if art == "*BOUNDARY":
             rand = k
-        elif art in ("*EQUATION", "*SPRING", "*RIGID BODY", "*TRANSFORM") or "SPRING2" in k[0]:
-            block += [" " + k[0], *k[1:]]
+        elif art == "*RIGID BODY" and k[0].split("NSET=")[1].split(",")[0][0] == "L":
+            n = k[0].split("NSET=L")[1].split(",")[0]
+            h, ref, w = zahl(satz["T" + n]), zahl(satz["R" + n])[0], achse.get("D" + n)
+            block += _federkopplung(h[:, 0].astype(int), [teil[int(q)] for q in h[:, 0]], h[:, 1:] - ref[1:], int(ref[0]), None if w is None else (w[:3], w[3:]))
+        elif art == "*EQUATION" and k[2].split(",")[0] not in punkt or art == "*TRANSFORM" and k[0].split("NSET=D")[1].split(",")[0] in weich:
+            continue
+        elif "SPRING2" in k[0]:
+            block += [k[0].replace("SPRING2", "SPRING1"), *(z.rsplit(",", 1)[0] for z in k[1:])]
+        elif art == "*SPRING":
+            block += [k[0], k[1][0], k[2]]
+        elif art in ("*EQUATION", "*RIGID BODY", "*TRANSFORM"):
+            block += k
         else:
             netz += k
     benannt = lambda z: [",".join([punkt.get(q.split(",")[0], q.split(",")[0]), *q.split(",")[1:]]) for q in z]      # noqa: E731
-    aus = netz + ["* " + block[0][2:]] + block[1:]
+    aus = netz + ["* " + block[0][1:]] + [" " + z if z[0] == "*" else z for z in block[1:]]
     for k in karte(t[schritt + 1:].rstrip("\n")):
         if k[0] == "*CLOAD":
             viele = len(k) > 7                                  # verteilte Last: ein Eintrag je Knoten
             aus += rand[:1] + benannt(rand[1:]) + (["* CLOAD", *k[1:]] if viele else k[:1] + benannt(k[1:]))
+        elif k[0].startswith("*NODE PRINT, NSET=R") and k[1] == "RF" and k[0].split("NSET=R")[1] in weich:
+            aus += [k[0].replace("NSET=R", "NSET=T") + ", TOTALS=ONLY", *k[1:]]
         else:
             aus += [k[0].replace(", SOLVER=SPOOLES", ""), *k[1:]]
     neu = pfad.with_suffix(".neu")
@@ -429,9 +467,14 @@ def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
     ok = k < len(X)
     s[k[ok]] = S[ok, 1:]
     dat = (ordner / f"{name}.dat").read_text(encoding="ascii", errors="replace")
-    zahl = [[float(v) for v in l.split()] for l in dat.splitlines() if re.match(r"^\s+\d+\s+[-\d.]", l)]
-    lager = [a.name for a in auf.anschluesse if a.typ == "lager"]
-    RF = {n: np.array(z[1:4]) for n, z in zip(lager, zahl)}
+    druck, satzname = {}, None                                  # je Knotensatz die letzte Zahlenzeile, ohne Knotennummer
+    for l in dat.splitlines():
+        if m := re.search(r"for set (\S+) and time", l):
+            satzname = m[1]
+        elif satzname and re.match(r"^\s+[-\d.]", l):
+            druck[satzname] = np.array([float(v) for v in l.split()[-3:]])
+    kenn = kennungen(auf)
+    RF = {a.name: -druck[f"T{kenn[a.name]}"] if a.sitz else druck[f"R{kenn[a.name]}"] for a in auf.anschluesse if a.typ == "lager"}
     bezug = max(np.linalg.norm(last["F"]), 1e-3 * sum(np.linalg.norm(r) for r in RF.values()), 1e-9)      # reines Moment: Summe der Kräfte ist null
     fehler = float(np.linalg.norm(sum(RF.values()) + last["F"]) / bezug)
     if fehler > 1e-3:
@@ -445,7 +488,7 @@ def calculix(ordner, name, X, T, satz, auf, last, kerne=None):
         k = np.unique(np.concatenate([satz[n] for n in last["an"]]))
         B, A = _starrbewegung(X[k], last["p"]), knotenflaeche(X, T, k)
         return s, np.linalg.solve(np.einsum("n,nci,ncj->ij", A, B, B), np.einsum("n,nci,nc->i", A, B, u[k]))[:3], RF, fehler
-    return s, np.array(zahl[len(lager)][1:4]), RF, fehler
+    return s, druck["RLAST"], RF, fehler
 
 
 def calculix_knicken(ordner, name, X, T, satz, auf, last, anzahl=3):
