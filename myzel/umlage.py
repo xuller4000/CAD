@@ -689,6 +689,7 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
     Übergängen dazu statt als Pickel, bis wieder alles hält. staerken: (Stärke, größter Radius in mm) für straken(), die erste, die hält und
     höchstens mehr-mal so schwer ist, zählt. rest wie beim Umlagern. Rückgabe: (g, geschlichtet)."""
     g0, _, bau, o, h = z
+    from .lastweg import wandstark
     h, o, V = float(h), np.asarray(o, float), auf.verfahren
     if V.v.get("taschen"):                                      # gefräste Wände sind eben, räumlich geglättet reißen Böden und Stufen auf
         return g0, False
@@ -701,8 +702,10 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
     rand = np.clip((fest - 1) / 4, 0, 1).astype(np.float32)     # Ringe und Auflagen bleiben, wie sie sind
     masse = lambda g: float((np.maximum(g, -loch) < 0).sum()) * h**3 * auf.werkstoff["rho"]  # noqa: E731
 
-    def sauber(g, zellen=0):
+    def sauber(g, zellen=0, erst=False):
         """Was die Fertigung verlangt. Dünne Stränge verlieren beim Glätten ein paar Prozent, bis zur Zahl zellen kommt es gleichmäßig zurück."""
+        if V.stab > 1 and erst:                                 # auch der dünnste Stab behält sein Maß, 3 % Vorhalt für das Glätten danach
+            g = wandstark(g, h, V.dicke(dicke or 1.6), V.stab / 1.01)
         g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)
         zellen = max(zellen, ((g < 0) & (loch > 0)).sum())
         if not V.frei:
@@ -710,12 +713,15 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
         if V.zwang == "zug":                                    # Entformt wird Spalte für Spalte, das hinterlässt feine Riefen quer zur Wand
             g = rand * haut.straken(g, o, h, 6.0, 9.0, runden=1, bis=2.5) + (1 - rand) * g
             g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)
+        if V.stab > 1:
+            zu = np.where(np.abs(g) < 3, g - wandstark(g, h, V.dicke(dicke or 1.6), V.stab / 1.04), 0).astype(np.float32)
+            g = np.maximum(g - 1.3 * (1 - rand) * nd.gaussian_filter(nd.maximum_filter(np.maximum(zu, 0), 3), 2.0 / h), frei)    # weich verlaufend, hart aufgesetzt gäbe es Falten
         g = kern.abstand(_groesstes(g), h)
         return kern.abstand(auf_gewicht(g, np.where(rand > 0.5, frei, g), loch, zellen), h)
     for staerke, bis in staerken:
         g = haut.straken(g0, o, h, staerke, 15.0 if bis > 4 else 9.0, bis=bis)
         g = np.minimum(g, haut.mindestdicke(g, h, V.dicke(dicke or 1.6)))
-        g = sauber(rand * g + (1 - rand) * g0, ((g0 < 0) & (loch > 0)).sum())
+        g = sauber(rand * g + (1 - rand) * g0, ((g0 < 0) & (loch > 0)).sum(), True)
         if len(lose_augen(auf, g, o, h, bau, voxel)[0]) > lose or flaeche.euler(flaeche.dreiecke(g, o, h)[1]) != zahl:
             melde(f"Schlichten mit Radius bis {bis:g} mm verändert die Stränge und bleibt aus")
             continue
@@ -723,7 +729,7 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
             e = spannungen(auf, g, loch, o, h, netz, sitze, knick=1.02 * knick)
             smax = float(e.s.max())
             haelt = (smax <= grenze or smax <= rest * grenze and (e.s > grenze).sum() < 30) and (not knick or e.knick >= 1.02 * knick)
-            melde(f"Schlichten {i + 1}: {e.masse:.3f} kg statt {masse(g0):.3f} kg, Spitze {smax:.0f} von {grenze:.0f} MPa, {int((e.s > grenze).sum())} Knoten darüber")
+            melde(f"Schlichten {i + 1}: {masse(g):.3f} kg statt {masse(g0):.3f} kg, Spitze {smax:.0f} von {grenze:.0f} MPa, {int((e.s > grenze).sum())} Knoten darüber")
             if merken:
                 merken(g)
             if haelt or masse(g) > mehr * masse(g0):
