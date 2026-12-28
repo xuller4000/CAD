@@ -296,7 +296,7 @@ def vorbereiten(auf):
     gross = np.full(auf.n, 1e3, np.float32)                     # nur die großen Lagerbuchsen
     for a in auf.anschluesse:
         if a.rund and a.R >= 15:
-            gross = np.minimum(gross, a.prisma(auf.zellen(), a.wand, rund=a.kante))
+            gross = np.minimum(gross, a.material(auf.zellen()))
     auf.f_gross = weich_max(gross, auf.f_bau, 1.0).astype(np.float32)
 
 

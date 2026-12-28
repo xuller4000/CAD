@@ -44,7 +44,7 @@ def lagermantel(auf, bau, o, h):
     gross = np.full(bau.shape, 1e3, np.float32)
     for a in auf.anschluesse:
         if a.rund and a.R >= 15:
-            gross = np.minimum(gross, a.prisma(X, a.wand, rund=a.kante))
+            gross = np.minimum(gross, a.material(X))
     return weich_max(gross, bau, 1.0)
 
 
@@ -62,7 +62,7 @@ def endform(auf, f, h, kehle, straken=3.0, melde=None):
     zapfen = np.full(n, 1e3, np.float32)                        # Füllung endet in der Stirnfläche, sonst entsteht dort eine Schneide
     for a in auf.anschluesse:
         if a.rund:
-            zapfen = np.minimum(zapfen, a.prisma(X, 2.0, L=a.L - 1.0))
+            zapfen = np.minimum(zapfen, a.zapfen(X))
     bau = kern.netzabstand(auf.tri_zu, n, o, h, 8.0)
     zu = sperrraum(auf, nd.Gitter(np.asarray(o, float), h, tuple(n)))
     bau = bau if zu is None else np.maximum(bau, zu)

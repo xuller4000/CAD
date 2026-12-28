@@ -265,7 +265,7 @@ def augen(auf, form, o, h, bau, loch):
     """Je Lager- und Lastbohrung die Voxel ihres Auges, bei Flächen die der Auflage in ihrer gerundeten Form."""
     raum, aus = nd.Gitter(o, h, form), {}
     for a in auf.anschluesse:
-        m = (a.prisma(raum, max(a.wand, 1.5 * h), rund=a.kante if a.flaeche else 0.0) < -0.4 * h) & (loch > 0.4 * h) & (bau < -0.4 * h)
+        m = ((a.material(raum) if getattr(a, "fenster", None) else a.prisma(raum, max(a.wand, 1.5 * h), rund=a.kante if a.flaeche else 0.0)) < -0.4 * h) & (loch > 0.4 * h) & (bau < -0.4 * h)
         if a.typ != "frei" and m.any():
             aus[a.name] = tuple(np.argwhere(m).T)
     return aus
@@ -314,7 +314,7 @@ def anbinden(auf, z, r=3.0, melde=print, hals=1.4):
         name = lose[0]
         fertig.add(name)
         a = next(a for a in auf.anschluesse if a.name == name)
-        auge = weich_max(a.prisma(raum, max(a.wand, 1.5 * h), rund=min(a.kante, a.wand)), bau, 1.0)
+        auge = weich_max(a.material(raum) if getattr(a, "fenster", None) else a.prisma(raum, max(a.wand, 1.5 * h), rund=min(a.kante, a.wand)), bau, 1.0)
         kosten = np.where((bau > -h) | (loch < h), 1e4, 1 + 8 * np.clip((bau + r + 1) / r, 0, 1) + 8 * np.clip((r + 1 - loch) / r, 0, 1))
         ziel = haupt & (loch > h) & (a.prisma(raum, max(a.wand, 1.5 * h) + 2) > 0)
         # Den Weg sucht jeder zweite Gitterpunkt, das ist zehnmal so schnell. Der Steg entsteht danach in voller Auflösung
@@ -407,7 +407,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
     zapfen = np.full(g.shape, 1e3, np.float32)
     for a in auf.anschluesse:
         if a.rund:
-            zapfen = np.minimum(zapfen, a.prisma(raum, 2.0, L=a.L - 1.0))
+            zapfen = np.minimum(zapfen, a.zapfen(raum))
     fest = np.minimum(fest, weich_max(zapfen, bau, 1.0))        # Bohrungen bleiben gefüllt, geschnitten wird am Schluss exakt
     frei = np.maximum(bau + 0.2, -1e3)
     stirn = sperrraum(auf, raum)
@@ -437,10 +437,13 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             g = V.formen(g, h, frei, fest, zp)
         return kern.abstand(_groesstes(g), h)
 
-    def wandhaltig(g):
-        """Jedes Glied hat die Mindestwand des Verfahrens. Schützen allein genügt nicht: Glätten, Straken und Umschichten nehmen sie nebenbei weg."""
+    def wandhaltig(g, sprung=True):
+        """Jedes Glied hat die Mindestwand des Verfahrens. Schützen allein genügt nicht: Glätten, Straken und Umschichten nehmen sie nebenbei weg.
+        sprung: Beim Guss auch dicke und dünne Stellen ineinander übergehen lassen."""
         if V.frei or not P["dicke"] or not P["wandtakt"]:
             return g
+        if sprung:
+            g = np.maximum(V.abgeflacht(auf, g, o, h), np.minimum(g, frei))
         if V.stab > 1:
             from .lastweg import wandstark
             return sauber(np.minimum(g, wandstark(g, h, P["dicke"], V.stab / 1.04)))      # der Vorhalt der Wand ist für Stäbe unnötig viel
@@ -652,7 +655,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
                 melde("  Straken hätte ein Auge gelöst und bleibt aus")
             ab, bis = i + 1, min([k for k in strak if k > i] + [P["runden"]])
         if P["wandtakt"] and i % P["wandtakt"] == 0:
-            neu = wandhaltig(neu)
+            neu = wandhaltig(neu, i % 2 == 0)
         verlauf[-1].update(halten=float((grund[nah] < 50)[haut_].mean()))
         g, i = neu, i + 1
     wie = "Grenze nicht überall erreicht" if not beste[0][0] else "hält überall" if verlauf[beste[2]]["max"] <= echt else "hält bis auf einzelne Knoten"
@@ -669,6 +672,27 @@ def abweichung(g, o, h, e, X, vm, grenze, bisher=None, umkreis=8.0, hoechstens=1
     k = np.where(cad > 0.96 * grenze, np.clip(cad / np.maximum(gitter, 0.5 * grenze), 1, hoechstens), 1).astype(np.float32)
     k = nd.gaussian_filter(k, 2.0 / h)
     return k if bisher is None else np.maximum(k, bisher)
+
+
+def uebergaenge(auf, z, runden=3):
+    """Dickensprünge abflachen, die Schlichten und letzter Schliff im Guss übrig gelassen haben. Es kommt nur Material dazu, im Bauraum und so,
+    dass die Form noch aushebt. z: (g, loch, bau, o, h). Rückgabe: Feld."""
+    g, _, bau, o, h = z
+    V, o, h = auf.verfahren, np.asarray(o, float), float(h)
+    if not V.v.get("guss"):
+        return g
+    stirn, zp = sperrraum(auf, nd.Gitter(o, h, g.shape)), None
+    frei = bau if stirn is None else np.maximum(bau, stirn)
+    for _ in range(runden):
+        roh = V.abgeflacht(auf, g, o, h)
+        if np.abs(roh - g)[np.abs(g) < 2].max(initial=0) < 0.05:
+            break
+        neu = np.maximum(roh, np.minimum(g, frei)).astype(np.float32)
+        if V.zwang == "zug":
+            zp = V.teilung(g, h) if zp is None else zp
+            neu = np.minimum(V.formen(kern.abstand(neu, h), h, frei, None, zp), g)
+        g = kern.abstand(neu, h)
+    return g
 
 
 def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5, steil=4.0, weich=0.6, fern=0.97, umkreis=12.0):
@@ -715,6 +739,8 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
 
     def sauber(g, zellen=0, erst=False):
         """Was die Fertigung verlangt. Dünne Stränge verlieren beim Glätten ein paar Prozent, bis zur Zahl zellen kommt es gleichmäßig zurück."""
+        if erst:
+            g = V.abgeflacht(auf, g, o, h)
         if V.stab > 1 and erst:                                 # auch der dünnste Stab behält sein Maß, 3 % Vorhalt für das Glätten danach
             g = wandstark(g, h, V.dicke(dicke or 1.6), V.stab / 1.01)
         g = np.minimum(np.maximum(g, frei), fest).astype(np.float32)

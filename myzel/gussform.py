@@ -22,6 +22,7 @@ Quellen (je Zahl steht der Buchstabe dabei):
 Ohne Buchstaben ist es eine Annahme. Alles, was der Gießer anders haben will, lässt sich überschreiben."""
 import base64
 import json
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -288,7 +289,7 @@ def _bohrung(a, r, l0, l1, plan=None):
 
 
 def rohteil(P, bohrungen, zug, ab, plan=None):
-    """Zugabe an Bohrungen und Stirnflächen. Rückgabe: Rohteil, dazu die Bohrungen, die gegossen werden, und die voll bleiben."""
+    """Zugabe an Bohrungen und Stirnflächen. ab(Durchmesser, Weite nach Abzug der Zugabe, Länge): Wird die Bohrung gegossen? Rückgabe: Rohteil, dazu die Bohrungen, die gegossen werden, und die voll bleiben."""
     dazu, weg, offen, voll, ganz = [], [], [], [], []
     for a in bohrungen:
         r = a.R - zug
@@ -307,7 +308,7 @@ def rohteil(P, bohrungen, zug, ab, plan=None):
         else:
             ring, z0, z1 = [], -a.L / 2, a.L / 2
             ganz.append(a)
-            (offen if 2 * r >= ab else voll).append(a)
+            (offen if ab(2 * a.R, 2 * r, a.L) else voll).append(a)
             dazu.append(_bohrung(a, a.R + 0.25, z0, z1, plan))
         rand = max(a.kante, a.fase) + 0.3
         lokal = P.transform(np.c_[R.T, -R.T @ a.p])
@@ -325,7 +326,7 @@ def rohteil(P, bohrungen, zug, ab, plan=None):
                     w = np.roll(v, -1, 0)
                     if (v[:, 0] * w[:, 1] - v[:, 1] * w[:, 0]).sum() > 0:
                         plan.append(("prisma", np.c_[v, np.full(len(v), z)] @ R.T + a.p, s * hoch * a.a))
-        if not nut and 2 * r >= ab:
+        if not nut and ab(2 * a.R, 2 * r, a.L):
             weg.append(_bohrung(a, r, -a.L / 2 - zug - 1, a.L / 2 + zug + 1))
     roh = summe([P] + dazu)
     fuellung = summe([roh] + [_bohrung(a, a.R + 0.25, -a.L / 2 - zug, a.L / 2 + zug) for a in ganz])
@@ -367,7 +368,7 @@ class Form:
         self.zug_mm = float(self.wahl.get("zugabe", z))
         self.schwind = float(self.wahl.get("schwindmass", schwindmass(verfahren, self.gruppe)))
         v = fertigung.VERFAHREN[verfahren]
-        ab = dict(feinguss=5.0, schmieden=1e9).get(verfahren, v.get("oeffnung") or fertigung.KERN_AB)
+        ab = partial(fertigung.vorgegossen, verfahren, self.gruppe, oeffnung=v.get("oeffnung") or 0.0)
         melde("Rohteil")
         plan = []
         roh, fuellung, self.offen, self.voll = rohteil(P, bohrungen, self.zug_mm, ab, plan)

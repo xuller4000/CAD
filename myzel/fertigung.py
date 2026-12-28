@@ -8,6 +8,7 @@ Wachsausschmelzverfahren gegossen wird frei, dort gelten nur Wanddicke, Radien u
 Richtwerte (Listen unten, je Eintrag steht die Quelle dabei):
   [B] Bralla, Design for Manufacturability Handbook, 2. Auflage, Tabellen aus den NPTEL-Vorlesungen 107103012 (archive.nptel.ac.in):
       Modul 2 Vorlesung 1 Sandguss, 2 Feinguss, 3 Druckguss, Modul 4 Vorlesung 7 Gesenkschmieden
+      Benachbarte Querschnitte unter 2 : 1, sonst 4 : 1 abflachen. Durchgangsbohrungen im Feinguss bei Eisen höchstens 4, sonst 5 mal so tief wie weit
   [P] Batesville Products, Design Guide for permanent mold aluminum casting, 2024 (Kokillenguss)
   [H] Protolabs Network (Hubs), Knowledge Base: CNC machining, metal 3D printing, SLS, key design considerations
       (Innenradius beim Fräsen: wenigstens ein Drittel der Taschentiefe)
@@ -54,6 +55,7 @@ VERFAHREN = {
     "fdm": dict(titel="Filamentdruck (FDM)", kurz="Schicht für Schicht, mit Stützen", gruppen=("pa12", "kunststoff"), wand=0.8, radius=0.8, ueberhang=45.0, quelle="Wand und Überhang [H], Radius Annahme"),
 }
 FLAECHE = ((25, 1.3), (100, 1.8), (500, 2.2), (2000, 2.8), (5000, 6.3))    # Druckguss: Oberfläche cm², Wand mm [B]
+FEIN_AB = 5.0                                                   # Feinguss: so weit muss die gegossene Bohrung nach Abzug der Zugabe sein, mm. [B] nennt 2,2, darunter wird die Keramik unsicher (Annahme)
 KERN_AB = 19.0                                                  # Bohrungen darunter werden gebohrt statt gegossen, mm [B] Bild M2.1.13
 HALS = 0.85                                                     # ein Knoten braucht eigene Speisung, wenn der Weg zum nächsten dickeren enger ist als das (Annahme)
 BODEN = 3.0                                                     # Eckradius des Fräsers zwischen Taschenboden und Wand, mm (Annahme)
@@ -155,6 +157,34 @@ class Verfahren:
         return max(r, self.radius / self.m)
 
     # --- Formzwang -------------------------------------------------------------------------------------------------------------------
+
+    def bohrung(self, R, L):
+        """Halbe Weite in mm, mit der eine Bohrung mit Radius R und Länge L gegossen wird, None = voll gegossen und danach gebohrt."""
+        from .gussform import zugabe
+        r = R - zugabe(self.name, self.gruppe, float(self.mass.max()))[0]
+        return r if vorgegossen(self.name, self.gruppe, 2 * R, 2 * r, L, self.oeffnung) else None
+
+    def gusszustand(self, auf, g, o, h):
+        """g mit den Bohrungen, wie sie aus der Form kommen: mit Bearbeitungszugabe, die engen und quer liegenden noch voll."""
+        g, X = np.asarray(g, np.float32), nd.Gitter(o, h, g.shape)
+        for a in auf.anschluesse:
+            if a.flaeche or self.zwang == "zug" and abs(a.a[self.achse]) < 0.99:
+                continue
+            r = self.bohrung(a.R * self.m, a.L * self.m)
+            if r:
+                g = np.maximum(g, -a.prisma(X, r / self.m - a.R, L=a.L + 20))
+        return kern.abstand(g.astype(np.float32), h)
+
+    @property
+    def dick(self):
+        """Halbe Dicke in Rechengröße, ab der eine Stelle langsamer erstarrt als ihre Umgebung. Bis zur anderthalbfachen Mindestwand läuft es von selbst voll (Annahme)."""
+        return 0.75 * self.wand / self.m
+
+    def abgeflacht(self, auf, g, o, h):
+        """g ohne Dickensprünge über 1 : 2. Nur für Guss, bei dem die dicken Stellen gespeist werden."""
+        if not self.v.get("guss") or self.v.get("hoechstwand"):
+            return g
+        return abflachen(g, self.gusszustand(auf, g, o, h), h, max(self.dick, 2.5 * h))
 
     def formen(self, g, h, grenze, fest=None, zp=None):
         """Form so weit auffüllen, dass sie sich fertigen lässt. grenze: Bauraum (innen negativ), fest: Pflichtmaterial, zp: vorgegebene Teilungsfläche."""
@@ -300,9 +330,8 @@ class Verfahren:
         if not passt(self.name, auf.werkstoff):
             sag("Werkstoff", "passt nicht", "", False, f"{auf.werkstoff.get('name', 'Der Werkstoff')} ist für {self.titel} nicht üblich.")
         loecher = [a for a in auf.anschluesse if not a.flaeche]
-        ab = self.oeffnung or KERN_AB
         quer = [a for a in loecher if self.zwang == "zug" and abs(a.a[self.achse]) < 0.99]
-        spanend = [a for a in loecher if self.zwang == "zug" and self.name != "fraesen3" and (2 * a.R * m < ab or a in quer)]
+        spanend = [a for a in loecher if self.zwang == "zug" and self.name != "fraesen3" and (a in quer or not self.bohrung(a.R * m, a.L * m))]
         # Was nachträglich gebohrt wird, ist in der Form noch voll. Der Ring darum darf dünner werden als eine gegossene Wand
         offen = [a for a in loecher if a not in spanend]
         d, wo = kleinste_wand(np.maximum(g, -_bohrungen(auf, g.shape, o, h, offen)) if offen else g, h, self.wand / m)
@@ -351,8 +380,8 @@ class Verfahren:
             teilung_ = dict(ort=auf.global_(q).tolist(), eben=bool(eben), sprung=0.0 if eben else sprung)
             if v.get("guss") or self.name == "schmieden":
                 sag("Teilungsebene", "eben" if eben else f"gekröpft, {de(sprung, 0)} mm Höhenunterschied", "", None, "")
-        if self.zwang == "zug" and self.name != "fraesen3":
-            klein = [a.name for a in spanend]
+        if self.zwang == "zug" and self.name != "fraesen3" or v.get("guss"):
+            klein = [a.name for a in spanend or loecher if v.get("guss") and not self.bohrung(a.R * m, a.L * m) or a in spanend]
             if klein:
                 sag("Bohrungen", f"{len(klein)} von {len(loecher)} spanend", "", None, f"Voll gegossen und danach gebohrt: {', '.join(klein)}." if v.get("guss") else f"Nachträglich gebohrt: {', '.join(klein)}.")
         elif quer:
@@ -370,20 +399,22 @@ class Verfahren:
             sag("Öffnungen und Taschen", "weit genug" if gut else "zu eng", f"ab {de(self.oeffnung, 0)} mm" + (f", höchstens {de(b[0])} bis {de(b[1])} x so tief wie breit" if b else ""), gut,
                 "" if gut else "Dort bricht der Sand beim Ausheben des Modells ab." if b else "Dort ist für das Werkzeug kein Platz.")
         if v.get("guss"):
-            gegossen = [a for a in loecher if 2 * a.R * m >= ab and a not in quer]
-            roh = np.maximum(g, -_bohrungen(auf, g.shape, o, h, gegossen)) if gegossen else g
-            knoten = waermeknoten(roh, h, max(0.75 * self.wand / m, 2.5 * h))      # bis zur anderthalbfachen Mindestwand läuft es von selbst voll (Annahme)
+            roh = self.gusszustand(auf, g, o, h)
+            knoten = waermeknoten(roh, h, max(self.dick, 2.5 * h))
             for k in knoten:
                 marken.append(dict(art="speiser", ort=ort(k["i"]), text=f"Knoten ⌀ {de(2 * k['r'] * m, 0)} mm"))
             if v.get("hoechstwand"):
                 D = 2 * m * knoten[0]["r"] if knoten else 0
                 sag("Größte Wand", de(D) + " mm", f"höchstens {de(v['hoechstwand'], 0)} mm", D <= 1.1 * v["hoechstwand"], "" if D <= 1.1 * v["hoechstwand"] else "Dicke Stellen werden im Druckguss porös. Kokillenguss passt hier besser.")
             else:
-                einzeln = [k for k in knoten if k["hals"]]
-                sprung = max((k["r"] / k["hals"] for k in einzeln), default=1.0)
+                P, r, soll = dickensprung(roh, h, max(self.dick, 2.5 * h))
+                verh = 2 * soll / np.maximum(r, 0.5 * h)
+                sprung = max(1.0, float(verh.max(initial=0)))
+                if sprung >= 2.05:
+                    marken.append(dict(art="wand", ort=ort(P[verh.argmax()]), text=f"Dickensprung 1 : {de(sprung)}"))
                 sag("Speisung", f"{len(knoten)} Knoten", "", None, f"Dickste Stelle ⌀ {de(2 * m * knoten[0]['r'], 0)} mm. " + ("Erstarrt gerichtet auf eine Stelle zu, ein Speiser genügt." if len(knoten) == 1 else
                     f"{len(knoten)} Stellen erstarren zuletzt und brauchen je einen Speiser oder ein Kühleisen, sie sind im Bild markiert.") if knoten else "")
-                sag("Querschnittssprung", f"1 : {de(sprung)}", "unter 1 : 2", sprung < 2, "" if sprung < 2 else "Größere Sprünge fördern Lunker und Risse, der Übergang gehört auf 1 : 4 abgeflacht.")
+                sag("Querschnittssprung", f"1 : {de(sprung)}", "höchstens 1 : 2", sprung < 2.05, "Was darüber hinausgeht, läuft mit 1 : 4 aus." if sprung < 2.05 else "Größere Sprünge fördern Lunker und Risse, der Übergang gehört auf 1 : 4 abgeflacht.")
         if v.get("pulver"):
             rest, i = eingeschlossen(np.maximum(g, -loch), h, v["pulver"] / 2 / m)
             sag("Pulver", "kommt heraus" if rest < 0.002 * voll else f"{de(rest * (h * m)**3 / 1000)} cm³ eingeschlossen", f"Öffnung mindestens {de(v['pulver'])} mm", rest < 0.002 * voll, "")
@@ -786,6 +817,85 @@ def waermeknoten(g, h, ab):
     gross = max(spitzen, key=lambda s: s[1])
     aus = [s for s in spitzen if s is gross or s[2] is not None and s[2] < HALS * s[1]]
     return [dict(i=s[0], r=s[1], hals=None if s is gross else s[2]) for s in sorted(aus, key=lambda s: -s[1])][:12]
+
+
+def vorgegossen(verfahren, gruppe, D, weite, L, oeffnung=0.0):
+    """Kommt eine Bohrung schon aus der Form? D: fertiger Durchmesser, weite: was nach Abzug der Zugabe davon offen ist, L: Länge, mm."""
+    if verfahren == "schmieden":
+        return False
+    if verfahren == "feinguss":
+        return weite >= FEIN_AB and L <= weite * (5 if gruppe in ("alguss", "al", "cu") else 4)
+    return D >= (oeffnung or KERN_AB) and weite >= 6            # dünnere Sandkerne brechen (Annahme)
+
+
+def dickensprung(g, h, ab, d=None):
+    """Benachbarte Querschnitte höchstens 1 : 2, sonst flacht der dicke mit 1 : 4 ab [B]. g: gegossene Form, ab: dünnere Stellen gelten nie als dick, d: tiefe(g, h).
+    Gemessen wird auf den Mittellinien. Rückgabe: (Gitterplätze, halbe Dicke, halbe Dicke, die dort wenigstens stehen muss)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+    from skimage.morphology import skeletonize
+    from .kern import nd
+    leer = np.zeros((0, 3), int), np.zeros(0), np.zeros(0)
+    d = nd.maximum_filter((tiefe(g, h) if d is None else d).astype(np.float32), 3)       # die Mitte liegt oft zwischen zwei Zellen
+    P = np.argwhere(skeletonize(g < 0) > 0)
+    if len(P) < 2:
+        return leer
+    r, baum = d[tuple(P.T)].astype(float), cKDTree(P)
+    k = baum.query_pairs(1.75, output_type="ndarray")
+    w = np.linalg.norm(P[k[:, 0]] - P[k[:, 1]], axis=1) * h
+    N = coo_matrix((np.r_[w, w], (np.r_[k[:, 0], k[:, 1]], np.r_[k[:, 1], k[:, 0]])), (len(P), len(P))).tocsr()
+    soll = np.zeros(len(P))
+    if r.max() > ab:
+        for q in np.geomspace(ab, r.max(), 1 + int(np.ceil(np.log(r.max() / ab) / 0.06))):
+            s = dijkstra(N, indices=np.nonzero(r >= q - 1e-9)[0], min_only=True, limit=9 * q)
+            soll = np.maximum(soll, np.where(np.isfinite(s), np.minimum(q / 2, 9 / 8 * q - s / 8), 0))
+    # Was in der Kugel einer dickeren Stelle liegt, gehört noch zu ihr: der Ansatz eines Stabs, die Enden der Mittellinie in einem Klotz
+    dick = np.nonzero(r > ab)[0]
+    if len(dick):
+        nah = cKDTree(P[dick] * h).query(P * h, k=min(24, len(dick)))
+        a, i = (np.reshape(q, (len(P), -1)) for q in nah)
+        soll[(a < r[dick][i] - 0.5 * h).any(1) & (r < 0.95 * np.where(a < r[dick][i] - 0.5 * h, r[dick][i], 0).max(1))] = 0
+    return P, r, np.maximum(soll, 0)
+
+
+def abflachen(g, roh, h, ab, spiel=1.06):
+    """g an den Stellen dicker machen, an denen roh (dieselbe Form im Gusszustand) einen Dickensprung hat. Der Auftrag läuft weich aus."""
+    from scipy.spatial import cKDTree
+    innen = roh < 0
+    if not innen.any():
+        return g
+    sl = tuple(slice(max(int(q.min()) - 8, 0), int(q.max()) + 9) for q in (np.nonzero(innen.any(tuple({0, 1, 2} - {i})))[0] for i in range(3)))
+    if any(q.stop - q.start < n for q, n in zip(sl, g.shape)):  # leere Ränder kosten nur Zeit
+        aus = np.array(g)
+        aus[sl] = abflachen(g[sl], roh[sl], h, ab, spiel)
+        return aus
+    innen = tiefe(roh, h)
+    P, r, soll = dickensprung(roh, h, ab, innen)
+    zu = r < spiel * soll
+    if not zu.any():
+        return g
+    achse = P[zu].astype(float)
+    # Die Mitte des Glieds liegt zwischen den Gitterpunkten, aus den Nachbarn folgt, wo
+    form = np.array(g.shape) - 1
+    for i, e in enumerate(np.eye(3, dtype=int)):
+        vor, nach = (innen[tuple(np.clip(P[zu] + v * e, 0, form).T)] for v in (1, -1))
+        achse[:, i] += np.clip(0.5 * (vor - nach) / h, -0.5, 0.5)
+    ziel = spiel * soll[zu]
+    band = np.argwhere(ndimage.binary_dilation(_marke(P[zu], g.shape), iterations=int(np.ceil((ziel.max() + 3) / h))))
+    a, i = cKDTree(achse * h).query(band * h, k=min(6, len(achse)), distance_upper_bound=float(ziel.max()) + 4, workers=-1)
+    a, i = a.reshape(len(band), -1), i.reshape(len(band), -1)
+    v = np.where(np.isfinite(a), a - np.r_[ziel, 0][i], 99).min(1).astype(np.float32)
+    alt, neu = g[tuple(band.T)], g.copy()
+    w = np.clip(0.5 + 0.5 * (alt - v) / 2.0, 0, 1)
+    neu[tuple(band.T)] = np.where(v < 3, np.minimum(alt, v) - 2.0 * w * (1 - w) * 0.5, alt)
+    return neu.astype(np.float32)
+
+
+def _marke(P, form):
+    m = np.zeros(form, bool)
+    m[tuple(P.T)] = True
+    return m
 
 
 def eingeschlossen(g, h, r):

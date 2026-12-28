@@ -6,6 +6,7 @@ Alle Angaben der JSON stehen im KOS der Bauraum-Datei. Gerechnet wird im lokalen
 """
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -67,6 +68,22 @@ def kehl_max(a, b, r, h):
     return nd.kehle(a, b, r, h, winkel=True, vz=-1.0)
 
 
+def fensterplan(R, L, wand, kleinste):
+    """Ring aussparen: Zwei Bunde und Stege dazwischen bleiben, dazwischen gibt der Ring Fenster frei. Die Bohrung behält Länge und Maß.
+    Bunde und Stege sind doppelt so breit wie die Wand, wenigstens 5 mm (Annahme). kleinste: Mindestwand des Verfahrens.
+    Rückgabe: Zahl und Maße der Fenster samt Volumen, das sie sparen, None = der Ring ist dafür zu kurz oder zu eng."""
+    steg = max(2 * wand, 2 * kleinste, 5.0)
+    hoch, um = L - 2 * steg, 2 * np.pi * (R + wand / 2)
+    if not wand > 0 or hoch < max(6.0, steg):
+        return None
+    n = max(5, int(round(um / (min(hoch, 0.35 * um) + steg))))
+    n = n if um / n - steg >= 6 else 4
+    breit = um / n - steg
+    if breit < 6:
+        return None
+    return SimpleNamespace(n=n, breit=breit, hoch=hoch, steg=steg, spart=n * wand * (breit * hoch - (1 - np.pi / 4) * min(breit, hoch)**2))
+
+
 class Anschluss:
     """Bohrung oder Langloch: Prisma um eine Strecke (Halblänge l entlang s), Achse a, Radius R, Länge L."""
     flaeche = verteilt = False                                   # verteilt: siehe Aufgabe.kopplung
@@ -88,11 +105,40 @@ class Anschluss:
         s = drehe(d["richtung"]) if self.l else np.cross(self.a, [0.3, 0.5, 0.81])
         self.s = einheit(s - self.a * (s @ self.a))
         self.t = np.cross(self.a, self.s)
+        self.aussparen, self.fenster = bool(d.get("aussparen")), None
 
     def ring(self, wand):
         """wand: So dick ist der Ring um die Bohrung wenigstens."""
         self.wand = wand
         self.kante = min(1.5, 0.45 * wand) if self.R >= 15 else 1.5     # Außenradius des Auges, klein genug, dass die Stirn fast voll trägt
+
+    def material(self, X):
+        """Pflichtmaterial um die Bohrung, die Bohrung selbst gefüllt."""
+        g = self.prisma(X, self.wand, rund=self.kante)
+        F = self.fenster
+        if not F:
+            return g
+        gitter = isinstance(X, nd.Gitter)
+        k = np.argwhere(g < 9) if gitter else None
+        s, t, z = self.koord(X.o + X.h * k if gitter else np.asarray(X))
+        r = np.hypot(s, t)
+        teilung = 2 * np.pi / F.n
+        u = ((np.arctan2(t, s) + teilung / 2) % teilung - teilung / 2) * np.maximum(r, 0.5 * self.R)
+        ecke = 0.5 * min(F.breit, F.hoch)                       # Langlöcher, keine Ecke fängt Spannung
+        a, b = np.abs(u) - F.breit / 2 * r / (self.R + self.wand / 2) + ecke, np.abs(z) - F.hoch / 2 + ecke
+        offen = ecke - np.minimum(np.maximum(a, b), 0) - np.hypot(np.maximum(a, 0), np.maximum(b, 0))      # innen im Fenster positiv
+        v = g[tuple(k.T)] if gitter else g
+        v = np.maximum(v, offen) + np.maximum(1 - np.abs(v - offen), 0)**2 / 4      # Kanten der Fenster gerundet
+        v = np.minimum(v, self.zapfen(X.o + X.h * k if gitter else X))
+        if not gitter:
+            return np.asarray(v, np.float32)
+        g[tuple(k.T)] = v
+        return g
+
+    def zapfen(self, X):
+        """Füllung der Bohrung bis zum Schnitt am Schluss. Sie endet in der Stirnfläche, sonst entsteht dort eine Schneide. Hinter Fenstern
+        tritt sie so weit zurück, dass die Ausrundung zu ihr in der Bohrung verschwindet."""
+        return self.prisma(X, -min(6.0, 0.35 * self.R) if self.fenster else 2.0, L=self.L - 1.0)
 
     def koord(self, X):
         q = X - self.p
@@ -203,6 +249,8 @@ class Aufgabe:
         for a in self.anschluesse:
             if a.wand is None:
                 a.ring(self.verfahren.auge(a.R * m) / m)
+            if not a.flaeche and a.aussparen and a.typ != "frei" and a.rund and self.verfahren.zwang != "zug":     # aus einer geteilten Form kämen Fenster nur mit Kernen
+                a.fenster = fensterplan(a.R, a.L, a.wand, self.verfahren.wand / m)
         self.fkm = Statik(self.werkstoff, d["fkm"], d.get("ermuedung")) if d.get("fkm") else None     # statischer FKM-Nachweis, sonst zählt von Mises gegen sigma_zul
         if self.fkm:
             self.werkstoff["sigma_zul"] = self.fkm.zul
@@ -292,7 +340,7 @@ class Aufgabe:
         loch = fest.copy()
         for a in self.anschluesse:
             if a.wand > 0:
-                fest = np.minimum(fest, a.prisma(X, a.wand, rund=a.kante))
+                fest = np.minimum(fest, a.material(X))
             loch = np.minimum(loch, a.prisma(X, 0, L=a.L + 2 * FREI))
         return fest, loch
 

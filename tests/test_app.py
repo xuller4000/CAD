@@ -129,7 +129,7 @@ def test_server(dienst):
     assert dienst("api/oeffnen", dict(name="../.."))[0] == 400
     p = json.loads(dienst("api/beispiel", {})[1])["projekt"]
     p["aufgabe"]["werkstoff"]["sigma_zul"] = 100
-    assert json.loads(dienst("api/projekt", p)[1]) == dict(meldungen=[], veraltet=False, werte=dict(ringe=dict(L1=2.5, L2=2.5, Kraft=2.5)))
+    assert json.loads(dienst("api/projekt", p)[1]) == dict(meldungen=[], veraltet=False, werte=dict(ringe=dict(L1=2.5, L2=2.5, Kraft=2.5), fenster=["L1", "L2", "Kraft"]))
     n = [q["name"] for q in json.loads(dienst("api/start")[1])["projekte"]]
     assert len(n) == 2 and "Beispiel Kragarm" in n
     assert json.loads(dienst("api/oeffnen", dict(name="Beispiel Kragarm"))[1])["projekt"]["aufgabe"]["werkstoff"]["sigma_zul"] == 100
@@ -544,7 +544,7 @@ def test_was_nichts_bewirkt_macht_kein_ergebnis_alt():
 
 def test_werte_des_verfahrens_und_titelleiste(dienst):
     p = json.loads(dienst("api/beispiel", {})[1])["projekt"]
-    assert not json.loads(dienst("api/projekt", p)[1])["werte"].keys() - {"ringe"}
+    assert not json.loads(dienst("api/projekt", p)[1])["werte"].keys() - {"ringe", "fenster"}
     p["aufgabe"]["fertigung"] = dict(verfahren="sandguss", wand=30)
     w = json.loads(dienst("api/projekt", p)[1])["werte"]
     assert 3 <= w["wand"] < 30 and w["schraege"] > 0 and w["radius"] > 0 and w["quelle"]        # Richtwert, nicht die eigene Eingabe
@@ -678,6 +678,7 @@ def test_ringe_nach_verfahren_und_durchmesser(tmp_path):
     (tmp_path / n / "aufgabe.json").write_text(json.dumps(q["projekt"]["aufgabe"]), encoding="utf-8")
     auf = Aufgabe(tmp_path / n / "aufgabe.json", 4.0)
     ring = {x.name: x.wand * auf.m for x in auf.anschluesse}
+    assert "fenster" not in q["werte"]                          # Sandguss: Fenster im Ring kämen nicht aus der Form
     assert ring[a["name"]] == pytest.approx(max(2.5, auf.verfahren.wand)) and abs(q["werte"]["ringe"][a["name"]] - ring[a["name"]]) < 0.06 and ring[b["name"]] == 4
 
 

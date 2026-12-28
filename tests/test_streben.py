@@ -122,11 +122,16 @@ def test_ring_kuerzen_wird_nur_kalt_vorgeschlagen():
     class Bohrung(SimpleNamespace):
         def radial(self, X):
             return np.hypot(X[:, 0], X[:, 1]), X[:, 2]
-    auf = SimpleNamespace(werkstoff=dict(rho=7.1e-6), anschluesse=[Bohrung(name="VL", typ="lager", flaeche=False, rund=True, wand=6.0, R=20.0, L=46.0)])
+    auf = SimpleNamespace(werkstoff=dict(rho=7.1e-6), anschluesse=[Bohrung(name="VL", typ="lager", flaeche=False, rund=True, wand=6.0, R=20.0, L=46.0, aussparen=False)], verfahren=SimpleNamespace(wand=1.8, zwang=None))
     r, = ablauf.ringe(auf, X, T, np.full(len(X), 20.0), 233.0, 2.0)
     voll = np.pi * (26**2 - 20**2) * 46 * 7.1e-6
     assert r["kurz"] == 30 and r["masse"] == pytest.approx(voll, rel=0.03) and r["spart"] == pytest.approx(r["masse"] * 16 / 46)
+    assert 0.2 * voll < r["fenster"] < 0.3 * voll     # bei 6 mm Wand sind Bunde und Stege 12 mm breit
     assert ablauf.ringe(auf, X, T, np.full(len(X), 200.0), 233.0, 2.0) == []
+    auf.anschluesse[0].aussparen = True                         # schon ausgespart: nur noch kürzen
+    assert ablauf.ringe(auf, X, T, np.full(len(X), 20.0), 233.0, 2.0)[0]["fenster"] == 0
+    auf.anschluesse[0].aussparen, auf.verfahren.zwang = False, "zug"      # aus einer geteilten Form kämen die Fenster nur mit Kernen
+    assert ablauf.ringe(auf, X, T, np.full(len(X), 20.0), 233.0, 2.0)[0]["fenster"] == 0
 
 
 def test_leichterer_weg_gewinnt_nur_wenn_er_haelt():

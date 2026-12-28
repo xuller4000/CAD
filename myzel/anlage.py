@@ -282,6 +282,9 @@ class Anlage:
         a, b = q - self.steht + r, np.abs(tief - dR / 2) - dR / 2 + r
         return np.hypot(np.maximum(a, 0), np.maximum(b, 0)) + np.minimum(np.maximum(a, b), 0) - r
 
+    def material(self, X):
+        return self.prisma(X, self.wand, rund=self.kante)
+
     def prisma(self, X, dR=0.0, L=None, rund=0.0):
         """Abstandsfeld der Lage mit Dicke dR um die Fläche, mit rund als Scheibe mit runden Kanten. dR = 0 fragt nach dem Loch, eine Fläche hat keins."""
         if not isinstance(X, nd.Gitter):

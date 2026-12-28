@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from . import ansicht, feinform, fertigung, haut, kern, lastweg, nachweis, stuetzlinie, umlage
-from .aufgabe import Aufgabe, lade_netz
+from .aufgabe import Aufgabe, fensterplan, lade_netz
 from .fkm import Statik
 from .kerben import kerbwachstum
 from .kern import nd
@@ -125,8 +125,9 @@ def augen_rund(A, f):
 
 
 def ringe(auf, X, T, vm, zul, masse):
-    """Welche Lagerringe kürzer sein dürften: Sie sind Pflichtmaterial, die Auslegung kann daran nichts abnehmen, auch wenn sie kaum tragen.
-    X, T, vm: Netz des fertigen Teils in echten Maßen und Spannung je Knoten. Rückgabe: Liste aus dict(name, masse, spannung, laenge, kurz, spart)."""
+    """Welche Lagerringe leichter sein dürften: Sie sind Pflichtmaterial, die Auslegung kann daran nichts abnehmen, auch wenn sie kaum tragen.
+    X, T, vm: Netz des fertigen Teils in echten Maßen und Spannung je Knoten.
+    Rückgabe: Liste aus dict(name, masse, spannung, laenge, kurz, spart, fenster). kurz: mögliche Länge, spart und fenster: kg durch Kürzen und durch Aussparen, 0 = lohnt nicht."""
     V = X[T[:, :4]]
     kg = np.abs(np.einsum("ij,ij->i", np.cross(V[:, 1] - V[:, 0], V[:, 2] - V[:, 0]), V[:, 3] - V[:, 0])) / 6 * auf.werkstoff["rho"]
     aus = []
@@ -140,8 +141,12 @@ def ringe(auf, X, T, vm, zul, masse):
         s, m = float(np.quantile(vm[np.unique(T[drin, :4])], 0.95)), float(kg[drin].sum())
         # Mit der Länge steigt die Spannung im gleichen Maß. Höchstens ein Drittel und 18 mm weniger, so weit bleibt die alte Bohrung frei
         kurz = float(np.ceil(max(a.L * max(0.65, s / (0.6 * zul)), a.L - 18)))
-        if (a.L - kurz) / a.L * m > 0.015 * masse:
-            aus.append(dict(name=a.name, masse=m, spannung=s, laenge=a.L, kurz=kurz, spart=m * (1 - kurz / a.L)))
+        spart = m * (1 - kurz / a.L)
+        # Zwischen den Stegen bleibt gut ein Viertel des Rings, die Spannung darin steigt auf das Drei- bis Vierfache
+        plan = fensterplan(a.R, a.L, a.wand, auf.verfahren.wand) if auf.verfahren.zwang != "zug" and not a.aussparen and s < 0.25 * zul else None
+        fenster = plan.spart * auf.werkstoff["rho"] if plan else 0.0
+        if max(spart, fenster) > 0.015 * masse:
+            aus.append(dict(name=a.name, masse=m, spannung=s, laenge=a.L, kurz=kurz, spart=spart if spart > 0.015 * masse else 0.0, fenster=fenster if fenster > 0.015 * masse else 0.0))
     return aus
 
 
@@ -328,6 +333,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
                     phase("Letzter Schliff", strecke("schliff", len(schliff) / 6))
                     zeige(g)
                 g, _ = umlage.feinlegen(B, (g, z[1], rund, *z[3:]), 0.985 * zul, (*fein["netze"], fein["kontrolle"]), sitze[0][0], melde=melde, merken=feiner)
+        if haelt:
+            g = umlage.uebergaenge(B, (g, z[1], rund, *z[3:]))
         phase("CAD-Körper und Nachweis", strecke("cad", 1 - 0.7**versuch))
         zeige(g)
         heiss = []
