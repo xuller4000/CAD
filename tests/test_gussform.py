@@ -60,7 +60,7 @@ def test_speiser_erstarren_nach_dem_teil():
 def test_feinguss_und_falsches_verfahren():
     f = baue("feinguss", "stahlguss")[1]
     assert len(f.teile["modell"].decompose()) == 1              # die Traube hängt zusammen
-    assert f.pruefe()["durchdringung"] < 1 and f.klemmt() < 0.4 and f.loesliche == 0
+    assert f.pruefe()["durchdringung"] < 1 and f.klemmt() < 0.2 and f.loesliche == 0
     s = f.teile["schale"]                                       # überall gleich dick um die Traube, oben am Trichter offen
     assert (s ^ f.teile["modell"]).volume() < 1 and 6.5 < 2 * s.volume() / s.surface_area() < 9.5
     assert np.isclose(s.bounding_box()[5], f.teile["modell"].bounding_box()[5] - 0.5, atol=0.01)
@@ -78,8 +78,27 @@ def test_wachswerkzeug_mit_hinterschnitt():
     holm = min(f.knoten, key=lambda k: abs(k["r"] - 4))        # Modul eines runden Stabs ist d / 4, auch wenn seine Dreiecke lang sind
     assert 1.6 < holm["M"] < 2.6, holm
     assert f.loesliche >= 1 and f.teile["loeslich"].volume() > 72 * 8 * 8 * 0.8
-    assert f.klemmt() < 0.4 and f.pruefe()["durchdringung"] < 1
+    assert f.klemmt() < 0.2 and f.pruefe()["durchdringung"] < 1
     assert (f.teile["loeslich"] ^ f.teile["wachs"]).volume() < 1
+
+
+def test_spritzkanal_geht_bis_nach_aussen():
+    """Sonst kommt kein Wachs hinein, auch wenn lange Kerne den Block breiter machen."""
+    for m in (lasche(), lasche(5.0)):
+        f = gussform.Form(m[0], m[1], dict(STOFF["gjs"]), "feinguss", [0, 0, 1.0], {}).baue()
+        k, (lo, hi) = f.teile["kanal"], f.block
+        q = np.array(k.bounding_box())
+        assert min(*np.abs(q[:2] - lo[:2]), *np.abs(q[3:5] - hi[:2])) < 1e-6
+        assert len(k.decompose()) == 1 and (gussform.summe([k, f.teile["wachs"]])).decompose().__len__() == 1      # und er trifft das Teil
+        assert (k ^ (f.teile["unten"] + f.teile["oben"])).volume() < 0.01
+
+
+def test_naht_folgt_schraegen_streben():
+    """Einzelne Streben in verschiedener Höhe brauchen keinen löslichen Kern, die Teilung läuft durch jede hindurch."""
+    P, b = lasche()
+    P = P + gussform.stab((20, 25, 8), (140, 40, 26), 3) + gussform.stab((20, -25, -8), (140, -40, -26), 3) + gussform.stab((140, 40, 26), (158, 25, 8), 3) + gussform.stab((140, -40, -26), (158, -25, -8), 3)
+    f = gussform.Form(gussform.koerper(*gussform.netz(P)), b, dict(STOFF["gjs"]), "feinguss", [0, 0, 1.0], {}).baue()
+    assert not f.naht.eben and f.loesliche == 0 and f.klemmt() < 0.2 and f.pruefe()["durchdringung"] < 1
 
 
 @pytest.mark.parametrize("art", ["feinguss", "sandguss"])

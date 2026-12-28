@@ -777,8 +777,10 @@ def waermeknoten(g, h, ab):
                 s[2] = t
         neu = [k for k in range(1, n + 1) if k not in drin]
         if neu and t >= ab:
-            for p in ndimage.maximum_position(d, l, neu):
-                spitzen.append([tuple(int(q) for q in p), float(d[p]), None])
+            i = np.flatnonzero(l)                               # nur die Zellen im Inneren, das ganze Gitter zu sortieren dauert zehnmal so lang
+            for (p,) in ndimage.maximum_position(d.flat[i], l.flat[i], neu):
+                p = tuple(int(q) for q in np.unravel_index(i[p], d.shape))
+                spitzen.append([p, float(d[p]), None])
     if not spitzen:
         return []
     gross = max(spitzen, key=lambda s: s[1])

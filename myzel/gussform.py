@@ -133,24 +133,46 @@ def _ohne_splitter(k, anteil=1e-4):
     return summe([q for q, w in zip(t, v) if w > anteil * max(v)])
 
 
+def stuecke(k):
+    """Netz, dazu je Dreieck die Nummer seines Stücks und je Stück Volumen und mittlere Dicke. decompose() braucht bei tausend Krümeln zu viel Speicher."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    V, F = netz(k)
+    if not len(F):
+        return V, F, np.zeros(0, int), np.zeros(0), np.zeros(0)
+    e = np.r_[F[:, :2], F[:, 1:]]
+    n, nr = connected_components(coo_matrix((np.ones(len(e), np.int8), (e[:, 0], e[:, 1])), shape=(len(V), len(V))), directed=False)
+    nr = nr[F[:, 0]]
+    a, b, c = V[F].transpose(1, 0, 2)
+    v = np.bincount(nr, (a * np.cross(b, c)).sum(1) / 6, n)
+    f = np.bincount(nr, np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2, n)
+    return V, F, nr, v, 2 * v / np.maximum(f, 1e-9)
+
+
 class Flaeche:
     """Teilungsfläche als Höhe über (x, y), zwischen den Stützpunkten geradlinig, außen konstant fortgesetzt."""
 
-    def __init__(self, z, o, h):
-        self.z, self.o, self.h = np.asarray(z, float), np.asarray(o, float)[:2], float(h)
-        self.eben = float(np.ptp(self.z)) < 1e-6
+    def __init__(self, z, o, h, rand=0):
+        """rand: So viele Reihen der Fläche liegen ringsum außerhalb des Gitters vom Teil. z hat danach die Größe dieses Gitters."""
+        self.ganz, self.o, self.h = np.asarray(z, float), np.asarray(o, float)[:2] - rand * h, float(h)
+        self.z = self.ganz[rand:self.ganz.shape[0] - rand, rand:self.ganz.shape[1] - rand]
+        self.eben, self.fein = float(np.ptp(self.ganz)) < 1e-6, bool(rand)
 
     def __call__(self, x, y):
         q = np.stack([(np.asarray(x, float) - self.o[0]) / self.h, (np.asarray(y, float) - self.o[1]) / self.h])
-        return ndimage.map_coordinates(self.z, q.reshape(2, -1), order=1, mode="nearest").reshape(np.shape(x))
+        return ndimage.map_coordinates(self.ganz, q.reshape(2, -1), order=1, mode="nearest").reshape(np.shape(x))
 
-    def darunter(self, lo, hi, dz=0.0):
-        """Alles unter der Fläche (um dz verschoben) im Quader lo..hi."""
+    def darunter(self, lo, hi, dz=0.0, grob=False):
+        """Alles unter der Fläche (um dz verschoben) im Quader lo..hi. grob: nur fürs Bild."""
         if self.eben:
             return quader(lo, (hi[0], hi[1], float(self.z.flat[0]) + dz))
-        s = max(self.h, max(hi[0] - lo[0], hi[1] - lo[1]) / 260)
-        nx, ny = int(np.ceil((hi[0] - lo[0]) / s)) + 1, int(np.ceil((hi[1] - lo[1]) / s)) + 1
-        x, y = np.meshgrid(np.linspace(lo[0], hi[0], nx), np.linspace(lo[1], hi[1], ny), indexing="ij")
+        if self.fein and not grob:                                           # genau auf den Stützpunkten, sonst verschleifen steile Stufen
+            achsen = [np.unique(np.clip(self.o[i] + self.h * np.arange(np.floor((lo[i] - self.o[i]) / self.h), np.ceil((hi[i] - self.o[i]) / self.h) + 1), lo[i], hi[i])) for i in (0, 1)]
+        else:
+            s = max(self.h, max(hi[0] - lo[0], hi[1] - lo[1]) / 260)
+            achsen = [np.linspace(lo[i], hi[i], int(np.ceil((hi[i] - lo[i]) / s)) + 1) for i in (0, 1)]
+        nx, ny = map(len, achsen)
+        x, y = np.meshgrid(*achsen, indexing="ij")
         oben = np.c_[x.ravel(), y.ravel(), self(x, y).ravel() + dz]
         unten = oben.copy()
         unten[:, 2] = lo[2]
@@ -162,6 +184,44 @@ class Flaeche:
             p, q = (r[:-1], r[1:]) if not um else (r[1:], r[:-1])
             F += [np.c_[p + n, q + n, q], np.c_[p + n, q, p]]
         return koerper(np.r_[oben, unten], np.concatenate(F))
+
+
+def durchzug(voll, o, h, rand):
+    """Teilungsfläche, die jede Säule des Teils zwischen Unter- und Oberkante trifft: Dann klemmt nur, was übereinander liegt.
+    Dazwischen spannt sie sich glatt wie eine Haut, außen läuft sie auf eine Ebene aus. rand: Reihen, die ringsum dazukommen."""
+    a = voll < 0
+    hat, k = a.any(2), np.arange(voll.shape[2])
+    i, j = np.nonzero(hat)
+
+    def kante(erste, s):                                        # Nulldurchgang zwischen zwei Gitterpunkten
+        innen, aussen = voll[i, j, erste], voll[i, j, np.clip(erste + s, 0, len(k) - 1)]
+        return erste + s * np.clip(innen / np.minimum(innen - aussen, -1e-9), 0, 1)
+    u, v = np.zeros(hat.shape), np.zeros(hat.shape)
+    u[i, j], v[i, j] = kante(a.argmax(2)[i, j], -1), kante(len(k) - 1 - a[:, :, ::-1].argmax(2)[i, j], 1)
+    luft = np.minimum(0.25 * (v - u), 0.6 / h)                  # nicht genau auf die Kante
+    u, v = np.pad(u + luft, rand), np.pad(v - luft, rand)
+    # Der Umriss liegt zwischen den Gitterpunkten, darum hält die Fläche die Höhe noch eine Reihe weiter
+    weit, (ni, nj) = ndimage.distance_transform_edt(~np.pad(hat, rand), return_indices=True)
+    fest = weit < 1.5
+    u, v = np.where(fest, u[ni, nj], -np.inf), np.where(fest, v[ni, nj], np.inf)
+    mitte = float(np.median(((u + v) / 2)[fest]))
+    aussen = np.ones(fest.shape, bool)
+    aussen[3:-3, 3:-3] = False
+    u[aussen], v[aussen] = mitte, mitte
+    z = None
+    for s in (16, 8, 4, 2, 1):                                  # grob anfangen, jede Stufe übernimmt die Lösung der vorigen
+        U, V = u[::s, ::s], v[::s, ::s]
+        z = np.full(U.shape, mitte) if z is None else ndimage.zoom(z, 2, order=1, grid_mode=False)[:U.shape[0], :U.shape[1]] if min(2 * q - r for q, r in zip(z.shape, U.shape)) >= 0 else np.full(U.shape, mitte)
+        z = np.clip(z, U, V)
+        feld_ = np.add.outer(np.arange(z.shape[0]), np.arange(z.shape[1])) % 2
+        for _ in range(400 if s > 1 else 250):
+            for farbe in (0, 1):
+                q = np.pad(z, 1, mode="edge")
+                neu = z + 1.85 * ((q[2:, 1:-1] + q[:-2, 1:-1] + q[1:-1, 2:] + q[1:-1, :-2]) / 4 - z)
+                z = np.where(feld_ == farbe, np.clip(neu, U, V), z)
+    for _ in range(3):                                          # Knicke an den Kanten brechen
+        z = np.clip(ndimage.gaussian_filter(z, 1.0, mode="nearest"), u, v)
+    return Flaeche(o[2] + h * z, o, h, rand)
 
 
 # --- Rohteil -------------------------------------------------------------------------------------------------------------------------
@@ -317,7 +377,7 @@ class Form:
         self.roh, self.fuellung, self.fertig = (q.transform(self.T) for q in (roh, fuellung, P))
         um = lambda q: q @ self.T[:, :3].T + self.T[:, 3]       # noqa: E731
         self.plan = [(k[0], um(k[1]), um(k[2]), k[3] * s, k[4] * s) if k[0] == "kegel" else (k[0], um(k[1]), *(q @ self.T[:, :3].T for q in k[2:])) for k in plan]
-        self.h = float(np.clip(self.mass * s / (330 if verfahren == "feinguss" else 250), 0.8, 2.5))
+        self.h = float(np.clip(self.mass * s / (450 if verfahren == "feinguss" else 250), 0.8, 2.5))
         self.g, self.o = feld(self.roh, self.h)
 
     def _ausrichten(self, roh, V, zug, bohrungen=()):
@@ -382,6 +442,9 @@ class Form:
         """Höhe der Teilung über (x, y): am Teil so, dass beide Hälften ausheben, an Kernen auf Höhe der Achse."""
         h, g = self.h, self.g
         voll = feld_auf(summe([self.roh] + [k for _, k in self.kerne]), g.shape, self.o, h)
+        if self.art == "feinguss":                              # Stahl oder Aluminium steht auch an steilen Stufen, Sand nicht
+            self.naht = durchzug(voll, self.o, h, int(np.ceil(45 / h)))
+            return self._ausheben(voll)
         zp, eben = fertigung.teilung(voll, h, 2)
         z = self.o[2] + h * np.broadcast_to(zp, g.shape[:2])
         x, y = (self.o[i] + h * np.arange(g.shape[i]) for i in (0, 1))
@@ -412,6 +475,11 @@ class Form:
             m = np.maximum(gewicht, 1)
             z = z * (1 - np.minimum(gewicht, 1)) + summe_ / m
         self.naht = Flaeche(z, self.o, h)
+        return self._ausheben(voll)
+
+    def _ausheben(self, voll):
+        """Was an der Teilung nicht aushebt."""
+        h = self.h
         offen = fertigung.entformbar(voll, h, 2, 0.0, None, (self.naht.z - self.o[2]) / h)
         fehlt = ndimage.binary_opening((offen < -0.6 * h) & (voll > 0.6 * h))
         self._ausgehoben = offen, voll, fehlt
@@ -672,9 +740,10 @@ class Form:
         self._bericht()
         return self
 
-    def _haelften(self, hohl, rand, boden, oben):
-        """Block an der Teilung schneiden und den Hohlraum abziehen."""
+    def _haelften(self, hohl, rand, boden, oben, kanal=None):
+        """Block an der Teilung schneiden und den Hohlraum abziehen. kanal: läuft durch die Außenwand und zählt darum nicht zum Maß des Blocks."""
         lo, hi = np.array(hohl.bounding_box()[:3]), np.array(hohl.bounding_box()[3:])
+        hohl = hohl + kanal if kanal is not None else hohl
         lo, hi = lo - (rand, rand, boden), hi + (rand, rand, 0)
         lo[2] = min(lo[2], float(self.naht.z.min()) - boden)
         hi[2] = oben
@@ -835,7 +904,7 @@ class Form:
         if aussen.volume() < 0:
             aussen = koerper(W * h + lo, G_[:, ::-1])
         schale = aussen.simplify(0.15) - self.teile["modell"] - quader(lo - 5, (*hi[:2] + 5, self.oben - 0.5)).translate((0, 0, self.oben - 0.5 - lo[2] + 5))
-        unter = self.naht.darunter(lo - 9, hi + 9)
+        unter = self.naht.darunter(lo - 9, hi + 9, grob=True)
         self.teile.update(schale=schale, schale_unten=_ohne_splitter(schale ^ unter, 1e-3), schale_oben=_ohne_splitter(schale - unter, 1e-3))
         self.eigen["schale"] = dick
 
@@ -847,41 +916,61 @@ class Form:
         kerne = summe([k for _, k in self.kerne])
         loes, stueck = mf.Manifold(), []
         if fehlt.any():
-            # Kräftige Kerne statt dünner Säume: Hinterschnitte um 4 mm erweitern und das Ganze noch einmal in Ziehrichtung auffüllen.
+            # Nur echte Hinterschnitte, um 3 mm erweitert und geglättet, dann noch einmal in Ziehrichtung aufgefüllt.
             # Das Feld fällt dann zur Teilung hin nur ab, darum heben die Hälften ohne Nacharbeit aus
-            saum = (f < -0.1 * h) & (voll > 0.1 * h)
-            dick = np.minimum(voll, (ndimage.distance_transform_edt(~saum) * h - 4.0).astype(np.float32))
-            u = fertigung.entformbar(dick, h, 2, 0.0, None, (self.naht.z - self.o[2]) / h)
+            nah = ndimage.binary_dilation(fehlt, iterations=2)
+            weit = ndimage.distance_transform_edt(~fehlt) * h
+            spalt = np.where(nah, np.maximum(f, -voll), np.maximum(weit, h)).astype(np.float32)
+            dick = ndimage.gaussian_filter(np.minimum(kern.abstand(spalt, h), weit) - 3.0, 1.2, mode="nearest")
+            u = fertigung.entformbar(np.minimum(voll, dick).astype(np.float32), h, 2, 0.0, None, (self.naht.z - self.o[2]) / h)
             V, F, _, _ = marching_cubes(np.pad(u, 1, constant_values=2 * h), -0.1 * h)
             k = koerper((V - 1) * h + self.o, F)
             k = k if k.volume() > 0 else koerper((V - 1) * h + self.o, F[:, ::-1])
             stueck = [q for q in (k - self.roh - kerne - summe(self.marken)).decompose() if q.volume() > 60 and 2 * q.volume() / q.surface_area() > 0.8]
             loes = summe(stueck)
         self.loesliche = len(stueck)
-        kanal = self._wachskanal()
         bb = self.roh.bounding_box()
-        hohl = summe([self.roh, kerne, loes, kanal] + self.marken)
-        unten, oben = self._haelften(hohl, 30.0, 25.0, max(float(bb[5]), float(hohl.bounding_box()[5])) + 25)
+        kanal = self._wachskanal(np.array(summe([self.roh, kerne, loes] + self.marken).bounding_box()), 30.0)
+        hohl = summe([self.roh, kerne, loes] + self.marken)
+        unten, oben = self._haelften(hohl, 30.0, 25.0, max(float(bb[5]), float(hohl.bounding_box()[5])) + 25, kanal)
+        # Hauchdünne Säume, die das Gitter nicht auflöst, am Werkzeug freischneiden. Dickere bleiben stehen und fallen in klemmt() auf
+        innen, self.saum = summe([self.roh, kerne, loes]), 0.0
+        halb = []
+        for q, s in ((unten, 1), (oben, -1)):
+            for d in (1.0, 3.0, 10.0):
+                V, F, nr, v, dick = stuecke(q ^ innen.translate((0, 0, s * d)))
+                duenn = (dick < 0.6) & (v > 0.02)
+                if duenn.any():
+                    self.saum = max(self.saum, float(dick[duenn & (v > 1)].max(initial=0)))
+                    q = q - koerper(V, F[duenn[nr]])
+            halb.append(_ohne_splitter(q))
+        unten, oben = halb
         w = 1 + float(self.wahl.get("wachs", 0)) / 100
         self.sw = w
         neu = dict(wachs=self.roh, kern=kerne, loeslich=loes, kanal=kanal - self.roh - loes, unten=unten, oben=oben)
         self.teile.update({k: q.scale((w, w, w)) if w != 1 else q for k, q in neu.items()})
 
-    def _wachskanal(self):
-        """Ein Spritzkanal in der Teilung, von der Seite mit dem kürzesten Weg, außen mit Trichter für die Düse."""
+    def _wachskanal(self, bb, rand):
+        """Ein Spritzkanal in der Teilung, von der Seite mit dem kürzesten Weg, außen mit Trichter für die Düse. bb: Maß des Hohlraums, rand: Wand bis zur Außenseite."""
         beste = None
         for r in ((0, 1), (0, -1), (1, 1), (1, -1)):
-            erste, ort, gut = self._rand(r, 10.0)
+            achse, s = r
+            erste, ort, gut = self._rand(r, 14.0)
             for j in np.nonzero(gut)[0]:
-                wert = float(erste[j]) + 0.15 * abs(j - len(erste) / 2)
+                innen, raus = ort(int(erste[j]), int(j)), ort(0, int(j))
+                raus[achse] = bb[achse] - rand if s > 0 else bb[3 + achse] + rand
+                wert = abs(raus - innen).sum() + 0.15 * self.h * abs(j - len(erste) / 2)
                 if beste is None or wert < beste[0]:
-                    beste = wert, ort, int(erste[j]), int(j)
+                    beste = wert, ort(int(erste[j]) + 2.5 / self.h, int(j)), raus
         if beste is None:
+            self._sag("Spritzkanal", "kein Platz", False, "Auf jeder Seite steht ein Kern im Weg. Den Kanal von Hand setzen.")
             return mf.Manifold()
-        _, ort, e, j = beste
-        raus = ort(-70 / self.h, j)
-        k = [self._bahn([raus, ort(e + 2.5 / self.h, j)], 7.0, 5.0, False)]
-        return summe(k)
+        _, innen, raus = beste
+        q = (raus - innen) / np.linalg.norm(raus - innen)
+        z = float(self.naht(*raus))
+        weg = np.array([innen + (raus - innen) * u for u in np.linspace(0, 1, 5)])
+        k = [self._bahn(weg, 7.0, 5.0, False), stab((*(raus - 14 * q), z), (*raus, z), 3.0, 8.0)]
+        return summe(k) ^ quader((bb[0] - rand, bb[1] - rand, -1e4), (bb[3] + rand, bb[4] + rand, 1e4))      # bündig mit der Außenseite
 
     def _umriss(self, k, d):
         return k.project().simplify(0.05).offset(d, mf.JoinType.Round, 2.0, 32)
@@ -1031,7 +1120,7 @@ class Form:
             n = self.loesliche
             sag("Lösliche Kerne", str(n) if n else "keine nötig", None, f"{de(self.teile['loeslich'].volume() / 1000, 0)} cm³. Sie füllen Hinterschnitte, die das Werkzeug nicht ausheben kann, und werden vor dem Tauchen ausgewaschen. Für wenige Teile das Wachsmodell besser drucken." if n else "Das Wachswerkzeug hebt überall aus.")
             klemmt = self.klemmt()
-            sag("Werkzeug öffnet", "frei" if klemmt < 0.4 else f"klemmt {de(klemmt)} mm", klemmt < 0.4, "Beide Hälften 2 und 10 mm weit aufgezogen und auf Berührung geprüft. Säume unter 0,4 mm nimmt das Polieren weg.")
+            sag("Werkzeug öffnet", "frei" if klemmt < 0.2 else f"klemmt {de(klemmt)} mm", klemmt < 0.2, "Beide Hälften 2 und 10 mm weit aufgezogen und auf Berührung geprüft." + (f" Schmale Säume sind im Werkzeug freigeschnitten, das Wachs wird dort bis {de(self.saum)} mm dicker." if self.saum >= 0.05 else ""))
             sag("Wachsschwindung", de(100 * (self.sw - 1)) + " %" if self.sw != 1 else "fehlt noch", None if self.sw != 1 else False, "Nur im Wachswerkzeug enthalten, der Wert kommt vom Wachshersteller." if self.sw != 1 else "Das Wachswerkzeug muss um die Schwindung des Wachses größer sein. Den Wert nennt der Wachshersteller, oben eintragen.")
         else:
             sag("Teilung", "eben" if self.naht.eben else f"gekröpft, {de(self.sprung, 0)} mm", None, "")
@@ -1071,9 +1160,8 @@ class Form:
         innen = summe([t["wachs"], t["kern"], t["loeslich"]])
         for name, s in (("unten", -1), ("oben", 1)):
             for d in (2.0, 10.0):
-                for q in (t[name].translate((0, 0, s * d)) ^ innen).decompose():
-                    if q.volume() > 1:
-                        w = max(w, 2 * q.volume() / q.surface_area())
+                _, _, _, v, dick = stuecke(t[name].translate((0, 0, s * d)) ^ innen)
+                w = max(w, float(dick[v > 1].max(initial=0)))
         return w
 
     def ansichten(self):
