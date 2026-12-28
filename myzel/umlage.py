@@ -697,9 +697,9 @@ def flanken(auf, g, o, h):
     return g
 
 
-def uebergaenge(auf, z, runden=3):
+def uebergaenge(auf, z, runden=3, spiel=1.12):
     """Dickensprünge abflachen, die Schlichten und letzter Schliff im Guss übrig gelassen haben. Es kommt nur Material dazu, im Bauraum und so,
-    dass die Form noch aushebt. z: (g, loch, bau, o, h). Rückgabe: Feld."""
+    dass die Form noch aushebt. spiel: Vorhalt, denn die Freiformfläche rückt an den Kanten des Bauraums noch ein Zehntel nach innen. z: (g, loch, bau, o, h). Rückgabe: Feld."""
     g, _, bau, o, h = z
     V, o, h = auf.verfahren, np.asarray(o, float), float(h)
     if not V.v.get("guss"):
@@ -707,7 +707,7 @@ def uebergaenge(auf, z, runden=3):
     stirn, zp = sperrraum(auf, nd.Gitter(o, h, g.shape)), None
     frei = bau if stirn is None else np.maximum(bau, stirn)
     for _ in range(runden):
-        roh = V.abgeflacht(auf, g, o, h)
+        roh = V.abgeflacht(auf, g, o, h, spiel)
         if np.abs(roh - g)[np.abs(g) < 2].max(initial=0) < 0.05:
             break
         neu = np.maximum(roh, np.minimum(g, frei)).astype(np.float32)

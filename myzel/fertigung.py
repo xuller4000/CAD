@@ -180,11 +180,11 @@ class Verfahren:
         """Halbe Dicke in Rechengröße, ab der eine Stelle langsamer erstarrt als ihre Umgebung. Bis zur anderthalbfachen Mindestwand läuft es von selbst voll (Annahme)."""
         return 0.75 * self.wand / self.m
 
-    def abgeflacht(self, auf, g, o, h):
+    def abgeflacht(self, auf, g, o, h, spiel=1.06):
         """g ohne Dickensprünge über 1 : 2. Nur für Guss, bei dem die dicken Stellen gespeist werden."""
         if not self.v.get("guss") or self.v.get("hoechstwand"):
             return g
-        return abflachen(g, self.gusszustand(auf, g, o, h), h, max(self.dick, 2.5 * h))
+        return abflachen(g, self.gusszustand(auf, g, o, h), h, max(self.dick, 2.5 * h), spiel)
 
     def formen(self, g, h, grenze, fest=None, zp=None):
         """Form so weit auffüllen, dass sie sich fertigen lässt. grenze: Bauraum (innen negativ), fest: Pflichtmaterial, zp: vorgegebene Teilungsfläche."""
