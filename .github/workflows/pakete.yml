@@ -16,7 +16,7 @@ on:
       mac:
         description: Rechner für das Paket für Apple-Chips, falls eine Sorte bei GitHub gerade knapp ist
         type: choice
-        options: [macos-15, macos-14, macos-26]
+        options: [macos-15, macos-26]
         default: macos-15
 permissions:
   contents: read
