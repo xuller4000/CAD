@@ -134,7 +134,7 @@ class Anlage:
     radial() liefert den Abstand zur Fläche, auf R aufgesetzt: Alles, was Umgebungen über Radius und Länge abfragt, passt damit von selbst."""
     flaeche, l, rund, fase, stirn, L = True, 0.0, False, 0.0, None, 0.0
     AUFMASS = 1.5                                                # mm Zugabe zum Planschneiden
-    verteilt = False
+    verteilt, aussparen, fenster = False, False, None
 
     def __init__(self, d, m_, zu_lokal, drehe, m=1.0):
         self.name, self.typ = d["name"], d["typ"]
