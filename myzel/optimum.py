@@ -44,7 +44,7 @@ def spannungsmass(st, rho, grenze, p, zone, tol=1e-3, maxit=200, penal=3.0):
 def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0, melde=print, merken=None, statik=None, ziel=None, schranke=None):
     """start: Dichtefeld (0..1). masse: kg für Phase 1. grenze: Zielwert für das 99 %-Quantil in MPa (Phase 2).
     ziel: Damit stellt sich die Masse schon in Phase 1 so ein, dass das 99 %-Quantil hier landet. masse ist dann nur der Startwert.
-    schranke: Nachgiebigkeit des Startfelds. Liegt der Anfang tausendfach darüber, hängen Last und Lager nicht zusammen, dann startet er mit mehr Material."""
+    schranke: Nachgiebigkeit des Startfelds. Liegt der Anfang hundertfach darüber, hängen Last und Lager nicht zusammen, dann startet er mit mehr Material."""
     t0, h = time.time(), auf.h
     st = statik or Statik(auf)
     st.nur_nachweis()
@@ -71,7 +71,7 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
     n = int(entwurf.sum())
     mma = kern.MMA(np.zeros(n), np.ones(n))
     N1, N = schritte[0], sum(schritte)
-    fak, verl, c0, gut, zug = 1.0, [], None, None, 0.05
+    fak, verl, c0, gut, zug, riss, weit = 1.0, [], None, None, 0.05, 0, 1.0
     for it in range(N):
         zwei = it >= N1
         beta = [1, 1.5, 2, 3, 4.5, 6][min(5, int(6 * it / N1))] if not zwei else min(16, 6 * 1.12**(it - N1))
@@ -83,7 +83,7 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         dr = np.where(fest, 0, beta * (1 - np.tanh(beta * (xf - 0.5))**2) / (2 * th))
         st.rechne(rho, 3.0, tol=1e-2 if it < N - 5 else 3e-3)
         c = st.arbeit()
-        if schranke and gut is None and not 0 < c < 1e3 * schranke and v1 < 0.6 * innen.sum() and it < 0.4 * N1:
+        if schranke and gut is None and not 0 < c < 100 * schranke and v1 < 0.6 * innen.sum() and it < 0.4 * N1:
             v1 *= 1.2
             x = einstellen(v1)
             st.vergiss()
@@ -97,12 +97,15 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
             mma = kern.MMA(np.zeros(n), np.ones(n))
             continue
         if not zwei and gut is not None and it < N1 - 1 and not 0 < c < 4 * verl[-1]["c"] and v1 < 0.6 * innen.sum():     # gerissen: zurück und mit mehr Material weiter
-            v1 *= 1.15
-            x[entwurf] = np.clip(1.1 * gut[entwurf] + 0.02, 0, 1)
+            # Zurück zum letzten guten Stand und von dort mit kleinerem Schritt. Als Ziel zählt höchstens, was zuletzt noch trug. Reißt schon der
+            # gute Stand selbst, weil die Dichte inzwischen schärfer trennt, kommt nach und nach etwas dazu
+            riss, weit = riss + 1, max(0.5 * weit, 0.1)
+            v1 = max(v1, min(1.15 * v1, verl[-1]["masse"] / kg))
+            x[entwurf] = np.clip((1 + 0.1 * (riss - 1)) * gut[entwurf], 0, 1)
             st.vergiss()
             mma = kern.MMA(np.zeros(n), np.ones(n))
             continue
-        gut = x.copy()
+        gut, riss, weit = x.copy(), 0, min(1.0, 1.25 * weit)
         V = float(rho[innen].sum())
         dV = H.T(auf_x(dr * innen))[entwurf]
         if not zwei:
@@ -125,5 +128,5 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         if ziel and not zwei and N1 / 3 < it < N1 - 6:                # die letzten Schritte bei fester Masse, damit die Form zur Ruhe kommt
             v1 = float(np.clip(v1 * np.clip((p99 / ziel)**0.25, 0.96, 1.04), 1.2 * fest.sum(), 0.9 * innen.sum()))
         if it < N - 1:
-            x[entwurf], _ = mma.schritt(x[entwurf], df, g, np.array(dg), move=(0.2 if it < 0.6 * N1 else 0.1) if not zwei else zug)
+            x[entwurf], _ = mma.schritt(x[entwurf], df, g, np.array(dg), move=weit * (0.2 if it < 0.6 * N1 else 0.1) if not zwei else zug)
     return dict(xf=xf, rho=rho, vm=vm, verlauf=verl, statik=st)

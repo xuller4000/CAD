@@ -76,10 +76,15 @@ def tetgen_sicher(V, F, opt, frist):
 
 
 def volumennetz(m, h, auf, **kw):
-    """Wie _volumennetz, probiert bei einem Abbruch leicht andere Netzweiten und zuletzt ohne feinere Hohlkehlen."""
-    for faktor, hohl in ((1, 0.7), (0.96, 0.7), (1.05, 0.9), (1, None), (0.95, None), (1.05, None), (0.9, None), (1.1, None), (0.85, None)):
+    """Wie _volumennetz, probiert bei einem Abbruch leicht andere Netzweiten und ohne feinere Hohlkehlen. Zuletzt werden Schneiden gebrochen,
+    die dünner sind, als ein Netz auflösen kann (stumpf in mm)."""
+    for faktor, hohl, stumpf in ((1, 0.7, 0), (0.96, 0.7, 0), (1.05, 0.9, 0), (1, None, 0), (1, 0.7, 0.4), (1, None, 0.8), (0.95, None, 0.4), (1.05, None, 0.8),
+                                 (0.9, None, 0.4), (1.1, None, 0.8), (0.85, None, 0.8)):
         try:
-            return _volumennetz(m, h * faktor, auf, hohl=hohl, **kw)
+            r = _volumennetz(m, h * faktor, auf, hohl=hohl, stumpf=stumpf, **kw)
+            if stumpf and kw.get("melde", print):
+                kw.get("melde", print)(f"Schneiden im Rechennetz um {stumpf:g} mm gebrochen")
+            return r
         except RuntimeError as e:
             fehler = e
             if kw.get("melde", print) is print:
@@ -87,7 +92,7 @@ def volumennetz(m, h, auf, **kw):
     raise RuntimeError(f"Kein Volumennetz möglich: {fehler}")
 
 
-def _volumennetz(m, h, auf, melde=print, feld=0.8, hohl=0.7):
+def _volumennetz(m, h, auf, melde=print, feld=0.8, hohl=0.7, stumpf=0):
     """(Knoten, C3D10-Elemente, Bohrungsknoten, Elementvolumen, Randknoten).
 
     Das Rechennetz entsteht aus dem Abstandsfeld des CAD-Körpers, nicht aus dem Optimierungsgitter.
@@ -102,6 +107,9 @@ def _volumennetz(m, h, auf, melde=print, feld=0.8, hohl=0.7):
         m.cad_feld = kern.netzabstand(m.triangles, n, o, feld, 5 * feld), o, feld
     if not isinstance(m, tuple):
         f, o, hf = m.cad_feld
+    if stumpf:
+        from . import haut
+        f = haut.oeffnen(kern.abstand(np.array(f, np.float32), hf), hf, stumpf)
     F_ = flaeche.Feld(f, o, hf)
     V, F = flaeche.dreiecke(f, o, hf)
     chi = flaeche.euler(F)

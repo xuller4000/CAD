@@ -84,16 +84,28 @@ def oberflaeche(auf, xf, h, wand, kehle, melde=print):
 
     def c(g):
         return nachgiebigkeit(auf, umfuellen(g, (o, h), (o, auf.n, auf.h)), st)
-    g = rein(g)
-    alt = c(g)
-    g = rein(haut.schliessen(rein(wandstark(g, h, wand, stab)), h, kehle))
-    for staerke in (1.0, 0.3, 0.0):
-        v = rein(haut.schliessen(wandstark(rein(haut.straken(g, o, h, staerke, melde=melde)), h, wand, stab), h, kehle)) if staerke else g
-        v = kern.abstand(umlage._groesstes(auf.verfahren.formen(v, h, bau, fest)), h)
-        neu = c(v)
-        if 0 < neu < 1.25 * alt:
+    roh = rein(g)
+    alt = c(roh)
+    fertig = lambda v: kern.abstand(umlage._groesstes(auf.verfahren.formen(v, h, bau, fest)), h)  # noqa: E731
+    # Bleibt das Feld grau, sind manche Wege nur ein Hauch, und die Mindestwand findet dort nichts zum Aufdicken. Hält auch die ungeglättete Form
+    # nicht zusammen, kommt vorher ringsum etwas dazu. Das Dimensionieren nimmt es wieder ab
+    for zugabe in (0.0, 0.3, 0.6, 0.9):
+        g = rein(haut.schliessen(rein(wandstark(rein(roh - zugabe) if zugabe else roh, h, wand, stab)), h, kehle))
+        heil = None
+        for staerke in (1.0, 0.3, 0.0):
+            v = fertig(rein(haut.schliessen(wandstark(rein(haut.straken(g, o, h, staerke, melde=melde)), h, wand, stab), h, kehle)) if staerke else g)
+            neu = c(v)
+            if 0 < neu < 1.25 * alt:
+                break
+            melde(f"Glätten mit Stärke {staerke:g} trennt einen Lastpfad, Nachgiebigkeit {neu:.0f} statt {alt:.0f}")
+            if heil is None and staerke:
+                heil = c(fertig(g))
+                if not 0 < heil < 3 * alt:
+                    neu = 0.0
+                    break
+        if 0 < neu < 3 * alt:
             break
-        melde(f"Glätten mit Stärke {staerke:g} trennt einen Lastpfad, Nachgiebigkeit {neu:.0f} statt {alt:.0f}")
+        melde("Dünne Wege reißen beim Aufdicken" + (f", noch einmal mit {zugabe + 0.3:.1f} mm mehr" if zugabe < 0.9 else ""))
     if not 0 < neu < 3 * alt:
         raise RuntimeError("Aus dem Dichtefeld entsteht kein tragendes Teil")
     return v, loch, bau, o, h

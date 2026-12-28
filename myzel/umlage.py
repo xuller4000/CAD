@@ -435,15 +435,14 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             g = np.maximum(haut.rillen_fuellen(g, h, P["kehle"]), frei)     # wo zwei Stränge zusammenwachsen, bleibt sonst eine scharfe Rille stehen
         if not V.frei:
             g = V.formen(g, h, frei, fest, zp)
-        return kern.abstand(_groesstes(g), h)
+        return kern.abstand(_groesstes(flanken(auf, g, o, h)), h)
 
-    def wandhaltig(g, sprung=True):
+    def wandhaltig(g):
         """Jedes Glied hat die Mindestwand des Verfahrens. Schützen allein genügt nicht: Glätten, Straken und Umschichten nehmen sie nebenbei weg.
-        sprung: Beim Guss auch dicke und dünne Stellen ineinander übergehen lassen."""
+        Beim Guss gehen außerdem dicke und dünne Stellen ineinander über."""
         if V.frei or not P["dicke"] or not P["wandtakt"]:
             return g
-        if sprung:
-            g = np.maximum(V.abgeflacht(auf, g, o, h), np.minimum(g, frei))
+        g = np.maximum(V.abgeflacht(auf, g, o, h), np.minimum(g, frei))
         if V.stab > 1:
             from .lastweg import wandstark
             return sauber(np.minimum(g, wandstark(g, h, P["dicke"], V.stab / 1.04)))      # der Vorhalt der Wand ist für Stäbe unnötig viel
@@ -655,7 +654,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
                 melde("  Straken hätte ein Auge gelöst und bleibt aus")
             ab, bis = i + 1, min([k for k in strak if k > i] + [P["runden"]])
         if P["wandtakt"] and i % P["wandtakt"] == 0:
-            neu = wandhaltig(neu, i % 2 == 0)
+            neu = wandhaltig(neu)
         verlauf[-1].update(halten=float((grund[nah] < 50)[haut_].mean()))
         g, i = neu, i + 1
     wie = "Grenze nicht überall erreicht" if not beste[0][0] else "hält überall" if verlauf[beste[2]]["max"] <= echt else "hält bis auf einzelne Knoten"
@@ -674,13 +673,37 @@ def abweichung(g, o, h, e, X, vm, grenze, bisher=None, umkreis=8.0, hoechstens=1
     return k if bisher is None else np.maximum(k, bisher)
 
 
+def flanken(auf, g, o, h):
+    """Neben den Fenstern eines Lagerrings steht der Werkstoff senkrecht auf der Bohrung. Liefe er flach aus, bliebe nach dem Ausdrehen eine
+    Schneide stehen, die weder zu gießen noch zu vernetzen ist. Nimmt nur weg: Wo eine halbe Ringwand über der Bohrung nichts ist, ist auch
+    darunter nichts. In der Füllung der Bohrung weitet sich das Fenster wieder, dort schneidet am Schluss die Bohrung."""
+    for a in auf.anschluesse:
+        if not a.fenster:
+            continue
+        aussen = a.R + 0.5 * a.wand
+        mitte, weit = (a.p - o) / h, (np.hypot(aussen, a.L / 2) + 2) / h
+        ecke = np.clip(np.floor(mitte - weit).astype(int), 0, np.array(g.shape) - 1)
+        sl = tuple(slice(int(u), int(v)) for u, v in zip(ecke, np.clip(np.ceil(mitte + weit).astype(int) + 1, 1, g.shape)))
+        k = np.indices([q.stop - q.start for q in sl]).reshape(3, -1).T + ecke
+        s, t, z = a.koord(o + h * k)
+        r = np.hypot(s, t)
+        da = (r < aussen) & (r > a.R - 7) & (np.abs(z) < a.L / 2 + 1)
+        k, s, t, z, r = k[da], s[da], t[da], z[da], r[da]
+        X = a.p + (aussen / r * s)[:, None] * a.s + (aussen / r * t)[:, None] * a.t + z[:, None] * a.a
+        v = ndimage.map_coordinates(g, ((X - o) / h).T, order=1, mode="nearest") - np.maximum(a.R - 1 - r, 0)
+        g = g.copy()
+        k = tuple(k.T)
+        g[k] = np.maximum(g[k], v)
+    return g
+
+
 def uebergaenge(auf, z, runden=3):
     """Dickensprünge abflachen, die Schlichten und letzter Schliff im Guss übrig gelassen haben. Es kommt nur Material dazu, im Bauraum und so,
     dass die Form noch aushebt. z: (g, loch, bau, o, h). Rückgabe: Feld."""
     g, _, bau, o, h = z
     V, o, h = auf.verfahren, np.asarray(o, float), float(h)
     if not V.v.get("guss"):
-        return g
+        return kern.abstand(flanken(auf, g, o, h), h) if any(a.fenster for a in auf.anschluesse) else g
     stirn, zp = sperrraum(auf, nd.Gitter(o, h, g.shape)), None
     frei = bau if stirn is None else np.maximum(bau, stirn)
     for _ in range(runden):
@@ -692,7 +715,7 @@ def uebergaenge(auf, z, runden=3):
             zp = V.teilung(g, h) if zp is None else zp
             neu = np.minimum(V.formen(kern.abstand(neu, h), h, frei, None, zp), g)
         g = kern.abstand(neu, h)
-    return g
+    return kern.abstand(flanken(auf, g, o, h), h) if any(a.fenster for a in auf.anschluesse) else g
 
 
 def nachlegen(g, bau, o, h, X, vm, grenze, ziel=0.92, weite=5.0, hoechstens=0.5, steil=4.0, weich=0.6, fern=0.97, umkreis=12.0):
@@ -753,7 +776,7 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
         if V.stab > 1:
             zu = np.where(np.abs(g) < 3, g - wandstark(g, h, V.dicke(dicke or 1.6), V.stab / 1.04), 0).astype(np.float32)
             g = np.maximum(g - 1.3 * (1 - rand) * nd.gaussian_filter(nd.maximum_filter(np.maximum(zu, 0), 3), 2.0 / h), frei)    # weich verlaufend, hart aufgesetzt gäbe es Falten
-        g = kern.abstand(_groesstes(g), h)
+        g = kern.abstand(_groesstes(flanken(auf, g, o, h)), h)
         return kern.abstand(auf_gewicht(g, np.where(rand > 0.5, frei, g), loch, zellen), h)
     for staerke, bis in staerken:
         g = haut.dickentreu(haut.straken(g0, o, h, staerke, 15.0 if bis > 4 else 9.0, bis=bis), g0, h)
