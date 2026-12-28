@@ -1,6 +1,6 @@
 // Urheber: Tristan Glas, © 2026
 // Herstellung: Gussform, Fräsprogramm und Druckdaten zum fertigen Teil. Gerechnet wird in herstellen.py, die Vorgaben liegen im Projekt neben der Aufgabe.
-import { zerlege } from './ansicht.js';
+import { kantig, zerlege } from './ansicht.js';
 import { el, herunter, kopf, mit, teil, zahl, zeile } from './teile.js';
 
 const NAME = { form: 'Form', fraesen: 'Fräsen', drucken: 'Drucken' };
@@ -14,7 +14,7 @@ const zeit = m => m >= 60 ? `${Math.floor(m / 60)} h ${String(Math.floor(m % 60)
 export class Herstellen {
   // u: S, A (Ansicht holen), hol, melde, feld, klapp, wahlfeld, auswahl, schalter, geaendert, bald, szene, tipp, sicher, sichern, speichern, verweis, zeichen, schritte
   constructor(u) { this.u = u; this.leere(); }
-  leere() { this.d = this.art = this.fehler = this.bild = null; this.nr = (this.nr || 0) + 1; this.weg = new Set(); this.auseinander = .35; this.spannung = 0; this.gang = null; this.schicht = 1; this.gezeigt = null; this.gross = null; clearTimeout(this.uhr); this.uhr = 0; }
+  leere() { this.d = this.art = this.fehler = this.bild = null; this.nr = (this.nr || 0) + 1; this.weg = new Set(); this.auseinander = 0; this.spannung = 0; this.gang = null; this.schicht = 1; this.gezeigt = null; this.gross = null; clearTimeout(this.uhr); this.uhr = 0; }
   get S() { return this.u.S; }
   get wahl() { const h = this.S.P.herstellung ??= {}; return h[this.art] ??= {}; }
   get fertig() { return this.d?.fertig[this.art]; }
@@ -40,10 +40,11 @@ export class Herstellen {
   male(neu) {
     const A = this.u.A(); for (const k of [...A.teile.keys()]) if (k.startsWith('h_')) A.setze(k, null); const b = this.bild; this.V = []; if (!b) return this.u.szene();
     const netz = (n, d, wie) => { this.V.push(A.netz(n, d, wie).P); };
-    if (this.art == 'form') { this.lage = b.teile.map(t => ({ t, P: zerlege(t.p, Float32Array), I: zerlege(t.i, Uint32Array) })); this.stelle(); }
+    if (this.art == 'form') { this.lage = b.teile.map(t => ({ t, ...kantig(zerlege(t.p, Float32Array), zerlege(t.i, Uint32Array)) })); this.stelle(); }
     if (this.art == 'fraesen') { b.spannungen.forEach((s, i) => netz(`h_feld${i}`, s.feld, { farbe: [.74, .77, .81] })); this.bahn(); }
     if (this.art == 'drucken') { netz('h_teil', b.teil, { farbe: [.74, .77, .81], deckt: b.bahn ? .16 : 1 }); if (b.bahn) { this.P = zerlege(b.bahn.p, Float32Array); this.K = zerlege(b.bahn.art, Uint8Array); this.lagen(); } }
-    if (neu) this.einpassen(); this.u.szene();
+    // Platz lassen, damit auch die offene Form im Bild bleibt
+    if (neu && this.art == 'form') { const a = this.auseinander; this.auseinander = .5; this.stelle(); this.einpassen(); this.auseinander = a; this.stelle(); } else if (neu) this.einpassen(); this.u.szene();
   }
   einpassen() { const n = this.V.reduce((s, P) => s + P.length, 0), Q = new Float32Array(n); let o = 0; for (const P of this.V) { Q.set(P, o); o += P.length; } if (n) this.u.A().einpassen(Q); this.fremd = n > 0; }
   // Beim Verlassen der Seite steht wieder das Teil in der Mitte
@@ -51,7 +52,7 @@ export class Herstellen {
   // Formteile entlang der Ziehrichtung auseinanderrücken: oben hinauf, unten hinunter, das Gussteil bleibt
   stelle() {
     const A = this.u.A(), o = this.bild.oben, w = this.auseinander * .55 * (this.gross ??= A.g), um = { oben: 1, unten: -1, modell_oben: .55, modell_unten: -.55 }; this.V = [];
-    for (const { t, P, I } of this.lage) { if (this.weg.has(t.art)) { A.setze(`h_${t.art}`, null); continue; } const s = w * (um[t.art] || 0), Q = P.map((x, i) => x + s * o[i % 3]); this.V.push(Q); A.netz(`h_${t.art}`, { p: Q, i: I }, { farbe: farbe(t.farbe), deckt: (t.art == 'unten' || t.art == 'oben') && this.auseinander < .1 ? .3 : 1 }); }
+    for (const { t, P, Q: N } of this.lage) { if (this.weg.has(t.art)) { A.setze(`h_${t.art}`, null); continue; } const s = w * (um[t.art] || 0), p = P.map((x, i) => x + s * o[i % 3]); this.V.push(p); A.setze(`h_${t.art}`, { P: p, Q: N, farbe: farbe(t.farbe), deckt: (t.art == 'unten' || t.art == 'oben') && this.auseinander < .1 ? .3 : 1 }); }
   }
   bahn() {
     const A = this.u.A(), s = this.bild.spannungen[this.spannung]; this.bild.spannungen.forEach((_, i) => A.zeige(`h_feld${i}`, true)); if (!s || this.gang == null) return A.setze('h_bahn', null);
@@ -88,8 +89,8 @@ export class Herstellen {
   teilwahl() { const L = this.d.angebot[this.art]; return L.length > 1 && zeile('Was', this.u.auswahl(L.map(k => [k, TEILE[k]]), this.teil(), k => { this.wahl.teil = k; this.neu(); }, 'Was hergestellt wird')); }
   formWahl() {
     const w = this.wahl, { feld, schalter } = this.u, d = this.d.fertig.form;
-    return [el('div.gruppe', null, zeile(mit('Schwindmaß', 'Um so viel wird die Form größer als das Teil. Leer gilt der Richtwert zum Werkstoff.'), feld(w, 'schwindmass', '%', { min: 0, max: 5, leer: d && w.schwindmass == null ? zahl(d.schwindmass, 2) : 'Richtwert', name: 'Schwindmaß' })),
-      zeile(mit('Zugabe an Bohrungen', 'Material zum Fertigbearbeiten der Lager. Leer nach ISO 8062.'), feld(w, 'zugabe', 'mm', { min: 0, max: 20, leer: d && w.zugabe == null ? zahl(d.zugabe, 1) : 'Richtwert', name: 'Bearbeitungszugabe' })),
+    return [el('div.gruppe', null, zeile(mit('Schwindmaß', 'Um so viel wird die Form größer als das Teil. Leer gilt der Richtwert zum Werkstoff.'), feld(w, 'schwindmass', '%', { neu: true, min: 0, max: 5, leer: d && w.schwindmass == null ? zahl(d.schwindmass, 2) : 'Richtwert', name: 'Schwindmaß' })),
+      zeile(mit('Zugabe an Bohrungen', 'Material zum Fertigbearbeiten der Lager. Leer nach ISO 8062.'), feld(w, 'zugabe', 'mm', { neu: true, min: 0, max: 20, leer: d && w.zugabe == null ? zahl(d.zugabe, 1) : 'Richtwert', name: 'Bearbeitungszugabe' })),
       this.d.verfahren != 'feinguss' && el('label.zeile', null, el('span', { style: 'flex:1' }, 'Andersherum einformen'), schalter(!!w.wenden, v => { v ? w.wenden = true : delete w.wenden; this.neu(); }, 'Andersherum einformen')))];
   }
   fraesenWahl() {
@@ -98,17 +99,17 @@ export class Herstellen {
       zeile('Steuerung', auswahl(STEUERUNG, w.ausgabe || 'iso', k => { w.ausgabe = k; this.neu(); }, 'Steuerung')),
       zeile(mit('Oberfläche', 'Rillentiefe beim Schlichten: grob 35 µm, normal 20 µm, fein 6 µm. Feiner dauert länger.'), auswahl([['grob', 'Grob'], ['normal', 'Normal'], ['fein', 'Fein']], w.guete || 'normal', k => { w.guete = k; this.neu(); }, 'Oberfläche')),
       t == 'bauteil' && el('label.zeile', null, el('span', { style: 'flex:1' }, mit('Drehachse', 'Das Rohteil ist an beiden Enden gespannt und dreht um die X-Achse. So kommt der Fräser auch von der Seite an Hinterschnitte und Querbohrungen.')), schalter(w.rundum ?? this.d.verfahren == 'fraesen5', v => { w.rundum = v; this.neu(); }, 'Drehachse'))),
-      klapp('maschine', 'Maschine', eigen, el('div.gruppe', null, zeile('Höchste Drehzahl', feld(w, 'drehzahl', '1/min', { min: 100, max: 60000, leer: '12.000', name: 'Drehzahl', tausender: true })), zeile('Höchster Vorschub', feld(w, 'vorschub', 'mm/min', { min: 50, max: 40000, leer: '5.000', name: 'Vorschub', tausender: true })),
-        zeile('Schruppfräser', feld(w, 'fraeser', 'mm', { min: 3, max: 25, leer: 'passend', name: 'Schruppfräser' })), zeile('Kugelfräser', feld(w, 'kugel', 'mm', { min: 3, max: 20, leer: 'passend', name: 'Kugelfräser' }))))];
+      klapp('maschine', 'Maschine', eigen, el('div.gruppe', null, zeile('Höchste Drehzahl', feld(w, 'drehzahl', '1/min', { neu: true, min: 100, max: 60000, leer: '12.000', name: 'Drehzahl', tausender: true })), zeile('Höchster Vorschub', feld(w, 'vorschub', 'mm/min', { neu: true, min: 50, max: 40000, leer: '5.000', name: 'Vorschub', tausender: true })),
+        zeile('Schruppfräser', feld(w, 'fraeser', 'mm', { neu: true, min: 3, max: 25, leer: 'passend', name: 'Schruppfräser' })), zeile('Kugelfräser', feld(w, 'kugel', 'mm', { neu: true, min: 3, max: 20, leer: 'passend', name: 'Kugelfräser' }))))];
   }
   druckenWahl() {
     const w = this.wahl, { auswahl, feld, schalter, klapp } = this.u, weg = this.druckweg(), eigen = ['schicht', 'duese', 'waende', 'rueckzug'].some(k => w[k] != null);
     return [el('div.gruppe', null, this.teilwahl(), zeile('Drucker', auswahl([['fdm', 'Filament'], ['sls', 'Kunststoffpulver'], ['lpbf', 'Metallpulver']], weg, k => { w.weg = k; this.neu(); }, 'Drucker')),
       weg == 'fdm' && [zeile('Filament', auswahl(FILAMENT, w.filament || 'petg', k => { w.filament = k; this.neu(); }, 'Filament')), zeile('Druckbett', auswahl(BETT.map(b => b.slice(0, 2)), w.platte || '250', k => { w.platte = k; this.neu(); }, 'Druckbett')),
-        zeile(mit('Füllung', 'Die Auslegung rechnet mit vollem Material. Weniger Füllung nur für Muster und Gießmodelle.'), feld(w, 'fuellung', '%', { min: 5, max: 100, leer: this.teil() == 'bauteil' ? '100' : '20', name: 'Füllung' })),
+        zeile(mit('Füllung', 'Die Auslegung rechnet mit vollem Material. Weniger Füllung nur für Muster und Gießmodelle.'), feld(w, 'fuellung', '%', { neu: true, min: 5, max: 100, leer: this.teil() == 'bauteil' ? '100' : '20', name: 'Füllung' })),
         el('label.zeile', null, el('span', { style: 'flex:1' }, 'Stützen'), schalter(w.stuetzen !== false, v => { v ? delete w.stuetzen : w.stuetzen = false; this.neu(); }, 'Stützen'))]),
-      klapp('druckfein', 'Feinheiten', eigen, el('div.gruppe', null, zeile('Schichthöhe', feld(w, 'schicht', 'mm', { min: .02, max: .6, leer: { fdm: '0,2', sls: '0,1', lpbf: '0,06' }[weg], name: 'Schichthöhe' })),
-        weg == 'fdm' && [zeile('Düse', feld(w, 'duese', 'mm', { min: .2, max: 1.2, leer: '0,4', name: 'Düse' })), zeile('Wände', feld(w, 'waende', '', { min: 1, max: 20, leer: '3', name: 'Wände' })), zeile(mit('Rückzug', 'So weit zieht der Drucker das Filament vor einer Leerfahrt zurück. Mit Bowdenschlauch 4 bis 6 mm.'), feld(w, 'rueckzug', 'mm', { min: 0, max: 10, leer: '0,8', name: 'Rückzug' }))]))];
+      klapp('druckfein', 'Feinheiten', eigen, el('div.gruppe', null, zeile('Schichthöhe', feld(w, 'schicht', 'mm', { neu: true, min: .02, max: .6, leer: { fdm: '0,2', sls: '0,1', lpbf: '0,06' }[weg], name: 'Schichthöhe' })),
+        weg == 'fdm' && [zeile('Düse', feld(w, 'duese', 'mm', { neu: true, min: .2, max: 1.2, leer: '0,4', name: 'Düse' })), zeile('Wände', feld(w, 'waende', '', { neu: true, min: 1, max: 20, leer: '3', name: 'Wände' })), zeile(mit('Rückzug', 'So weit zieht der Drucker das Filament vor einer Leerfahrt zurück. Mit Bowdenschlauch 4 bis 6 mm.'), feld(w, 'rueckzug', 'mm', { neu: true, min: 0, max: 10, leer: '0,8', name: 'Rückzug' }))]))];
   }
   formBild(f) {
     const { schalter } = this.u, r = el('input', { type: 'range', min: 0, max: 100, value: 100 * this.auseinander, 'aria-label': 'Form öffnen', oninput: e => { this.auseinander = e.target.value / 100; this.stelle(); }, onchange: () => this.u.szene() });
@@ -124,9 +125,9 @@ export class Herstellen {
     return [teil('Schichten'), el('div.gruppe', null, zeile('Höhe', el('input', { type: 'range', min: 1, max: n, value: Math.round(this.schicht * n), 'aria-label': 'Schicht', oninput: e => { this.schicht = e.target.value / n; sag(); this.lagen(); } }), t))];
   }
   dateien(f) {
-    const a = this.wahl.ausgabe || 'iso', T = { 'form_stl.zip': 'Alle Teile als STL', 'unten.step': 'Unterteil als STEP', 'oben.step': 'Oberteil als STEP', 'druck.gcode': 'G-Code sichern', 'druck.3mf': '3MF sichern', 'druck.cli': 'Schichtdaten (CLI) sichern', [`fraesen_${a}.zip`]: 'Fräsprogramm sichern' };
+    const a = this.wahl.ausgabe || 'iso', T = { 'form_stl.zip': 'Form als STL sichern', 'unten.step': 'Unterteil als STEP', 'oben.step': 'Oberteil als STEP', 'druck.gcode': 'G-Code sichern', 'druck.3mf': '3MF sichern', 'druck.cli': 'Schichtdaten (CLI) sichern', [`fraesen_${a}.zip`]: 'Fräsprogramm sichern' };
     const L = Object.keys(T).map(n => f.dateien.find(d => d.name == n)).filter(Boolean), nimm = (d, kl, ...x) => { const n = `herstellung/${this.art}/${d.name}`; return el(kl, { href: this.u.verweis(encodeURIComponent(n)), download: '', onclick: e => { if (this.S.start.eigen) { e.preventDefault(); this.u.sichern(n); } } }, ...x); };
-    if (!L.length) return null; const erst = L.find(d => /gcode|fraesen|cli|unten/.test(d.name)) || L[0], rest = L.filter(d => d !== erst);
+    if (!L.length) return null; const erst = L.find(d => /gcode|fraesen|cli|zip/.test(d.name)) || L[0], rest = L.filter(d => d !== erst);
     return [nimm(erst, 'a.knopf.blau.breit.haupt', T[erst.name]), rest.length > 0 && el('div.gruppe', { style: 'margin-top:10px' }, rest.map(d => nimm(d, 'a.zeile.wahl', el('span', { style: 'flex:1' }, T[d.name]), herunter())))];
   }
   punkte(f) {

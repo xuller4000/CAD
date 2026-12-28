@@ -55,7 +55,7 @@ def _pruefe(args):
             raise SystemExit("FEHLER: Server lässt fremde Anfragen durch")
         except urllib.error.HTTPError as e:
             assert e.code == 403
-        for f in ("", "app.js", "ansicht.js", "aufbau.js", "kos.js", "kosten.js", "stoffe.js", "teile.js", "app.css", "zeichen.svg"):
+        for f in ("", "app.js", "ansicht.js", "aufbau.js", "herstellen.js", "kos.js", "kosten.js", "mess.js", "stoffe.js", "teile.js", "app.css", "zeichen.svg"):
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(basis + f, timeout=20) as a:
                 assert len(a.read()) > 300, f
         d = hol("beispiel", {})
@@ -116,6 +116,20 @@ def _pruefe(args):
         from ..aufgabe import lade_netz
         masse = volumen(lade_netz(Path(e["ordner"]) / "bauteil.step")) * p["aufgabe"]["werkstoff"]["rho"]
         assert abs(masse / e["masse"] - 1) < 0.01, (masse, e["masse"])
+        # Form, Fräsprogramm und Druckdaten, jeweils im eigenen Prozess wie aus der Oberfläche
+        for art, wahl, soll in (("form", {}, {"form_stl.zip", "unten.step", "oben.step"}), ("fraesen", dict(teil="modell_unten", guete="grob"), {f"fraesen_{k}.zip" for k in ("iso", "siemens", "heidenhain", "grbl")}), ("drucken", dict(teil="bauteil", weg="fdm"), {"druck.gcode", "druck.3mf"})):
+            t = time.time()
+            hol("herstellen", dict(art=art, wahl=wahl))
+            while (h := hol("herstellung"))["auftrag"]["laeuft"]:
+                assert time.time() - t < 1500, h["auftrag"]
+                time.sleep(0.5)
+            assert not h["auftrag"]["fehler"], h["auftrag"]
+            f = h["fertig"][art]
+            assert {q["name"] for q in f["dateien"]} == soll and not [q for q in f["punkte"] if q["gut"] is False and q["titel"] in ("Gegenprobe", "Material im Teil", "STEP")], (f["dateien"], f["punkte"])
+            for q in f["dateien"]:
+                assert len(hol(f"datei?name=herstellung/{art}/{q['name']}", roh=True)) == q["groesse"] > 1000
+            assert len(hol(f"herstellungsbild?art={art}", roh=True)) > 1e4
+            sag(f"Herstellung, {art} in {time.time() - t:.0f} s: " + ", ".join(f"{q['titel']} {q['wert']}" for q in f["punkte"]))
         # das ganze Projekt als eine Datei: weg damit, wieder öffnen, alles noch da
         roh = hol("projektdatei", roh=True)
         assert hol("projektdatei?name=nochmal.mycel", roh)["name"] == d["name"], "gleicher Inhalt soll kein zweites Projekt werden"

@@ -72,13 +72,14 @@ def _pack(pfad, dateien):
 
 def _form(ordner, ziel, wahl, name, melde):
     roh = ziel / "teile"
-    d = gussform.schreibe(ordner, roh, wahl, melde)
+    f = gussform.aus_ergebnis(ordner, wahl, melde)
+    d = gussform.schreibe(ordner, roh, wahl, melde, f)
     dateien = {f"{t['name']}.stl": roh / f"{t['art']}.stl" for t in d["teile"]}
     if d["verfahren"] != "feinguss" and wahl.get("step", True):
         from . import formstep
         melde("Formhälften als STEP")
         try:
-            formstep.schreibe(ordner, roh, wahl, melde)
+            formstep.schreibe(ordner, roh, wahl, melde, f)
             for k in ("unten", "oben"):
                 shutil.move(roh / f"{k}.step", ziel / f"{k}.step")
         except (RuntimeError, ValueError) as e:

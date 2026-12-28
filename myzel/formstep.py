@@ -252,12 +252,12 @@ def haelften(form, pfad, melde=lambda *_: None):
     return aus
 
 
-def schreibe(ordner, ziel, wahl=None, melde=lambda *_: None):
+def schreibe(ordner, ziel, wahl=None, melde=lambda *_: None, f=None):
     """Unterteil und Oberteil als STEP. Rückgabe: Dateinamen. Koordinaten: z ist die Ziehrichtung."""
     from pathlib import Path
 
     from . import flaeche, gussform
-    f = gussform.aus_ergebnis(ordner, wahl, melde)
+    f = f or gussform.aus_ergebnis(ordner, wahl, melde)
     if "unten" not in f.teile:
         raise ValueError("Beim Feinguss gibt es keine Formhälften, nur die Wachstraube")
     ziel = Path(ziel)

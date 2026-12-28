@@ -931,9 +931,9 @@ def aus_ergebnis(ordner, wahl=None, melde=lambda *_: None):
     return Form(P, b, w, art, e.get("zug"), wahl, melde).baue()
 
 
-def schreibe(ordner, ziel, wahl=None, melde=lambda *_: None):
+def schreibe(ordner, ziel, wahl=None, melde=lambda *_: None, f=None):
     """STL je Teil und die Beschreibung für die Oberfläche. Rückgabe: Beschreibung."""
-    f = aus_ergebnis(ordner, wahl, melde)
+    f = f or aus_ergebnis(ordner, wahl, melde)
     ziel = Path(ziel)
     ziel.mkdir(parents=True, exist_ok=True)
     b = lambda a, t: base64.b64encode(np.ascontiguousarray(a, t).tobytes()).decode()  # noqa: E731

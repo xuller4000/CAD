@@ -711,6 +711,40 @@ def _mit_ergebnis(W):
     return d["name"], p
 
 
+def test_herstellung(dienst):
+    """Aufträge laufen im eigenen Prozess, Fehler kommen als Satz an, Fremdes und Veraltetes geht nicht hinaus."""
+    W = dienst.server.werkstatt
+    leer = W.beispiel()["name"]
+    assert dienst("api/herstellung", projekt=leer)[0] == 400 and dienst("api/herstellen", dict(art="form"), projekt=leer)[0] == 400
+    name, _ = _mit_ergebnis(W)
+    (W.pfad(name) / "ergebnis" / "bauteil.json").write_text(json.dumps(dict(masse=1.25, bestanden=True, nachweis=[], fertigung=dict(verfahren="sandguss"))), encoding="utf-8")
+    d = json.loads(dienst("api/herstellung", projekt=name)[1])
+    assert d["verfahren"] == "sandguss" and d["angebot"]["vor"] == "form" and not d["fertig"] and d["auftrag"] is None
+    assert dienst("api/herstellen", dict(art="../x"), projekt=name)[0] == 400
+    assert dienst("api/herstellen", dict(art="form", wahl={}), projekt=name)[0] == 200
+    assert dienst("api/herstellen", dict(art="form", wahl={}), projekt=name)[0] == 400      # eins nach dem anderen
+    for _ in range(300):
+        a = json.loads(dienst("api/herstellung", projekt=name)[1])["auftrag"]
+        if not a["laeuft"]:
+            break
+        time.sleep(0.1)
+    assert a["fehler"] and not a["laeuft"] and not (W.pfad(name) / "herstellung" / "form").exists()      # die STL ist nur ein Wort
+    dienst("api/herstellen", dict(art="form", wahl={}), projekt=name)
+    assert dienst("api/herstellstopp", {})[0] == 200
+    a = json.loads(dienst("api/herstellung", projekt=name)[1])["auftrag"]
+    assert not a["laeuft"] and a["fehler"] is None
+    z = W.pfad(name) / "herstellung" / "drucken"
+    z.mkdir(parents=True)
+    for n in ("druck.gcode", "auftrag.json", "geheim.txt"):
+        (z / n).write_text("{}")
+    assert dienst("api/datei?name=herstellung/drucken/druck.gcode", projekt=name)[0] == 200
+    assert [dienst(f"api/datei?name=herstellung/{w}", projekt=name)[0] for w in ("drucken/geheim.txt", "drucken/auftrag.json", "../../projekt.json", "drucken/../druck.gcode")] == [404] * 4
+    m = str((W.pfad(name) / "ergebnis" / "bauteil.stl").stat().st_mtime_ns)
+    for marke, da in ((m, True), ("1", False)):
+        (z / "auftrag.json").write_text(json.dumps(dict(marke=marke, punkte=[], dateien=[])))
+        assert ("drucken" in json.loads(dienst("api/herstellung", projekt=name)[1])["fertig"]) == da
+
+
 def test_mycel_datei_traegt_alles(dienst, tmp_path):
     """Gesichert, auf einem anderen Rechner geöffnet: Eingaben, Bauraum, eigener Werkstoff und Ergebnis sind da."""
     W = dienst.server.werkstatt
