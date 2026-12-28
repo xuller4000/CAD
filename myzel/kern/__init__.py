@@ -189,3 +189,11 @@ class MMA:
             x, self.a, self.b, self.lo, self.up, df, g, dg, self.xl, self.xu)))
         self.it += 1
         return x, ch
+lib.fr_neu.restype = ct.c_void_p
+lib.fr_neu.argtypes = [ct.c_int64, ct.c_void_p, ct.c_double, ct.c_double]
+lib.fr_frei.argtypes = [ct.c_void_p]
+lib.fr_fall.argtypes = [ct.c_void_p, ct.c_int64, ct.c_void_p, ct.c_int, ct.c_double, ct.c_void_p]
+lib.fr_hoch.argtypes = [ct.c_int, ct.c_int, ct.c_void_p, ct.c_double, ct.c_double, ct.c_void_p]
+lib.fr_abtrag.argtypes = [ct.c_int, ct.c_int, ct.c_void_p] + [ct.c_double] * 3 + [ct.c_int64, ct.c_void_p, ct.c_int, ct.c_double, ct.c_int, ct.c_void_p, ct.c_void_p]
+lib.fr_duenn.argtypes = [ct.c_int64, ct.c_void_p, ct.c_double, ct.c_int64, ct.c_void_p]
+lib.fr_duenn.restype = ct.c_int64

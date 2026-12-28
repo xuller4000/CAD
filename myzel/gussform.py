@@ -903,23 +903,31 @@ def feld_auf(k, form, o, h):
 NAMEN = dict(roh="Rohteil", speiser="Speiser", anguss="Anguss", kern="Kerne", unten="Unterteil", oben="Oberteil", modell_unten="Modell unten", modell_oben="Modell oben", modell="Wachstraube", grat="Grat", ueberlauf="Überläufe")
 
 
-def aus_ergebnis(ordner, wahl=None, melde=lambda *_: None):
-    """Form zum fertigen Teil im Ergebnisordner. wahl: verfahren, schwindmass, zugabe, wenden."""
+def fertigung_von(ordner):
+    return json.loads((Path(ordner) / "bauteil.json").read_text(encoding="utf-8")).get("fertigung") or {}
+
+
+def lade(ordner):
+    """Fertiges Teil aus dem Ergebnisordner: Körper, Bohrungen, Werkstoff in den Achsen des Bauraums."""
     from types import SimpleNamespace
 
     import trimesh
 
     from .aufgabe import Aufgabe
+    auf = Aufgabe(Path(ordner) / "aufgabe_norm.json", 1e3, 1.0)
+    m = trimesh.load(Path(ordner) / "bauteil.stl")
+    b = [SimpleNamespace(name=a.name, p=auf.global_(a.p), a=a.a @ auf.Q, s=a.s @ auf.Q, l=a.l, R=a.R, L=a.L, wand=a.wand or 0.0, kante=getattr(a, "kante", 1.5), fase=a.fase) for a in auf.anschluesse if not a.flaeche]
+    return koerper(m.vertices, m.faces), b, {**auf.werkstoff, "_wand": getattr(auf.verfahren, "wand", 0) or None}
+
+
+def aus_ergebnis(ordner, wahl=None, melde=lambda *_: None):
+    """Form zum fertigen Teil im Ergebnisordner. wahl: verfahren, schwindmass, zugabe, wenden."""
     ordner, wahl = Path(ordner), dict(wahl or {})
-    e = (json.loads((ordner / "bauteil.json").read_text(encoding="utf-8")).get("fertigung") or {})
+    e = fertigung_von(ordner)
     art = wahl.get("verfahren") or e.get("verfahren")
     if art not in ARTEN:
         raise ValueError("Für dieses Verfahren gibt es keine Form. Bei Fertigung ein Gießverfahren wählen.")
-    auf = Aufgabe(ordner / "aufgabe_norm.json", 1e3, 1.0)
-    m = trimesh.load(ordner / "bauteil.stl")
-    P = koerper(m.vertices, m.faces)
-    b = [SimpleNamespace(name=a.name, p=auf.global_(a.p), a=a.a @ auf.Q, s=a.s @ auf.Q, l=a.l, R=a.R, L=a.L, wand=a.wand or 0.0, kante=getattr(a, "kante", 1.5), fase=a.fase) for a in auf.anschluesse if not a.flaeche]
-    w = {**auf.werkstoff, "_wand": getattr(auf.verfahren, "wand", 0) or None}
+    P, b, w = lade(ordner)
     return Form(P, b, w, art, e.get("zug"), wahl, melde).baue()
 
 
