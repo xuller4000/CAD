@@ -46,7 +46,7 @@ python -m myzel
 
 **Fräsen.** Myzel spannt das Teil in einen Rahmen mit Haltestegen, fräst von oben und unten und auf Wunsch über eine Drehachse. Schruppen, Restmaterial, Bohrungen, Planflächen und Schlichten bekommen ihre Schnittwerte aus einem Werkzeugkatalog nach Werkstoff und Auskragung. Programme gibt es für ISO-Steuerungen (Fanuc, Haas, LinuxCNC), Siemens, Heidenhain und GRBL, dazu ein Einrichteblatt und das eingespannte Werkstück als STL. Auch Modellplatten, Kokillen und Gesenke lassen sich so fräsen. Jedes fertige Programm liest Myzel wieder ein und fährt es am Rohteil nach: Eilgang im Material oder ein Schnitt in die Kontur steht dann unter „Geprüft“. Spannmittel, Halter und die Maschine selbst kennt es nicht, also vor dem ersten Lauf simulieren und trocken einfahren.
 
-**Drucken.** Für Filamentdrucker schneidet ein eigener Slicer das Teil in Schichten, setzt Stützen und schreibt G-Code für Marlin und verwandte Firmware (PLA, PETG, ASA, ABS, PC, PA, PP). Für Pulverbettmaschinen gibt es Schichtdaten als CLI, Laserwerte setzt die Software der Maschine. Ein 3MF für andere Slicer ist immer dabei.
+**Drucken.** Für Filamentdrucker schneidet ein eigener Slicer das Teil in Schichten, setzt Stützen und schreibt G-Code für Marlin und verwandte Firmware (PLA, PETG, ASA, ABS, PC, PA, PP). Für Pulverbettmaschinen gibt es Schichtdaten als CLI, Laserwerte setzt die Software der Maschine. Beim Sandguss lassen sich so auch beide Formhälften und die Kerne direkt aus Formsand drucken. Ein 3MF für andere Slicer ist immer dabei.
 
 ## FKM-Bericht
 

@@ -14,9 +14,9 @@ import numpy as np
 from . import drucken, fertigung, fraesen, gussform
 
 ARTEN = dict(form="Gussform", fraesen="Fräsen", drucken="Drucken")
-FORMTEILE = dict(form=(), fraesen=("unten", "oben", "modell_unten", "modell_oben"), drucken=("modell_unten", "modell_oben", "modell", "kern", "unten", "oben"))
 FORMSTOFF = {                                                    # Werkstoff der Formteile beim Fräsen: Titel, Gruppe, Rm in MPa
     "stahl": ("Warmarbeitsstahl, vergütet", "stahl", 1300), "alu": ("Aluminium", "al", 310), "kunststoff": ("Modellkunststoff", "kunststoff", 60)}
+SANDKISTE = (1800, 1000, 700)                                   # Baukiste großer Sanddrucker (Binder Jetting) in mm
 _b64 = lambda a, t: base64.b64encode(np.ascontiguousarray(a, t).tobytes()).decode()  # noqa: E731
 _z = lambda v, n=0: f"{v:.{n}f}".replace(".", ",")               # noqa: E731
 
@@ -25,7 +25,7 @@ def angebot(verfahren):
     """Was sich bei diesem Verfahren herstellen lässt, das Naheliegende zuerst: {art: [Teile]}."""
     teil = ["bauteil"]
     if verfahren == "sandguss":
-        return dict(vor="form", form=teil, fraesen=["modell_unten", "modell_oben", "bauteil"], drucken=["modell_unten", "modell_oben", "kern", "bauteil"])
+        return dict(vor="form", form=teil, fraesen=["modell_unten", "modell_oben", "bauteil"], drucken=["unten", "oben", "kern", "modell_unten", "modell_oben", "bauteil"])
     if verfahren in ("kokillenguss", "druckguss", "schmieden"):
         return dict(vor="form", form=teil, fraesen=["unten", "oben", "bauteil"], drucken=teil)
     if verfahren == "feinguss":
@@ -229,17 +229,17 @@ def _blatt(T, plan, punkte, name):
 
 def _drucken(ordner, ziel, wahl, name, melde):
     teil, e = wahl.get("teil") or "bauteil", gussform.fertigung_von(ordner)
-    weg = wahl.get("weg") or dict(lpbf="lpbf", sls="sls").get(e.get("verfahren") if teil == "bauteil" else None, "fdm")
+    weg = wahl.get("weg") or dict(lpbf="lpbf", sls="sls").get(e.get("verfahren") if teil == "bauteil" else None, "sand" if teil in ("kern", "unten", "oben") else "fdm")
     fest = None
     if teil == "bauteil":
         P, _, _ = gussform.lade(ordner)
         zurueck = lambda V, R, o: (V + o) @ R                    # noqa: E731
     else:
         f, P = _formteil(ordner, wahl, teil, melde)
-        fest = [0, 0, 1.0] if teil == "modell_oben" else [0, 0, -1.0] if teil == "modell_unten" else None      # Trennfläche auf die Platte
+        fest = [0, 0, 1.0] if teil == "modell_oben" else [0, 0, -1.0] if teil == "modell_unten" else [0, 0, 1.0] if weg == "sand" else None      # Trennfläche auf die Platte
         zurueck = lambda V, R, o: (V + o) @ R                    # noqa: E731
     if weg != "fdm":
-        wahl = {**wahl, "schicht": wahl.get("schicht") or (0.1 if weg == "sls" else 0.06), "stuetzen": weg == "lpbf"}
+        wahl = {**wahl, "schicht": wahl.get("schicht") or dict(sls=0.1, sand=0.28).get(weg, 0.06), "stuetzen": weg == "lpbf"}
     elif teil != "bauteil" and not wahl.get("fuellung"):
         wahl = {**wahl, "fuellung": 20}                          # ein Gießmodell trägt nichts
     s = drucken.Slicer(P, wahl, fest, melde).schneide().stuetzen()
@@ -252,11 +252,11 @@ def _drucken(ordner, ziel, wahl, name, melde):
     else:
         melde("Schichtdaten")
         drucken.cli(s, ziel / "druck.cli", titel)
-        V = fertigung.VERFAHREN[weg]
-        passt = all(a <= b for a, b in zip(sorted(s.groesse), sorted(V["kammer_gross"])))
+        kammer = SANDKISTE if weg == "sand" else fertigung.VERFAHREN[weg]["kammer_gross"]
+        passt = all(a <= b for a, b in zip(sorted(s.groesse), sorted(kammer)))
         st = sum(q.area() for q in s.st) * s.h
         p = [dict(titel="Größe in Drucklage", wert=" x ".join(_z(v) for v in s.groesse) + " mm", gut=passt, text="Passt in den Bauraum großer Maschinen." if passt else "Größer als der Bauraum üblicher Maschinen."),
-             dict(titel="Schichten", wert=f"{len(s.q)} zu {_z(s.h, 2)} mm", gut=None, text="Die CLI-Datei enthält die Konturen je Schicht. Belichtungsmuster und Laserwerte setzt die Software der Maschine.")]
+             dict(titel="Schichten", wert=f"{len(s.q)} zu {_z(s.h, 2)} mm", gut=None, text="Die CLI-Datei enthält die Konturen je Schicht. " + ("Binder und Sand bestimmt die Druckerei." if weg == "sand" else "Belichtungsmuster und Laserwerte setzt die Software der Maschine."))]
         if weg == "lpbf":
             p.append(dict(titel="Stützen", wert=f"{_z(st / 1000, 1)} cm³ Raum", gut=None, text=f"Unter Flächen flacher als {s.ueberhang:.0f} Grad, in der CLI als eigenes Teil 2. Spannungsarmglühen vor dem Abtrennen von der Platte."))
     b = np.array(P.bounding_box())
@@ -277,7 +277,7 @@ def _schichtbahnen(s, zurueck):
     """Bahnen je Schicht als Strecken, vergröbert auf 0,05 mm. art: 0 Wand, 1 Füllung, 2 Stütze."""
     from collections import defaultdict
     nr = dict(aussen=0, innen=0, voll=1, raster=1, stuetze=2, dach=2, rand=2)
-    schritt = max(1, len(s.schicht) // 150)
+    schritt = max(1, len(s.schicht) // 100)
     P, art, von, hoehe = [], [], [0], []
     for i in range(0, len(s.schicht), schritt):
         n = 0

@@ -51,7 +51,7 @@ def test_fraesen(ordner, verfahren, teil):
             assert "Einrichteblatt.txt" in f.namelist() and len(f.namelist()) == 2 + (1 if k != "grbl" else len({g["werkzeug"] for g in d["spannungen"][0]["gaenge"]})) or k == "grbl" and len(f.namelist()) > 3
 
 
-@pytest.mark.parametrize("wahl,datei", [(dict(teil="modell_unten", weg="fdm"), "druck.gcode"), (dict(teil="bauteil", weg="lpbf"), "druck.cli"), (dict(teil="bauteil", weg="sls"), "druck.cli")])
+@pytest.mark.parametrize("wahl,datei", [(dict(teil="modell_unten", weg="fdm"), "druck.gcode"), (dict(teil="bauteil", weg="lpbf"), "druck.cli"), (dict(teil="bauteil", weg="sls"), "druck.cli"), (dict(teil="oben"), "druck.cli")])
 def test_drucken(ordner, wahl, datei):
     o, _ = ordner
     herstellen.auftrag(o, o.parent / "herstellung" / "drucken", "drucken", wahl)

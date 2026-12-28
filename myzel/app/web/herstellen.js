@@ -42,7 +42,7 @@ export class Herstellen {
     const netz = (n, d, wie) => { this.V.push(A.netz(n, d, wie).P); };
     if (this.art == 'form') { this.lage = b.teile.map(t => ({ t, ...kantig(zerlege(t.p, Float32Array), zerlege(t.i, Uint32Array)) })); this.stelle(); }
     if (this.art == 'fraesen') { b.spannungen.forEach((s, i) => netz(`h_feld${i}`, s.feld, { farbe: [.74, .77, .81] })); this.bahn(); }
-    if (this.art == 'drucken') { netz('h_teil', b.teil, { farbe: [.74, .77, .81], deckt: b.bahn ? .16 : 1 }); if (b.bahn) { this.P = zerlege(b.bahn.p, Float32Array); this.K = zerlege(b.bahn.art, Uint8Array); this.lagen(); } }
+    if (this.art == 'drucken') { { const k = kantig(zerlege(b.teil.p, Float32Array), zerlege(b.teil.i, Uint32Array)); A.setze('h_teil', { P: k.P, Q: k.Q, farbe: [.74, .77, .81], deckt: b.bahn ? .16 : 1 }); this.V.push(k.P); } if (b.bahn) { this.P = zerlege(b.bahn.p, Float32Array); this.K = zerlege(b.bahn.art, Uint8Array); this.lagen(); } }
     // Platz lassen, damit auch die offene Form im Bild bleibt
     if (neu && this.art == 'form') { const a = this.auseinander; this.auseinander = .5; this.stelle(); this.einpassen(); this.auseinander = a; this.stelle(); } else if (neu) this.einpassen(); this.u.szene();
   }
@@ -83,10 +83,10 @@ export class Herstellen {
     const w = { ...this.wahl }; if (this.art != 'form') { w.teil = this.teil(); if (w.teil != 'bauteil') w.form = { ...(this.S.P.herstellung.form || {}) }; } if (this.art == 'drucken') { w.bett = (BETT.find(b => b[0] == w.platte) || BETT[2])[2]; w.weg = this.druckweg(); } return w;
   }
   teil() { const L = this.d.angebot[this.art]; return L.includes(this.wahl.teil) ? this.wahl.teil : L[0]; }
-  druckweg() { return this.wahl.weg || (this.teil() == 'bauteil' && ['lpbf', 'sls'].includes(this.d.verfahren) ? this.d.verfahren : 'fdm'); }
+  druckweg() { return this.wahl.weg || (this.teil() == 'bauteil' && ['lpbf', 'sls'].includes(this.d.verfahren) ? this.d.verfahren : ['kern', 'unten', 'oben'].includes(this.teil()) ? 'sand' : 'fdm'); }
   async los() { await this.u.speichern(); await this.u.hol('herstellen', { art: this.art, wahl: this.bestellt() }); await this.frisch(); }
   neu() { this.u.geaendert(true); }
-  teilwahl() { const L = this.d.angebot[this.art]; return L.length > 1 && zeile('Was', this.u.auswahl(L.map(k => [k, TEILE[k]]), this.teil(), k => { this.wahl.teil = k; this.neu(); }, 'Was hergestellt wird')); }
+  teilwahl() { const L = this.d.angebot[this.art]; return L.length > 1 && zeile('Was', this.u.auswahl(L.map(k => [k, TEILE[k]]), this.teil(), k => { this.wahl.teil = k; delete this.wahl.weg; this.neu(); }, 'Was hergestellt wird')); }
   formWahl() {
     const w = this.wahl, { feld, schalter } = this.u, d = this.d.fertig.form;
     return [el('div.gruppe', null, zeile(mit('Schwindmaß', 'Um so viel wird die Form größer als das Teil. Leer gilt der Richtwert zum Werkstoff.'), feld(w, 'schwindmass', '%', { neu: true, min: 0, max: 5, leer: d && w.schwindmass == null ? zahl(d.schwindmass, 2) : 'Richtwert', name: 'Schwindmaß' })),
@@ -103,12 +103,12 @@ export class Herstellen {
         zeile('Schruppfräser', feld(w, 'fraeser', 'mm', { neu: true, min: 3, max: 25, leer: 'passend', name: 'Schruppfräser' })), zeile('Kugelfräser', feld(w, 'kugel', 'mm', { neu: true, min: 3, max: 20, leer: 'passend', name: 'Kugelfräser' }))))];
   }
   druckenWahl() {
-    const w = this.wahl, { auswahl, feld, schalter, klapp } = this.u, weg = this.druckweg(), eigen = ['schicht', 'duese', 'waende', 'rueckzug'].some(k => w[k] != null);
-    return [el('div.gruppe', null, this.teilwahl(), zeile('Drucker', auswahl([['fdm', 'Filament'], ['sls', 'Kunststoffpulver'], ['lpbf', 'Metallpulver']], weg, k => { w.weg = k; this.neu(); }, 'Drucker')),
+    const w = this.wahl, { auswahl, feld, schalter, klapp } = this.u, weg = this.druckweg(), teil = this.teil(), eigen = ['schicht', 'duese', 'waende', 'rueckzug'].some(k => w[k] != null);
+    return [el('div.gruppe', null, this.teilwahl(), zeile('Drucker', auswahl([['fdm', 'Filament'], ['sls', 'Kunststoffpulver'], ['lpbf', 'Metallpulver'], ['sand', 'Formsand']].filter(([k]) => k == 'sand' ? this.d.verfahren == 'sandguss' && teil != 'bauteil' : k == 'fdm' || teil == 'bauteil' || teil == 'modell'), weg, k => { w.weg = k; this.neu(); }, 'Drucker')),
       weg == 'fdm' && [zeile('Filament', auswahl(FILAMENT, w.filament || 'petg', k => { w.filament = k; this.neu(); }, 'Filament')), zeile('Druckbett', auswahl(BETT.map(b => b.slice(0, 2)), w.platte || '250', k => { w.platte = k; this.neu(); }, 'Druckbett')),
         zeile(mit('Füllung', 'Die Auslegung rechnet mit vollem Material. Weniger Füllung nur für Muster und Gießmodelle.'), feld(w, 'fuellung', '%', { neu: true, min: 5, max: 100, leer: this.teil() == 'bauteil' ? '100' : '20', name: 'Füllung' })),
         el('label.zeile', null, el('span', { style: 'flex:1' }, 'Stützen'), schalter(w.stuetzen !== false, v => { v ? delete w.stuetzen : w.stuetzen = false; this.neu(); }, 'Stützen'))]),
-      klapp('druckfein', 'Feinheiten', eigen, el('div.gruppe', null, zeile('Schichthöhe', feld(w, 'schicht', 'mm', { neu: true, min: .02, max: .6, leer: { fdm: '0,2', sls: '0,1', lpbf: '0,06' }[weg], name: 'Schichthöhe' })),
+      klapp('druckfein', 'Feinheiten', eigen, el('div.gruppe', null, zeile('Schichthöhe', feld(w, 'schicht', 'mm', { neu: true, min: .02, max: .6, leer: { fdm: '0,2', sls: '0,1', lpbf: '0,06', sand: '0,28' }[weg], name: 'Schichthöhe' })),
         weg == 'fdm' && [zeile('Düse', feld(w, 'duese', 'mm', { neu: true, min: .2, max: 1.2, leer: '0,4', name: 'Düse' })), zeile('Wände', feld(w, 'waende', '', { neu: true, min: 1, max: 20, leer: '3', name: 'Wände' })), zeile(mit('Rückzug', 'So weit zieht der Drucker das Filament vor einer Leerfahrt zurück. Mit Bowdenschlauch 4 bis 6 mm.'), feld(w, 'rueckzug', 'mm', { neu: true, min: 0, max: 10, leer: '0,8', name: 'Rückzug' }))]))];
   }
   formBild(f) {
