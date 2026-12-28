@@ -1,6 +1,7 @@
 // Urheber: Tristan Glas, © 2026
 import { Ansicht, kantig, zerlege } from './ansicht.js';
 import { Aufbau } from './aufbau.js';
+import { Herstellen } from './herstellen.js';
 import { Kosten } from './kosten.js';
 import { BAURAUM, ausWinkel, ausX, ausZ, gedreht, heraus, hinein, rund, zuWinkel } from './kos.js';
 import { Messen } from './mess.js';
@@ -27,9 +28,10 @@ function melde(t, knopf) { const m = $('#meldung'), wo = $('dialog[open]:not(.ge
 const sicher = f => async (...a) => { document.body.classList.add('arbeitet'); try { return await f(...a); } catch (e) { console.error(e); melde(e.message); } finally { document.body.classList.remove('arbeitet'); } };
 
 const S = { start: null, name: null, P: null, schritt: 'bauraum', wahl: null, meldungen: [], ergebnis: null, lauf: null, zeig: { bauraum: true, lasten: true } };
-const SCHRITTE = [['bauraum', 'Bauraum'], ['anschluesse', 'Anschlüsse'], ['lasten', 'Lasten'], ['werkstoff', 'Werkstoff'], ['fertigung', 'Fertigung'], ['rechnen', 'Rechnen'], ['ergebnis', 'Ergebnis'], ['kosten', 'Kosten']];
+const SCHRITTE = [['bauraum', 'Bauraum'], ['anschluesse', 'Anschlüsse'], ['lasten', 'Lasten'], ['werkstoff', 'Werkstoff'], ['fertigung', 'Fertigung'], ['rechnen', 'Rechnen'], ['ergebnis', 'Ergebnis'], ['kosten', 'Kosten'], ['herstellung', 'Herstellung']];
+const NACH = ['ergebnis', 'kosten', 'herstellung'];      // Seiten, die erst mit dem fertigen Teil aufgehen
 const dunkel = matchMedia('(prefers-color-scheme: dark)'), BLAU = () => dunkel.matches ? [.27, .49, .86] : [.05, .25, .56], ORANGE = [.88, .40, .08], GRAU = [.60, .62, .66], METALL = [.70, .73, .78], ACHSFARBE = [[.90, .25, .22], [.20, .65, .30], [.10, .45, .90]];
-let A, B, W, K, V;
+let A, B, W, K, V, H;
 
 /* ---------- Eingabebausteine ---------- */
 function feld(o, k, einheit, wie = {}) {
@@ -311,6 +313,7 @@ const SEITEN = {
       hinweisbox, el('button.knopf.blau.breit', { id: 'starten', style: 'margin-top:16px;position:relative', disabled: !!fehler().length || !p.leicht && !p.ziel, onclick: starten }, S.ergebnis ? 'Neu berechnen' : 'Berechnen')];
   },
   kosten() { return K.seite(); },
+  herstellung: () => H.seite(),
   ergebnis() {
     const e = S.ergebnis; if (!e) return [kopf('Ergebnis'), el('p', null, 'Noch nicht gerechnet.')];
     const n = e.nachweis.at(-1), sp = Math.max(...e.nachweis.map(x => x.max), e.feinnetz?.max || 0), genau = x => zahl(x, e.grenze < 100 || (!e.bestanden && Math.round(sp) == Math.round(e.grenze)) ? 1 : 0);      // sonst stünde da „20 von 20“ und trotzdem durchgefallen
@@ -470,11 +473,12 @@ async function ergebnisLaden() { A.setze('form', null); A.setze('verschoben', nu
 /* ---------- 3D ---------- */
 function szene() {
   if (!S.P) return;
-  const in3 = S.schritt, rechnet = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name, fertigTeil = !!S.ergebnis && (in3 == 'ergebnis' || in3 == 'kosten'), waechst = rechnet && in3 == 'rechnen', leiste = B.liste.length > 0 && (waechst || (fertigTeil && !!S.zeig.aufbau)), form = fertigTeil || leiste;
+  const in3 = S.schritt, rechnet = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name, fertigTeil = !!S.ergebnis && NACH.includes(in3), waechst = rechnet && in3 == 'rechnen', leiste = B.liste.length > 0 && (waechst || (fertigTeil && !!S.zeig.aufbau)), form = fertigTeil || leiste;
   B.sichtbar(leiste, waechst); rand(); if (leiste && (B.live || !A.teile.has('bau'))) B.zeige(B.live ? B.liste.length - 1 : Math.max(0, B.i)); A.zeige('bau', leiste); A.zeige('weg', leiste && B.farbig);
   A.zeige('raum', !form); A.zeige('hauch', form && S.zeig.bauraum && (!fertigTeil || leiste)); A.zeige('kanten', S.zeig.bauraum && (!fertigTeil || leiste));
   const knickt = fertigTeil && !leiste && !!S.zeig.knick && A.teile.has('knick'), weg = fertigTeil && !leiste && !knickt && V.an && A.teile.has('verschoben'); A.zeige('knick', knickt); A.zeige('verschoben', weg); A.zeige('form', fertigTeil && !leiste && !knickt && !weg && !S.zeig.spannung); A.zeige('spannung', fertigTeil && !leiste && !knickt && !weg && S.zeig.spannung);
-  const messung = weg ? V.marken(A.g) : { kugeln: [], schilder: [] }; A.koerper('messpunkte', messung.kugeln, dunkel.matches ? [.95, .96, .98] : [.12, .13, .16]);
+  const her = in3 == 'herstellung' && !!H.bild; for (const k of A.teile.keys()) if (k.startsWith('h_')) A.zeige(k, her); if (her) for (const k of ['form', 'spannung', 'knick', 'verschoben', 'hauch', 'kanten']) A.zeige(k, false);
+  const messung = weg && !her ? V.marken(A.g) : { kugeln: [], schilder: [] }; A.koerper('messpunkte', messung.kugeln, dunkel.matches ? [.95, .96, .98] : [.12, .13, .16]);
   const an = auf().anschluesse, zyl = a => Ansicht.zylinder(a.mitte, einheit(a.achse), a.radius * .985, a.laenge * 1.02, a.halblaenge ? { l: a.halblaenge, d: a.richtung } : null), z = S.zeig.lasten && !fertigTeil;
   const flach = a => a.radius ? Ansicht.zylinder(a.mitte, einheit(a.achse), a.radius, (gebietVon(a)?.eben ?? true ? .008 : .03) * A.g) : A.gebiet(a.flaeche, .003 * A.g), form3 = a => a.form == 'flaeche' ? flach(a) : zyl(a);
   A.koerper('lager', z ? an.filter(a => a.typ == 'lager').map(form3) : [], BLAU(), .92); A.koerper('last', z ? an.filter(a => a.typ == 'last').map(form3) : [], ORANGE, .92); A.koerper('sperre', z ? an.filter(a => a.typ == 'sperre').map(form3) : [], dunkel.matches ? [.93, .30, .32] : [.77, .07, .16], .92); A.koerper('behalten', z ? an.filter(a => a.typ == 'behalten').map(form3) : [], dunkel.matches ? [.25, .76, .45] : [.10, .55, .30], .92);
@@ -493,7 +497,7 @@ function szene() {
   A.koerper('pfeile', P, ORANGE);
   const K = z && in3 == 'lasten' ? auf().lasten.filter((l, i, L) => systemVon(l) && !L.slice(0, i).some(q => q.system == l.system && q.punkt.join() == l.punkt.join())) : [];
   [0, 1, 2].forEach(k => A.koerper('kos' + k, K.map(l => Ansicht.pfeil(l.punkt, l.punkt.map((x, i) => x + .17 * g * achsenVon(l)[k][i]), .0042 * g)), ACHSFARBE[k])); for (const l of K) [0, 1, 2].forEach(k => schild.push({ p: l.punkt.map((x, i) => x + .195 * g * achsenVon(l)[k][i]), text: 'XYZ'[k], art: 'achse' }));
-  const ft = fertigTeil && !leiste && S.zeig.fertigung ? S.ergebnis.fertigung : null, art = a => ft ? ft.marken.filter(m => a.includes(m.art)).map(m => Ansicht.kugel(m.ort, .016 * g)) : [];
+  const ft = fertigTeil && !leiste && !her && S.zeig.fertigung ? S.ergebnis.fertigung : null, art = a => ft ? ft.marken.filter(m => a.includes(m.art)).map(m => Ansicht.kugel(m.ort, .016 * g)) : [];
   A.koerper('speiser', art(['speiser']), [.95, .55, .10], .9); A.koerper('maengel', art(['wand', 'hinterschnitt']), [.90, .16, .20], .9); ft?.marken.forEach(m => schild.push({ p: m.ort, text: m.text, art: m.art == 'speiser' ? 'speiser' : 'mangel' }));
   const zug = ft?.zug || (in3 == 'fertigung' && S.start.verfahren.find(v => v.key == auf().fertigung?.verfahren)?.zug ? { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }[auf().fertigung.zug] || (Array.isArray(auf().fertigung.zug) && Math.hypot(...auf().fertigung.zug) > 0 ? einheit(auf().fertigung.zug) : null) : null);
   const o = ft?.teilung?.ort || A.box[0].map((x, k) => (x + A.box[1][k]) / 2); A.koerper('zug', zug ? [1, -1].map(r => Ansicht.pfeil(o.map((x, k) => x + r * .22 * g * zug[k]), o.map((x, k) => x + r * .42 * g * zug[k]), .006 * g)) : [], [.45, .35, .85]);
@@ -502,7 +506,7 @@ function szene() {
   if (!fertigTeil) { const [lo, hi] = A.box, o = lo.map((x, k) => x - .06 * g); [0, 1, 2].forEach(k => { const e = [0, 0, 0]; e[k] = 1; A.koerper('achse' + k, [Ansicht.pfeil(o, o.map((x, i) => x + .11 * g * e[i]), .0028 * g)], ACHSFARBE[k]); schild.push({ p: o.map((x, i) => x + .135 * g * e[i]), text: 'XYZ'[k], art: 'achse' }); }); } else [0, 1, 2].forEach(k => A.setze('achse' + k, null));
   A.beschrifte([...messung.schilder, ...schild]);
   A.waehlbar = in3 == 'anschluesse' || S.ziel ? S.P.bohrungen : [];
-  $('#skala').hidden = !(fertigTeil && !leiste && (S.zeig.spannung || weg) && !knickt); if (fertigTeil) skala();
+  $('#skala').hidden = !(fertigTeil && !leiste && !her && (S.zeig.spannung || weg) && !knickt); if (fertigTeil) skala();
   blickMalen(leiste);
 }
 // Farbskala: die obere Hälfte ziehen verschiebt die obere Grenze, die untere Hälfte die untere. Doppelklick stellt sie zurück
@@ -524,9 +528,9 @@ function skalaZiehen() {
 const einheit = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); };
 let blickwas = '';
 function blickMalen(leiste) {
-  const E = ['ergebnis', 'kosten'].includes(S.schritt) && S.ergebnis, um = k => () => { S.zeig[k] = !S.zeig[k]; szene(); }, dreh = r => () => { tipp(); A.richtung(r); };
-  const L = [...['X', 'Y', 'Z'].map(r => [r, null, dreh(r), `Blick längs ${r}`]), ['Schräg', null, dreh('iso')], ['Einpassen', null, () => A.mitte()], null, leiste && ['Änderungen', B.farbig, () => { B.faerbe(!B.farbig); szene(); }], E && B.liste.length > 0 && ['Aufbau', !!S.zeig.aufbau, () => { S.zeig.aufbau = !S.zeig.aufbau; if (S.zeig.aufbau) B.i = -1; szene(); if (S.zeig.aufbau) B.spiele(); }],
-    E && !leiste && E.fertigung && ['Fertigung', !!S.zeig.fertigung, um('fertigung')], E && !leiste && A.teile.has('knick') && ['Knickform', !!S.zeig.knick, um('knick')], E && !leiste && ['Verschiebung', V.an, () => { if (!V.an) { S.zeig.knick = false; S.skala = [0, 1]; } else S.skala = [0, 1]; V.zeige(!V.an); }], E && !leiste ? ['Spannung', !!S.zeig.spannung && !V.an, () => { S.skala = [0, 1]; if (V.an) { S.zeig.spannung = true; V.zeige(false); } else um('spannung')(); }] : ['Bauraum', S.zeig.bauraum, um('bauraum')]].filter(x => x !== false && x !== undefined);
+  const E = NACH.includes(S.schritt) && !(S.schritt == 'herstellung' && H.bild) && S.ergebnis, um = k => () => { S.zeig[k] = !S.zeig[k]; szene(); }, dreh = r => () => { tipp(); A.richtung(r); };
+  const L = [...['X', 'Y', 'Z'].map(r => [r, null, dreh(r), `Blick längs ${r}`]), ['Schräg', null, dreh('iso')], ['Einpassen', null, () => A.mitte()], !H.zeigt && null, leiste && ['Änderungen', B.farbig, () => { B.faerbe(!B.farbig); szene(); }], E && B.liste.length > 0 && ['Aufbau', !!S.zeig.aufbau, () => { S.zeig.aufbau = !S.zeig.aufbau; if (S.zeig.aufbau) B.i = -1; szene(); if (S.zeig.aufbau) B.spiele(); }],
+    E && !leiste && E.fertigung && ['Fertigung', !!S.zeig.fertigung, um('fertigung')], E && !leiste && A.teile.has('knick') && ['Knickform', !!S.zeig.knick, um('knick')], E && !leiste && ['Verschiebung', V.an, () => { if (!V.an) { S.zeig.knick = false; S.skala = [0, 1]; } else S.skala = [0, 1]; V.zeige(!V.an); }], E && !leiste ? ['Spannung', !!S.zeig.spannung && !V.an, () => { S.skala = [0, 1]; if (V.an) { S.zeig.spannung = true; V.zeige(false); } else um('spannung')(); }] : !H.zeigt && ['Bauraum', S.zeig.bauraum, um('bauraum')]].filter(x => x !== false && x !== undefined);
   const was = L.map(x => x ? x[0] : '|').join(); if (was != blickwas) $('#blick').replaceChildren(...L.map(x => x ? el('button', { title: x[3] || null }, x[0]) : el('i'))); blickwas = was;      // stehen bleiben, solange es dieselben Knöpfe sind: sonst bricht das Zurückfedern ab
   L.forEach((x, i) => { if (!x) return; const b = $('#blick').children[i]; b.onclick = x[2]; x[1] == null ? b.removeAttribute('aria-pressed') : b.setAttribute('aria-pressed', String(!!x[1])); });
 }
@@ -538,12 +542,12 @@ function stand(k) {
   const n = fehler(k).length, a = auf(), gesetzt = a.anschluesse.filter(a => a.typ != 'frei').length, F = a.lasten.map(l => Math.hypot(...l.kraft)), M = Math.max(0, ...a.lasten.map(l => Math.hypot(...(l.moment || [0])))), kraft = F => F < 1000 ? `${zahl(F, 0)} N` : `${zahl(F / 1000, F < 1e5 ? 1 : 0)} kN`, laeuft = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name;
   if (n) return { anschluesse: gesetzt ? 'unvollständig' : 'noch keine', lasten: a.lasten.length ? 'unvollständig' : 'noch keine', werkstoff: fehler(k).every(m => m.offen) && (a.werkstoff.name ? 'Nachweis offen' : 'noch offen'), fertigung: fehler(k).every(m => m.offen) && 'noch offen' }[k] || 'bitte prüfen';
   return { bauraum: `${zahl(S.volumen / 1000, S.volumen < 1e4 ? 2 : 0)} cm³`, anschluesse: gesetzt ? `${gesetzt} gesetzt` : 'noch keine', lasten: F.length > 1 ? `${F.length} Fälle` : F[0] > 0 ? kraft(F[0]) : M > 0 ? `${zahl(M / 1000, 0)} Nm` : 'noch keine', werkstoff: a.werkstoff.name, fertigung: S.start.verfahren.find(v => v.key == a.fertigung?.verfahren)?.titel || 'noch offen',
-    rechnen: laeuft ? `${Math.floor(100 * S.lauf.zeigt)} %` : { entwurf: 'Entwurf', standard: 'Standard', fein: 'Fein' }[S.P.stufe], ergebnis: S.ergebnis ? (S.ergebnis.veraltet ? 'veraltet' : gewicht(S.ergebnis.masse)) : 'offen', kosten: K.stand() }[k];
+    rechnen: laeuft ? `${Math.floor(100 * S.lauf.zeigt)} %` : { entwurf: 'Entwurf', standard: 'Standard', fein: 'Fein' }[S.P.stufe], ergebnis: S.ergebnis ? (S.ergebnis.veraltet ? 'veraltet' : gewicht(S.ergebnis.masse)) : 'offen', kosten: K.stand(), herstellung: H.stand() }[k];
 }
 function schritteMalen() {
   const N = $('#schritte');
   if (!N.children.length) N.append(el('i.daumen'), ...SCHRITTE.map(([k, t]) => el('button', { role: 'tab', id: 'tab-' + k, onclick: () => geh(k) }, el('span', null, el('b', null, t), el('small')))));
-  for (const [k] of SCHRITTE) { const b = $('#tab-' + k), s = b.querySelector('small'), t = stand(k); b.setAttribute('aria-selected', String(k == S.schritt)); b.disabled = ['ergebnis', 'kosten'].includes(k) && !S.ergebnis; if (s.textContent != t) s.textContent = t; b.title = t; s.classList.toggle('offen', fehler(k).length > 0 || (k == 'ergebnis' && !!S.ergebnis && (S.ergebnis.veraltet || !S.ergebnis.bestanden))); }
+  for (const [k] of SCHRITTE) { const b = $('#tab-' + k), s = b.querySelector('small'), t = stand(k); b.setAttribute('aria-selected', String(k == S.schritt)); b.disabled = NACH.includes(k) && !S.ergebnis; if (s.textContent != t) s.textContent = t; b.title = t; s.classList.toggle('offen', fehler(k).length > 0 || (k == 'ergebnis' && !!S.ergebnis && (S.ergebnis.veraltet || !S.ergebnis.bestanden))); }
   daumen();
   const L = S.lauf?.zustand == 'rechnet' && S.lauf.projekt == S.name; $('#los').textContent = L ? `Rechnet, ${stand('rechnen')}` : 'Berechnen'; $('#los').onclick = L ? () => geh('rechnen') : () => fehler().length ? (geh(fehler()[0].schritt), melde(fehler()[0].text)) : geh('rechnen');
 }
@@ -560,7 +564,7 @@ async function kopfzeile() { if (!S.start?.mac && !S.start?.menue) return; if (m
 let gemalt;
 function male() {
   const t = $('#tafel'), y = t.scrollTop, zurueck = gemalt == S.schritt ? merkeFeld(t) : null;
-  if (S.schritt == 'kosten') K.frisch();
+  if (S.schritt == 'kosten') K.frisch(); if (S.schritt == 'herstellung' && !H.d && !H.fehler) H.frisch();
   t.replaceChildren(...SEITEN[S.schritt]().flat(9).filter(Boolean)); t.scrollTop = y; schritteMalen(); hinweiseMalen(); gleite(t); rollt(); gemalt = S.schritt; frisch = false;
   zurueck?.();      // wer mit der Tabulatortaste arbeitet, bleibt an seiner Stelle
 }
@@ -569,11 +573,11 @@ const rollt = () => { const t = $('#tafel'); t.classList.toggle('oben', t.scroll
 let seitenuhr;
 function geh(s) {
   const T = $('#tafel'), i = k => SCHRITTE.findIndex(q => q[0] == k); if (s != S.schritt) { T.classList.remove('wechselt'); T.offsetWidth; T.style.setProperty('--seite', i(s) < i(S.schritt) ? -1 : 1); T.classList.add('wechselt'); clearTimeout(seitenuhr); seitenuhr = setTimeout(() => T.classList.remove('wechselt'), 1100); }
-  S.schritt = s; S.ziel = null; T.scrollTop = 0; male(); szene();
+  const her = H.zeigt; S.schritt = s; S.ziel = null; T.scrollTop = 0; male(); szene(); if (s == 'herstellung') { H.frisch(); if (H.zeigt) H.einpassen(); } else if (her) H.zurueck();
 }
 
 function aufmachen(d) {
-  $('#meldung').hidden = true; K.leere();
+  $('#meldung').hidden = true; K.leere(); H.leere();
   S.name = d.name; S.P = d.projekt; S.meldungen = d.meldungen; S.werte = d.werte; S.ergebnis = d.ergebnis; S.wahl = S.fw = null; S.flaechen = d.netz.flaechen; S.zeig = { bauraum: true, lasten: true };
   for (const a of auf().anschluesse) if (a.bohrung == null && a.form != 'flaeche') { const i = S.P.bohrungen.findIndex((b, i) => passt(a, b) && !auf().anschluesse.some(x => x.bohrung === i)); if (i >= 0) a.bohrung = i; }
   document.body.classList.remove('leer'); $('.marke span').textContent = d.name; document.title = `${d.name} | Myzel`;
@@ -613,9 +617,10 @@ const ablegen = sicher(async unter => {
   K = new Kosten({ S, hol, melde, feld, klapp, wahlfeld, geaendert, bald, speichern, tipp, sicher, sichern, schritte: schritteMalen, verweis: n => `/api/datei?name=${n}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}` });
   W = new Stoffe({ S, hol, melde, dialog, tipp, sicher, verweis: a => `/api/${a}?t=${encodeURIComponent(schluessel)}`, nimm: (v, dicke) => { uebernimm(auf().werkstoff, v, dicke); geaendert(true); }, nach: () => { if (S.P) { bald(); K.frisch(); } } });
   addEventListener('keydown', e => { if (e.key == ' ' && !B.kasten.hidden && !W.k.open && !e.target.closest?.('input:not(#stelle),select,button,summary,label')) { e.preventDefault(); B.t.spiel.click(); } });
+  H = new Herstellen({ S, A: () => A, hol, melde, feld, klapp, wahlfeld, auswahl, schalter, geaendert, bald, szene, tipp, sicher, sichern, speichern, zeichen, schritte: schritteMalen, verweis: n => `/api/datei?name=${n}&p=${encodeURIComponent(S.name)}&t=${encodeURIComponent(schluessel)}` });
   V = new Messen({ S, A: () => A, hol, melde, klapp, wahlfeld, auswahl, schalter, vektor, geaendert, bald, szene, tipp, oeffne: k => offen.add(k) });
   A.klick = (i, wo) => {
-    if (['ergebnis', 'kosten'].includes(S.schritt)) return V.klick(wo);
+    if (S.schritt == 'herstellung') return; if (NACH.includes(S.schritt)) return V.klick(wo);
     if (S.ziel && S.schritt == 'lasten') {
       const b = S.P.bohrungen[i], t = b ? null : wo(); if (!b && !t) return; const s = systemVon(S.ziel), aus = { art: 'flaeche', achse: b ? [...b.achse] : t.n.map(x => rund(x, 9)), was: b ? 'angeklickte Bohrung' : 'angeklickte Fläche' }; if (t) aus.id = t.id; if (t && S.flaechen[t.id].eben) aus.kante = A.kante(t.id)?.map(x => rund(x, 9)); if (s) { s.aus = aus; s.winkel = [0, 0, 0]; richteSystem(s); } else neuesSystem(S.ziel, aus);      // ein neues System dreht die schon eingetragene Kraft nicht
       weisen.set(S.ziel, 'achse'); S.ziel = null; tipp(); return geaendert(true); }

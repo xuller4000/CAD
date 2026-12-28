@@ -4,7 +4,7 @@ import sys
 
 # (Text, Taste, Aktion). Aktionen mit Doppelpunkt erledigt macOS, die anderen führt die Seite aus (window.menue in app.js). Taste: ^ Control, ~ Option, + Umschalt, sonst nur Befehl
 STRICH = (None, None, None)
-SEITEN = (("Bauraum", "bauraum"), ("Anschlüsse", "anschluesse"), ("Lasten", "lasten"), ("Werkstoff", "werkstoff"), ("Fertigung", "fertigung"), ("Rechnen", "rechnen"), ("Ergebnis", "ergebnis"), ("Kosten", "kosten"))
+SEITEN = (("Bauraum", "bauraum"), ("Anschlüsse", "anschluesse"), ("Lasten", "lasten"), ("Werkstoff", "werkstoff"), ("Fertigung", "fertigung"), ("Rechnen", "rechnen"), ("Ergebnis", "ergebnis"), ("Kosten", "kosten"), ("Herstellung", "herstellung"))
 MENUE = (
     ("Myzel", (("Über Myzel", "", "orderFrontStandardAboutPanel:"), STRICH, ("Dienste", "", "dienste"), STRICH, ("Myzel ausblenden", "h", "hide:"), ("Andere ausblenden", "~h", "hideOtherApplications:"), ("Alle einblenden", "", "unhideAllApplications:"),
                STRICH, ("Myzel beenden", "q", "terminate:"))),

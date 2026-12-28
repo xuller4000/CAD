@@ -39,7 +39,7 @@ AUF = 0.3                                                       # Aufmaß nach d
 LUFT = 5.0                                                      # Sicherheitsebene über dem Rohteil, mm
 EILGANG = 8000.0                                                # mm/min, nur für die Zeit
 MARGE = 1.0                                                     # Rohteil über und unter dem Teil, mm
-RAUHEIT = dict(grob=0.02, normal=0.01, fein=0.004)              # Rillentiefe beim Schlichten, mm
+RAUHEIT = dict(grob=0.035, normal=0.02, fein=0.006)              # Rillentiefe beim Schlichten, mm
 
 
 def schnitt(w):
@@ -131,7 +131,7 @@ class Spannung:
         self.H = self.halde.fall(self.XY, 1e-6, False).reshape(X.shape)
         self.T = self.teilhalde.fall(self.XY, 1e-6, False).reshape(X.shape)
         self.ziel = (self.T > self.boden + 0.02) & (self.T >= self.H - 0.02)      # hier entsteht eine Fläche des Teils
-        self.nur = None
+        self.nur, self.plan = None, np.zeros(tuple(n), bool)
         if nur is not None:                                     # nur diese Stellen fehlen noch
             nur = hoch(nur, h, 1.0)
             self.ziel &= nur > 0
@@ -190,7 +190,7 @@ class Spannung:
                 q = _teilen(np.array([zuletzt[:2], b[0, :2]]), 0.5 * self.h)
                 z = ndimage.maximum_filter1d(np.maximum(self.tief(q, w["D"], kugel), min(zuletzt[2], b[0, 2])), 3, mode="nearest") + 0.02      # zwischen zwei Punkten kann eine Kante liegen
                 if z.max() <= max(zuletzt[2], b[0, 2]) + 3:
-                    v = np.c_[q, z][1:-1] if len(q) > 2 else np.empty((0, 3))
+                    v = self._kanten(np.vstack([zuletzt, np.c_[q, z][1:-1], b[:1]]), np.zeros(len(q), int), self.h)[0][1:-1]
                     teile.append(np.vstack([v, b]))
                     eil.append(np.zeros(len(v) + len(b), bool))
                     zuletzt = b[-1]
@@ -440,19 +440,19 @@ class Spannung:
     def _nah(self, maske, r):
         return hoch(maske.astype(np.float32), self.h, r) > 0
 
-    def planflaechen(self, D):
-        """Waagerechte Flächen des Teils mit dem Schaftfräser in einem Zug auf Maß."""
+    def planflaechen(self, D, vor=None):
+        """Waagerechte Flächen des Teils mit dem Schaftfräser in einem Zug auf Maß. vor: Maske, die ein größerer Fräser schon geschafft hat. Liefert die eigene."""
         t = self.teilhalde.t.reshape(-1, 3, 3)
         n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
         A = np.linalg.norm(n, axis=1) / 2
         eben = n[:, 2] > 2 * A * 0.999999
         if not eben.any():
-            return None
+            return vor
         zs, i = np.unique(np.round(t[eben][:, :, 2].mean(1), 2), return_inverse=True)
         flaeche = np.bincount(i, A[eben])
         w, h = self.werkzeug("schaft", D), self.h
         Z, bahnen = self.karte(D, False), []
-        self.plan = np.zeros(self.n, bool)
+        sauber = np.zeros(self.n, bool)
         for z, a in sorted(zip(zs, flaeche), reverse=True):
             if a < 25:
                 continue
@@ -460,19 +460,24 @@ class Spannung:
             if da.sum() * h * h < 20:
                 continue
             darf = Z <= z + 0.004
-            m = darf & self._nah(da, D / 2 * 0.98)
+            offen = da if vor is None else da & ~vor
+            if vor is not None and offen.sum() * h * h < 20:
+                continue
+            self.plan |= da
+            m = darf & self._nah(offen, D / 2 * 0.98)
+            sauber |= da & self._nah(m, D / 2 * 0.95)
             schritt = max(1, int(0.6 * D / h))
             for q in self._zeilen(m, m, schritt, z, D) + self._rand(np.where(m, z, z + 1), m, m, z, D):
                 bahnen.append(np.c_[q, np.full(len(q), z)])
-            self.plan |= da
-        return self.gang("Planflächen schlichten", w, bahnen, "schlicht", nah=2 * D)
+        self.gang("Planflächen schlichten" if vor is None else "Plane Ecken schlichten", w, bahnen, "schlicht", nah=2 * D)
+        return sauber
 
     def zeilen(self, D, rille, wo=None, name="Freiform schlichten"):
         """Flache Bereiche in Zeilen mit dem Kugelfräser, Zeilenabstand aus der Rillentiefe."""
         w, h, R = self.werkzeug("kugel", D), self.h, D / 2
         Z = self.karte(D, True)
         s = float(np.sqrt(8 * R * rille))
-        ziel = self.ziel & ~getattr(self, "plan", np.zeros(self.n, bool)) if wo is None else wo
+        ziel = self.ziel & ~self.plan if wo is None else wo
         m = self._nah(ziel, 0.75 * R) & (Z > self.boden + 0.01) & (Z < -0.02) & (self._neigung(Z) < np.tan(np.radians(52)))
         if m.sum() * h * h < 5:
             return None
@@ -526,6 +531,13 @@ class Spannung:
             P, nr = np.insert(P, i + 1, neu, 0), np.insert(nr, i + 1, nr[i])
             k = i + np.arange(len(i))
             offen = np.unique(np.concatenate([k, k + 1]))
+        return self._kanten(P, nr)
+
+    def _kanten(self, P, nr, weit=0.02):
+        """An einer senkrechten Wand erst in der Höhe des oberen Punkts hinüber, dann hinunter, sonst schneidet die Strecke die Kante an."""
+        i = np.nonzero((nr[1:] == nr[:-1]) & (np.linalg.norm(np.diff(P[:, :2], axis=0), axis=1) <= weit) & (np.abs(np.diff(P[:, 2])) > 0.05))[0]
+        ab = P[i, 2] > P[i + 1, 2]
+        P, nr = np.insert(P, i + 1, np.c_[np.where(ab[:, None], P[i + 1, :2], P[i, :2]), np.maximum(P[i, 2], P[i + 1, 2])], 0), np.insert(nr, i + 1, nr[i])
         return np.split(P, np.nonzero(np.diff(nr))[0] + 1)
 
     def hoehenlinien(self, D, rille, wo=None, name="Wände schlichten"):
@@ -568,18 +580,18 @@ class Spannung:
         nr = np.repeat(np.arange(len(bahnen)), [len(b) for b in bahnen])
         P = np.vstack(bahnen)
         offen = np.nonzero(nr[1:] == nr[:-1])[0]
-        for _ in range(6):
+        for _ in range(9):
             m = (P[offen] + P[offen + 1]) / 2
             z = self.tief(m[:, :2], D, True)
             lang = np.linalg.norm(P[offen + 1, :2] - P[offen, :2], axis=1)
-            schlecht = (z > m[:, 2] + 0.006) & (lang > 0.02)
+            schlecht = (z > m[:, 2] + 0.006) & (lang > 0.01)
             if not schlecht.any():
                 break
             i = offen[schlecht]
             P, nr = np.insert(P, i + 1, np.c_[m[schlecht, :2], z[schlecht]], 0), np.insert(nr, i + 1, nr[i])
             k = i + np.arange(len(i))
             offen = np.unique(np.concatenate([k, k + 1]))
-        return np.split(P, np.nonzero(np.diff(nr))[0] + 1)
+        return self._kanten(P, nr)
 
     def _ordne(self, bahnen, dz):
         """Von oben nach unten, zusammenhängende Wände hintereinander, damit der Fräser selten abhebt."""
@@ -642,13 +654,13 @@ class Spannung:
         m = self.melde
         m(f"{self.name}: Schruppen")
         self.schruppen(D)
-        klein = next((d for d in SORTIMENT if d <= 0.55 * D), 3.0)
+        klein = next((d for d in SORTIMENT if d <= 0.62 * D), 3.0)
         m(f"{self.name}: Restmaterial")
         self.schruppen(klein, ap=min(1.5, 0.25 * klein + 0.3), name="Restschruppen", ae=0.4, rest=True)
         for b in bohrungen:
             self.bohrung(*b)
         m(f"{self.name}: Schlichten")
-        self.planflaechen(max(klein, 4.0))
+        self.planflaechen(max(klein, 4.0), self.planflaechen(D) if D > max(klein, 4.0) else None)
         self.zeilen(kugel, rille)
         self.hoehenlinien(kugel, rille)
         rest = self.ziel & (self.senkrecht(self.S - self.T) > 0.05)
@@ -686,7 +698,12 @@ def _lage(V, d):
     return np.array([x, np.cross(d, x), d])
 
 
-def _fraeser(mass, wand=None):
+def _kugel(tief):
+    """Kugelfräser zum Schlichten: so dick, dass er bis zur Teilung nicht weiter als viermal seinen Durchmesser auskragt."""
+    return next((d for d in SORTIMENT[::-1] if d >= max(6.0, tief / 2 / 4)), 12.0)
+
+
+def _fraeser(mass):
     return next((d for d in SORTIMENT if d <= np.clip(mass / 22, 6, 20)), 6.0)
 
 
@@ -697,7 +714,13 @@ class Teil:
         self.wahl = w = dict(wahl or {})
         self.satz, self.w, self.melde, self.punkte = schnitt(werkstoff), werkstoff, melde, []
         V, F = gussform.netz(P)
-        self.R = _lage(V, zug if zug is not None else _flach(V, F))
+        self.R = _lage(V, zug if zug is not None else _flach(V, [b.a for b in bohrungen]))
+        if w.get("rundum"):                                      # Querbohrungen senkrecht zur Drehachse legen, sonst kommt der Fräser nie heran
+            quer = [d for d in (self.R @ b.a for b in bohrungen if not b.l) if abs(d[2]) < 0.02]
+            if quer:
+                y = max(quer, key=lambda d: sum(abs(d @ e) > 0.9999 for e in quer)) @ self.R
+                self.R[0] = np.cross(y, self.R[2]) / np.linalg.norm(np.cross(y, self.R[2]))
+                self.R[1] = np.cross(self.R[2], self.R[0])
         q = V @ self.R.T
         self.mitte = (q.min(0) + q.max(0)) / 2
         T = np.c_[self.R, -self.mitte]
@@ -705,7 +728,7 @@ class Teil:
         self.groesse = np.ptp(q, axis=0)
         b = [(a.name, self.R @ a.p - self.mitte, self.R @ a.a, a) for a in bohrungen]
         self.D = float(w.get("fraeser") or _fraeser(float(self.groesse[:2].max())))
-        self.kugel = float(w.get("kugel") or (6.0 if self.groesse.max() > 60 else 4.0))
+        self.kugel = float(w.get("kugel") or _kugel(self.groesse[2]))
         self.rille = RAUHEIT.get(w.get("guete"), RAUHEIT["normal"])
         # Bohrungen längs der Fräsachse zu: Die Flächenbahnen fahren darüber weg, die Bohrung bekommt ihren eigenen Arbeitsgang
         self.gerade = [(n, p, a) for n, p, d, a in b if abs(d[2]) > 0.9999 and not a.l]
@@ -809,8 +832,8 @@ class Teil:
                     w = fest.pop(0)
                     offen = [o for o in offen if o != w]
                 else:
-                    gewinn = [self._sicht(w)[1] for w in offen]
-                    if not offen or max(gewinn) < 0.005:
+                    gewinn = [self._sicht(w, stoff)[1] for w in offen]
+                    if not offen or max(gewinn) < 0.01:
                         break
                     w = offen.pop(int(np.argmax(gewinn)))
                 s = self._spanne(f"{len(aus) + 1} Drehachse {w:.0f}°", w, h, stoff)
@@ -833,14 +856,19 @@ class Teil:
         if stoff is None:
             tief = (lambda x, y: self.naht(x, y) - ov - z0) if winkel == 0 else (lambda x, y: -self.naht(x, -np.asarray(y)) - ov - z0)
         else:
-            sicht, _ = self._sicht(winkel)
+            sicht, _ = self._sicht(winkel, stoff)
             q = self.proben[sicht] @ M.T + T[:, 3]
-            unten = float(q[:, 2].min()) - ov if len(q) else 0.0
-            tief = lambda x, y: np.full(np.shape(x), unten)      # noqa: E731
             S = stoff.oben(M, lo, hi, h) - z0
-            nur = np.zeros(S.shape, np.float32)
+            nur, tiefe = np.zeros(S.shape, np.float32), np.zeros(S.shape, np.float32)
             i = np.rint((q[:, :2] - lo[:2]) / h).astype(int)
-            nur[np.clip(i[:, 0], 0, S.shape[0] - 1), np.clip(i[:, 1], 0, S.shape[1] - 1)] = 1
+            i = np.clip(i[:, 0], 0, S.shape[0] - 1), np.clip(i[:, 1], 0, S.shape[1] - 1)
+            nur[i] = 1
+            np.maximum.at(tiefe, i, (ov - q[:, 2]).astype(np.float32))
+            tiefe = -hoch(tiefe, h, 15.0)                        # nur so tief, wie in der Nähe etwas fehlt
+
+            def tief(x, y):
+                i, j = (np.clip(np.rint((np.asarray(a) - o) / h).astype(int), 0, k - 1) for a, o, k in zip((x, y), lo, tiefe.shape))
+                return tiefe[i, j].astype(float)
         s = Spannung(name, self.modell.transform(T), self.teil.transform(T), lo, hi, h, self.satz, self.wahl, self.melde, tief, S, nur)
         s.winkel, s.M, s.T3, s.null = winkel, M, T[:, 3], z0 if self.rundum else 0.0
         b = []
@@ -878,8 +906,8 @@ class Teil:
                 tief = np.minimum(tief, s.S[np.clip(i[:, 0] + a, 0, s.n[0] - 1), np.clip(i[:, 1] + b, 0, s.n[1] - 1)])
         self.fertig |= tief <= q[:, 2] + 0.02
 
-    def _sicht(self, winkel):
-        """Noch offene Punkte, die das Werkzeug unter diesem Winkel sehen kann, und ihr Anteil an der ganzen Fläche."""
+    def _sicht(self, winkel, stoff):
+        """Noch offene Punkte, an die das Werkzeug unter diesem Winkel herankommt, und ihr Anteil an der ganzen Fläche."""
         c, n = np.cos(np.radians(winkel)), np.sin(np.radians(winkel))
         M = np.array([[1.0, 0, 0], [0, c, n], [0, -n, c]])
         if winkel not in self._halden:
@@ -888,6 +916,10 @@ class Teil:
         q = (self.proben + 0.05 * self.proben_n) @ M.T
         i = np.nonzero(~self.fertig & (self.proben_n @ M[2] > 0.05))[0]
         frei = self._halden[winkel].fall(q[i, :2], 1.0, True) <= q[i, 2] + 0.3
+        halb = np.abs(M) @ self.hi                               # weiter als achtmal der Durchmesser kragt kein Fräser aus
+        S = hoch(stoff.oben(M, -halb, halb, 2.0), 2.0, 22.0)
+        k = np.clip(np.rint((q[i, :2] + halb[:2]) / 2.0).astype(int), 0, np.array(S.shape) - 1)
+        frei &= S[k[:, 0], k[:, 1]] - q[i, 2] <= 8 * self.kugel
         m = np.zeros(len(q), bool)
         m[i[frei]] = True
         return m, float(m.mean())
@@ -951,10 +983,12 @@ def _flaeche(c):
     return float((c[:, 0] * d[:, 1] - c[:, 1] * d[:, 0]).sum() / 2)
 
 
-def _flach(V, F):
-    """Ohne vorgegebene Richtung: die flachste Lage."""
+def _flach(V, achsen):
+    """Ohne vorgegebene Richtung: die flachste Lage, und wenn dort ungefähr Bohrungen hinzeigen, genau deren Achse."""
     q = V - V.mean(0)
-    return np.linalg.eigh(q.T @ q)[1][:, 0]
+    d = np.linalg.eigh(q.T @ q)[1][:, 0]
+    nah = [np.asarray(a) * np.sign(a @ d) for a in map(np.asarray, achsen) if abs(a @ d) > 0.9]
+    return max(nah, key=lambda a: (sum(a @ b > 0.9999 for b in nah), a @ d)) if nah else d
 
 
 class Haelfte:
@@ -973,13 +1007,18 @@ class Haelfte:
         h = float(self.wahl.get("raster") or np.clip(self.groesse[:2].max() / 900, 0.2, 0.6))
         rand = mf.Manifold.cube((*(self.hi - self.lo)[:2] + 2 * D + 4, 0.02)).translate((*(self.lo[:2] - D - 2), self.lo[2]))      # Schraubstock darunter
         s = Spannung("1 Kontur", gussform.summe([self.k, rand]), self.k, self.lo, self.hi, h, self.satz, self.wahl, self.melde)
-        return [s.rechne(D, float(self.wahl.get("kugel") or 6.0), RAUHEIT.get(self.wahl.get("guete"), RAUHEIT["normal"]))]
+        return [s.rechne(D, float(self.wahl.get("kugel") or _kugel(float(self.groesse[2]))), RAUHEIT.get(self.wahl.get("guete"), RAUHEIT["normal"]))]
 
 
 # --- Steuerungen ----------------------------------------------------------------------------------------------------------------------
 
 ARTNAME = dict(schaft="Schaftfraeser", kugel="Kugelfraeser", bohrer="Bohrer")
 _ohne = str.maketrans(dict(zip("äöüÄÖÜß⌀()", ["ae", "oe", "ue", "Ae", "Oe", "Ue", "ss", "D", "", ""])))
+
+
+def sauber(t):
+    """Text für Dateinamen und Kommentare der Steuerung."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", t.translate(_ohne)).strip("_")
 
 
 def _z(x, n=3):
@@ -1127,10 +1166,15 @@ def pruefe(s, text, werkzeug=None):
             c = g["P"][:, :2].mean(0) if g["w"]["art"] == "bohrer" else (g["P"][1:-1, :2].min(0) + g["P"][1:-1, :2].max(0)) / 2
             r = np.linalg.norm(g["P"][1:-1, :2] - c, axis=1).max() + g["w"]["D"] / 2 + 1.5 * s.h
             offen |= np.hypot(s.x[:, None] - c[0], s.y[None] - c[1]) <= r
-    d = s.senkrecht(S - s.H)
+    H = s.H.copy()
+    i = np.nonzero((s.senkrecht(S - H) < -0.01) & ~offen)       # Senkrechte Wände können genau auf einem Rasterpunkt liegen: 5 µm zur Seite nachsehen, so genau ist auch das Programm nur
+    for k in range(8 if len(i[0]) else 0):
+        q = np.c_[s.x[i[0]], s.y[i[1]]] + 0.005 * np.array([np.cos(k * np.pi / 4), np.sin(k * np.pi / 4)])
+        H[i] = np.minimum(H[i], s.halde.fall(q, 1e-6, False))
+    d = s.senkrecht(S - H)
     ziel = s.ziel & ~offen
     r = np.maximum(d[ziel], 0) if ziel.any() else np.zeros(1)
-    return dict(eilgang=eil, verletzt=float(max(0.0, -d[~offen].min())), rest=dict(mittel=float(r.mean()), p95=float(np.percentile(r, 95)), flaeche=float((r > 0.1).mean())), S=S)
+    return dict(eilgang=eil, verletzt=float(max(0.0, -d[~offen & (S < s.S0 - 1e-3)].min(initial=0.0))), rest=dict(mittel=float(r.mean()), p95=float(np.percentile(r, 95)), flaeche=float((r > 0.1).mean())), S=S)
 
 
 # --- Ergebnis im Projektordner --------------------------------------------------------------------------------------------------------

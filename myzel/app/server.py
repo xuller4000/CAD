@@ -34,6 +34,10 @@ BERICHT = dict(Content_Security_Policy="default-src 'none'; script-src 'unsafe-i
 STANDARD = "EN-GJS-450-18"                                      # Werkstoff des Beispiels
 
 
+NAMEN_HERSTELLUNG = {"form_stl.zip": "Form STL", "unten.step": "Unterteil", "oben.step": "Oberteil", "fraesen_iso.zip": "Fräsen ISO", "fraesen_siemens.zip": "Fräsen Siemens", "fraesen_heidenhain.zip": "Fräsen Heidenhain",
+                     "fraesen_grbl.zip": "Fräsen GRBL", "druck.gcode": "Druck", "druck.3mf": "Druck", "druck.cli": "Schichten"}
+
+
 def _gruppe(a):
     """Ältere Projekte kennen die Werkstoffgruppe noch nicht: aus dem Namen ergänzen."""
     w = a["werkstoff"]
@@ -156,6 +160,45 @@ class Lauf:
             self.faden.join(10)
 
 
+class Auftrag:
+    """Form, Fräsprogramm oder Druckdaten in einem eigenen Prozess. Der Rechner und ein Auftrag dürfen nebeneinander laufen."""
+
+    def __init__(self, projekt, art, ordner, ziel, wahl):
+        import multiprocessing as mp
+
+        from .. import feinform, herstellen
+        self.projekt, self.art, self.text, self.fehler, self.ende, self.t = projekt, art, "Startet", None, False, time.time()
+        c = mp.get_context("spawn")
+        self.rohr, aus = c.Pipe(False)
+        self.p = c.Process(target=feinform._drueben, args=(herstellen.auftrag, (str(ordner), str(ziel), art, wahl, projekt), aus), daemon=True)
+        self.p.start()
+        aus.close()
+        threading.Thread(target=self._lies, daemon=True).start()
+
+    def _lies(self):
+        try:
+            while True:
+                was, wert = self.rohr.recv()
+                if was == "text":
+                    self.text = wert
+                else:
+                    self.fehler = wert if was == "fehler" else None
+                    break
+        except (EOFError, OSError):
+            if self.fehler is None and not self.ende:
+                self.fehler = "Der Rechenprozess ist unerwartet beendet worden. Oft fehlt Arbeitsspeicher: andere Programme schließen."
+        self.p.join(5)
+        self.ende = True
+
+    def stopp(self):
+        if not self.ende:
+            self.ende, self.fehler = True, ""
+            self.p.kill()
+
+    def stand(self):
+        return dict(art=self.art, text=self.text, sekunden=round(time.time() - self.t), laeuft=not self.ende, fehler=self.fehler or None)
+
+
 class Werkstatt:
     """Projekte liegen als Ordner unter ~/Myzel, ein laufender Rechenprozess zur Zeit."""
 
@@ -165,6 +208,7 @@ class Werkstatt:
         self.db = werkstoffe.Datenbank(self.ordner)
         self.offen, self.lauf, self.schloss = None, None, threading.RLock()
         self.netz, self.masse, self.kostenschloss, self.berichtschloss = {}, {}, threading.Lock(), threading.Lock()
+        self.auftrag, self.auftragschloss = None, threading.Lock()
         self.inp = set()                                        # schon geprüfte Rechendateien: (Pfad, Stand)
 
     def pfad(self, name=None):
@@ -390,6 +434,13 @@ class Werkstatt:
                 shutil.rmtree(o / "fem", ignore_errors=True)
                 f = femdatei.exportiere(o / "ergebnis", name[4:], o / "fem", o.name)
             return f, f"{o.name} {titel}{f.suffix}"
+        if name.startswith("herstellung/"):
+            art, datei = (name.split("/") + ["", ""])[1:3]
+            f = self.pfad(projekt) / "herstellung" / Path(art).name / Path(datei).name
+            titel = NAMEN_HERSTELLUNG.get(f.name)
+            if not titel or not f.is_file():
+                raise FileNotFoundError("Datei nicht gefunden")
+            return f, f"{f.parents[2].name} {titel}{f.suffix}"
         if name == "fkm.pdf":
             o = self.pfad(projekt)
             with self.berichtschloss:
@@ -430,6 +481,36 @@ class Werkstatt:
             if not self.ergebnis(o.name):
                 raise ValueError("Verschiebungen gibt es erst mit dem fertigen Teil.")
             return f if f.is_file() else verschiebung.schreibe(o / "ergebnis")
+
+    def herstellung(self, name=None):
+        """Fertige Aufträge des Projekts, der laufende und was es zum Verfahren gibt."""
+        from .. import herstellen
+        o = self.pfad(name)
+        if not self.ergebnis(o.name):
+            raise ValueError("Herstellen geht erst mit dem fertigen Teil.")
+        verfahren = json.loads((o / "ergebnis" / "bauteil.json").read_text(encoding="utf-8")).get("fertigung") or {}
+        marke, fertig = herstellen.marke(o / "ergebnis"), {}
+        for art in herstellen.ARTEN:
+            f = o / "herstellung" / art / "auftrag.json"
+            if f.is_file():
+                d = json.loads(f.read_text(encoding="utf-8"))
+                if d.get("marke") == marke:                      # sonst gehört es zu einem früheren Teil
+                    fertig[art] = dict(d, stand=f.stat().st_mtime_ns)
+        a = self.auftrag
+        return dict(verfahren=verfahren.get("verfahren") or "frei", angebot=herstellen.angebot(verfahren.get("verfahren")), fertig=fertig, auftrag=a.stand() if a and a.projekt == o.name else None,
+                    besetzt=a.projekt if a and not a.ende and a.projekt != o.name else None)
+
+    def stelle_her(self, name, art, wahl):
+        from .. import herstellen
+        o = self.pfad(name)
+        if art not in herstellen.ARTEN or not isinstance(wahl, dict):
+            raise ValueError("Unbekannter Auftrag")
+        if self.auftrag and not self.auftrag.ende:
+            raise ValueError(f"Es läuft noch ein Auftrag in „{self.auftrag.projekt}“.")
+        if not self.ergebnis(o.name):
+            raise ValueError("Herstellen geht erst mit dem fertigen Teil.")
+        self.auftrag = Auftrag(o.name, art, o / "ergebnis", o / "herstellung" / art, wahl)
+        return self.auftrag.stand()
 
     def bilder(self, name=None):
         """Alle Bilder vom Wachsen: Nummer, Zeit, Schritt, Masse, dazu, weg."""
@@ -685,6 +766,11 @@ def mach_server(ordner=None, port=0):
                     return self._sende(200, f.read_bytes()) if f.is_file() else self._sende(404, dict(fehler="noch nichts da"))
                 if a == "ergebnis":
                     return self._sende(200, dict(ergebnis=W.ergebnis(p)))
+                if a == "herstellung":
+                    return self._sende(200, W.herstellung(p))
+                if a == "herstellungsbild":
+                    f = W.pfad(p) / "herstellung" / Path(q["art"]).name / "bild.json"
+                    return self._sende(200, f.read_bytes()) if f.is_file() else self._sende(404, dict(fehler="noch nichts da"))
                 if a == "verschiebung":
                     return self._sende(200, W.verschiebung(p).read_bytes())
                 if a == "werkstoffe":
@@ -754,6 +840,14 @@ def mach_server(ordner=None, port=0):
                     if W.lauf:
                         W.lauf.stopp()
                     return self._sende(200, dict(ok=True))
+                if a == "herstellstopp":
+                    if W.auftrag:
+                        W.auftrag.stopp()
+                    return self._sende(200, dict(ok=True))
+                if a == "herstellen":
+                    d = json.loads(daten)
+                    with W.auftragschloss:
+                        return self._sende(200, W.stelle_her(p, d["art"], d.get("wahl") or {}))
                 if a == "kosten":                               # vermisst das Teil, das dauert beim ersten Mal ein paar Sekunden
                     return self._sende(200, W.kosten(json.loads(daten), p)[0])
                 with W.schloss:
@@ -866,6 +960,8 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200, datei=None):
     def aufraeumen():
         if s.werkstatt.lauf:
             s.werkstatt.lauf.stopp()
+        if s.werkstatt.auftrag:
+            s.werkstatt.auftrag.stopp()
         merk.unlink(missing_ok=True)
     wv = fenster.bibliothek() if zeigen else None
     if wv:
@@ -891,7 +987,7 @@ def starte(port=0, zeigen=True, ordner=None, ruhe=200, datei=None):
         while True:
             time.sleep(5)
             l = s.werkstatt.lauf
-            if l and not l.ende:
+            if (l and not l.ende) or (s.werkstatt.auftrag and not s.werkstatt.auftrag.ende):
                 s.zuletzt[0] = time.time()
             if ruhe and time.time() - s.zuletzt[0] > ruhe:
                 s.shutdown()
