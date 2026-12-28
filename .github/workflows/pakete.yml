@@ -38,7 +38,7 @@ jobs:
           {"os": "ubuntu-22.04", "name": "Myzel-Linux-x64", "datei": "Myzel-Linux-x64.zip", "start": "Myzel/Myzel"}
           ]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 85
     defaults:
       run:
         shell: ${{ matrix.shell || 'bash' }}
@@ -82,7 +82,7 @@ jobs:
         timeout-minutes: 8
         run: python paket/fensterprobe.py "$RUNNER_TEMP/Aus gepackt/${{ matrix.start }}" "$RUNNER_TEMP/Aus gepackt" "$RUNNER_TEMP/fenster"
       - name: Alle Tests auf diesem System
-        timeout-minutes: 20
+        timeout-minutes: 35                                       # im Intel-Modus auf dem Apple-Rechner reichen 20 nicht
         run: |
           pip install pytest                                    # erst nach dem Bauen, sonst landet es im Paket
           python -m pytest -q --durations=5 tests
