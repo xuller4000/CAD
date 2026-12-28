@@ -262,8 +262,10 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         def runde(k, n):
             anfang[:] = k, n
             zaehler.clear()
-        weg = partial(lastweg.leichteste, runde=runde) if leicht else lastweg.suche
-        B, z, kg = weg(norm, (0.6 if Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum") else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
+        frei = Aufgabe(norm, 6.0).verfahren.zwang not in ("zug", "rundum")
+        # Frei formbar gewinnt meist ein leichter Anfang: Von viel Material aus bleibt die Suche in dicken, kurzen Formen hängen
+        weg = partial(lastweg.leichteste, runde=runde, anfaenge=(1.0, 0.6, 0.3) if frei else (1.0, 0.6, 1.6)) if leicht else lastweg.suche
+        B, z, kg = weg(norm, (0.6 if frei else 1.8) * grob["masse"], 0.975 * zul, STUFEN[stufe]["zellen"], h_form=voll["h_form"], melde=melde, merken=merken)
         if ziel and kg > 0.97 * ziel:                           # knapp: vielleicht trägt ein anderer Anfang mit weniger
             melde(f"Zielgewicht {ziel:.3f} kg, der erste Weg braucht {kg:.3f} kg: weitere Anfänge")
             try:

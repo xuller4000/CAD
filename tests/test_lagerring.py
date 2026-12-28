@@ -95,3 +95,63 @@ def test_bohrungen_im_feinguss(tmp_path):
     assert V.bohrung(3, 5) is None and V.bohrung(20, 40) == pytest.approx(20 - zugabe)
     S = aufgabe(tmp_path, "sandguss").verfahren
     assert S.bohrung(5, 20) is None and S.bohrung(20, 40)
+
+
+def test_flanken_stehen_senkrecht_auf_der_bohrung(tmp_path):
+    """Glätten lässt den Werkstoff neben den Fenstern flach auslaufen. Nach dem Ausdrehen bliebe eine Schneide."""
+    A = aufgabe(tmp_path)
+    a = A.anschluesse[0]
+    h, n = 0.5, (120, 120, 100)
+    X = nd.Gitter(a.p - np.array(n) * h / 2, h, n)
+    g = np.array(a.material(X), np.float32)
+    P = X.punkte(np.ones(n, bool))
+    s, t, z = a.koord(P)
+    r, w = np.hypot(s, t).reshape(n), np.arctan2(t, s).reshape(n)
+    keil = np.maximum(np.maximum(r - a.R - 0.8, np.abs(z.reshape(n)) - a.L / 2 + 1), a.R - 2 - r).astype(np.float32)      # eine Haut über allen Fenstern
+    neu = umlage.flanken(A, kern.abstand(np.minimum(g, keil), h), X.o, h)
+    schale = lambda f, lo, hi: float(((f < 0) & (r > lo) & (r < hi)).sum())  # noqa: E731
+    assert schale(np.minimum(g, keil), a.R, a.R + 0.7) > 1.3 * schale(g, a.R, a.R + 0.7)
+    assert schale(neu, a.R, a.R + 0.7) < 1.03 * schale(g, a.R, a.R + 0.7)      # die Haut ist weg
+    dicht = (g < -0.7) & (r > a.R)
+    assert (neu[dicht] < 0).all() and np.isfinite(w).all()      # der Ring selbst bleibt
+    andere = aufgabe(tmp_path, "sandguss")
+    assert umlage.flanken(andere, g, X.o, h) is g               # ohne Fenster passiert nichts
+
+
+def test_schneide_laesst_sich_trotzdem_vernetzen(monkeypatch):
+    """Scheitert das Netz an einer Kante, wird sie im Rechennetz gebrochen, statt dass der Nachweis nach einer Stunde Rechnung ausfällt."""
+    from types import SimpleNamespace
+
+    from myzel import nachweis
+    h, n = 0.5, (60, 60, 60)
+    P = (np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1) - 29.5) * h
+    keil = kern.abstand(np.maximum.reduce([np.abs(P[..., 0]) - 10, np.abs(P[..., 1]) - 10, 0.98 * np.abs(P[..., 2]) - 0.2 * (P[..., 0] + 10)]).astype(np.float32), h)
+    versucht, echt = [], nachweis._volumennetz
+
+    def zaehle(m, h, auf, **kw):
+        versucht.append(kw["stumpf"])
+        if not kw["stumpf"]:
+            raise RuntimeError("Oberflächennetz durchdringt sich")
+        return echt(m, h, auf, **kw)
+    monkeypatch.setattr(nachweis, "_volumennetz", zaehle)
+    X, E, _, vol, _ = nachweis.volumennetz((keil, np.full(3, -29.5 * h), h), 3.0, SimpleNamespace(anschluesse=[]), melde=lambda s: None)
+    assert versucht[-1] == 0.4 and len(versucht) == 5
+    assert vol.sum() == pytest.approx(float(np.clip(0.5 - keil / h, 0, 1).sum()) * h**3, rel=0.05)
+
+
+@pytest.mark.parametrize("verfahren", ["feinguss", "lpbf"])
+def test_uebergaenge_nur_im_guss(tmp_path, verfahren):
+    A = aufgabe(tmp_path, verfahren)
+    h, n = 0.8, (90, 60, 50)
+    P = (np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1) - (np.array(n) - 1) / 2) * h + [10, 0, 0]
+    stab = np.maximum(np.hypot(P[..., 1], P[..., 2]) - 2, np.abs(P[..., 0] - 10) - 25)
+    g = kern.abstand(np.minimum(stab, np.linalg.norm(P - [22, 0, 0], axis=-1) - 9).astype(np.float32), h)
+    weit = np.full(n, -50, np.float32)
+    o = np.array([10, 0, 0]) - (np.array(n) - 1) / 2 * h
+    neu = umlage.uebergaenge(A, (g, weit, weit, o, h))
+    if verfahren == "lpbf":
+        assert np.abs(neu - g)[np.abs(g) < 1].max() < 0.1
+        return
+    sprung = lambda f: (lambda _, r, soll: float((2 * soll / r).max()))(*F.dickensprung(f, h, 5.0))  # noqa: E731
+    assert sprung(g) > 2.5 and sprung(neu) < 2.1
+    assert (neu[(g < -0.3)] < 0).all()                          # es kommt nur etwas dazu

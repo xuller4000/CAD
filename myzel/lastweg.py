@@ -63,8 +63,10 @@ def auslaeufe(norm, h, melde=print):
     Path(norm).write_text(json.dumps(d), encoding="utf-8")
 
 
-def oberflaeche(auf, xf, h, wand, kehle, melde=print):
-    """Glatte Fläche aus dem Dichtefeld in Endauflösung. Rückgabe (g, loch, bau, o, h) wie endform()."""
+def oberflaeche(auf, xf, h, wand, kehle, melde=print, fein=None):
+    """Glatte Fläche aus dem Dichtefeld in Endauflösung. Rückgabe (g, loch, bau, o, h) wie endform().
+    fein: (Aufgabe, Statik) auf einem feineren Gitter für die Frage, ob die Form noch zusammenhält. Auf dem groben Gitter der Suche berühren
+    sich gerissene Enden noch, und die Form gilt als heil."""
     o = auf.g0 + auf.h / 2
     n = tuple(int(np.ceil((k - 1) * auf.h / h)) for k in auf.n)
     X = nd.Gitter(o, h, n)
@@ -82,33 +84,35 @@ def oberflaeche(auf, xf, h, wand, kehle, melde=print):
     def rein(g):
         return kern.abstand(np.minimum(np.maximum(g, bau), fest).astype(np.float32), h)
 
-    def c(g):
-        return nachgiebigkeit(auf, umfuellen(g, (o, h), (o, auf.n, auf.h)), st)
-    roh = rein(g)
-    alt = c(roh)
+    A, sf = fein or (auf, st)
+
+    def c(g, A=A, st=sf):
+        return nachgiebigkeit(A, umfuellen(g, (o, h), (A.g0 + A.h / 2, A.n, A.h)), st)
     fertig = lambda v: kern.abstand(umlage._groesstes(auf.verfahren.formen(v, h, bau, fest)), h)  # noqa: E731
-    # Bleibt das Feld grau, sind manche Wege nur ein Hauch, und die Mindestwand findet dort nichts zum Aufdicken. Hält auch die ungeglättete Form
-    # nicht zusammen, kommt vorher ringsum etwas dazu. Das Dimensionieren nimmt es wieder ab
+    roh = rein(g)
+    alt = c(roh, auf, st)
+    # Bleibt das Feld grau, sind manche Wege nur ein Hauch, und die Mindestwand findet dort nichts zum Aufdicken. Hält die Form danach nicht so
+    # gut zusammen wie das Feld, kommt vorher ringsum etwas dazu. Ein paar Gramm zu viel nimmt das Dimensionieren wieder ab, einen gerissenen
+    # Weg kann es nur dick und krumm ersetzen
+    beste = None
     for zugabe in (0.0, 0.3, 0.6, 0.9):
-        g = rein(haut.schliessen(rein(wandstark(rein(roh - zugabe) if zugabe else roh, h, wand, stab)), h, kehle))
-        heil = None
-        for staerke in (1.0, 0.3, 0.0):
-            v = fertig(rein(haut.schliessen(wandstark(rein(haut.straken(g, o, h, staerke, melde=melde)), h, wand, stab), h, kehle)) if staerke else g)
-            neu = c(v)
-            if 0 < neu < 1.25 * alt:
-                break
-            melde(f"Glätten mit Stärke {staerke:g} trennt einen Lastpfad, Nachgiebigkeit {neu:.0f} statt {alt:.0f}")
-            if heil is None and staerke:
-                heil = c(fertig(g))
-                if not 0 < heil < 3 * alt:
-                    neu = 0.0
-                    break
-        if 0 < neu < 3 * alt:
+        g = fertig(rein(haut.schliessen(rein(wandstark(rein(roh - zugabe) if zugabe else roh, h, wand, stab)), h, kehle)))
+        neu = c(g)
+        if neu > 0 and (beste is None or neu < beste[0]):
+            beste = neu, g
+        if 0 < neu < 1.25 * alt:
             break
-        melde("Dünne Wege reißen beim Aufdicken" + (f", noch einmal mit {zugabe + 0.3:.1f} mm mehr" if zugabe < 0.9 else ""))
-    if not 0 < neu < 3 * alt:
+        melde(f"Dünne Wege reißen beim Aufdicken, Nachgiebigkeit {neu:.0f} statt {alt:.0f}" + (f", noch einmal mit {zugabe + 0.3:.1f} mm mehr" if zugabe < 0.9 else ""))
+    if beste is None or beste[0] > 3 * alt:
         raise RuntimeError("Aus dem Dichtefeld entsteht kein tragendes Teil")
-    return v, loch, bau, o, h
+    heil, g = beste
+    for staerke in (1.0, 0.3):
+        v = fertig(rein(haut.schliessen(wandstark(rein(haut.straken(g, o, h, staerke, melde=melde)), h, wand, stab), h, kehle)))
+        neu = c(v)
+        if 0 < neu < 1.25 * heil:
+            return v, loch, bau, o, h
+        melde(f"Glätten mit Stärke {staerke:g} trennt einen Lastpfad, Nachgiebigkeit {neu:.0f} statt {heil:.0f}")
+    return g, loch, bau, o, h
 
 
 def wandstark(g, h, wand, stab=1.5):
@@ -405,12 +409,12 @@ def forme(norm, A, xf, sigma, runden=30, h_form=0.92, melde=print, merken=None, 
     """Vom Dichtefeld zur dimensionierten Form. Rückgabe: (Aufgabe, (g, loch, bau, o, h), Masse bei voller Ausnutzung)."""
     M, V, h = merken or (lambda *a: None), A.verfahren, A.h
     wand, kehle = V.dicke(wand or max(WAND, 0.6 * h)), V.kehle(3.0)
-    z = oberflaeche(A, xf, h_form, wand, kehle, melde)
     B = Aufgabe(norm, max(0.75 * h, 1.2))
     haut.vorbereiten(B)
     o = B.g0 + B.h / 2
     st = Statik(B)
     st.nur_nachweis()
+    z = oberflaeche(A, xf, h_form, wand, kehle, melde, (B, st))
     z = umlage.anbinden(B, z, melde=melde, hals=wand / 1.5)
     f = stummel(B, umfuellen(z[0], (z[3], z[4]), (o, B.n, B.h)), st, sigma, melde)
     f, verl = dimensionieren(B, f, st, 0.95 * sigma, wand, kehle, runden, melde=melde, merken=lambda it, g, vm: M("wand", B, g), **kw)
