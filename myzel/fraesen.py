@@ -519,8 +519,7 @@ class Spannung:
         P = np.c_[P, self.tief(P, D, kugel)]
         offen = np.nonzero(nr[1:] == nr[:-1])[0]
         for _ in range(9):
-            m = (P[offen] + P[offen + 1]) / 2
-            z = self.tief(m[:, :2], D, kugel)
+            m, z = self._zwischen(P, offen, D, kugel)
             d = z - m[:, 2]
             lang = np.linalg.norm(P[offen + 1, :2] - P[offen, :2], axis=1)
             schlecht = ((d > 0.004) | (d < -0.012)) & (lang > 0.01)
@@ -532,6 +531,16 @@ class Spannung:
             k = i + np.arange(len(i))
             offen = np.unique(np.concatenate([k, k + 1]))
         return self._kanten(P, nr)
+
+    def _zwischen(self, P, i, D, kugel):
+        """Je Strecke die Stelle, an der die Kontur am weitesten hineinragt: Nur die Mitte anzusehen übersieht einen Grat daneben."""
+        s = np.array([0.5, 0.25, 0.75])
+        m = P[i] + s[:, None, None] * (P[i + 1] - P[i])
+        z = self.tief(m[..., :2].reshape(-1, 2), D, kugel).reshape(3, -1)
+        d = z - m[..., 2]
+        k = np.where(d.max(0) > 0.004, d.argmax(0), 0)
+        j = np.arange(len(i))
+        return m[k, j], z[k, j]
 
     def _kanten(self, P, nr, weit=0.02):
         """An einer senkrechten Wand erst in der Höhe des oberen Punkts hinüber, dann hinunter, sonst schneidet die Strecke die Kante an."""
@@ -581,8 +590,7 @@ class Spannung:
         P = np.vstack(bahnen)
         offen = np.nonzero(nr[1:] == nr[:-1])[0]
         for _ in range(9):
-            m = (P[offen] + P[offen + 1]) / 2
-            z = self.tief(m[:, :2], D, True)
+            m, z = self._zwischen(P, offen, D, True)
             lang = np.linalg.norm(P[offen + 1, :2] - P[offen, :2], axis=1)
             schlecht = (z > m[:, 2] + 0.006) & (lang > 0.01)
             if not schlecht.any():
@@ -1166,12 +1174,12 @@ def pruefe(s, text, werkzeug=None):
             c = g["P"][:, :2].mean(0) if g["w"]["art"] == "bohrer" else (g["P"][1:-1, :2].min(0) + g["P"][1:-1, :2].max(0)) / 2
             r = np.linalg.norm(g["P"][1:-1, :2] - c, axis=1).max() + g["w"]["D"] / 2 + 1.5 * s.h
             offen |= np.hypot(s.x[:, None] - c[0], s.y[None] - c[1]) <= r
-    H = s.H.copy()
-    i = np.nonzero((s.senkrecht(S - H) < -0.01) & ~offen)       # Senkrechte Wände können genau auf einem Rasterpunkt liegen: 5 µm zur Seite nachsehen, so genau ist auch das Programm nur
-    for k in range(8 if len(i[0]) else 0):
-        q = np.c_[s.x[i[0]], s.y[i[1]]] + 0.005 * np.array([np.cos(k * np.pi / 4), np.sin(k * np.pi / 4)])
-        H[i] = np.minimum(H[i], s.halde.fall(q, 1e-6, False))
-    d = s.senkrecht(S - H)
+    d = s.senkrecht(S - s.H)
+    i = np.nonzero((d < -0.01) & ~offen)                        # An steilen Wänden sagt die Höhe wenig: Wie weit ist es zur Seite bis ins Freie? Mehr ist nicht weggeschnitten
+    for weit in (0.1, 0.05, 0.03, 0.02, 0.01, 0.005) if len(i[0]) else ():
+        for k in np.arange(12) * np.pi / 6:
+            q = np.c_[s.x[i[0]], s.y[i[1]]] + weit * np.array([np.cos(k), np.sin(k)])
+            d[i] = np.where(s.halde.fall(q, 1e-6, False) <= S[i] + 1e-3, np.maximum(d[i], -weit), d[i])
     ziel = s.ziel & ~offen
     r = np.maximum(d[ziel], 0) if ziel.any() else np.zeros(1)
     return dict(eilgang=eil, verletzt=float(max(0.0, -d[~offen & (S < s.S0 - 1e-3)].min(initial=0.0))), rest=dict(mittel=float(r.mean()), p95=float(np.percentile(r, 95)), flaeche=float((r > 0.1).mean())), S=S)
