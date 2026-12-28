@@ -29,7 +29,7 @@ def angebot(verfahren):
     if verfahren in ("kokillenguss", "druckguss", "schmieden"):
         return dict(vor="form", form=teil, fraesen=["unten", "oben", "bauteil"], drucken=teil)
     if verfahren == "feinguss":
-        return dict(vor="form", form=teil, fraesen=teil, drucken=["modell", "bauteil"])
+        return dict(vor="form", form=teil, fraesen=["unten", "oben", "bauteil"], drucken=["modell", "bauteil"])
     return dict(vor="fraesen" if (verfahren or "").startswith("fraesen") else "drucken" if verfahren in ("lpbf", "sls", "fdm") else "fraesen", form=[], fraesen=teil, drucken=teil)
 
 
@@ -87,8 +87,8 @@ def _form(ordner, ziel, wahl, name, melde):
     _pack(ziel / "form_stl.zip", dateien)
     shutil.rmtree(roh)
     teile = d.pop("teile")
-    d["teile"] = [{k: t[k] for k in ("art", "name", "farbe", "volumen")} for t in teile]
-    return dict(d, bild=dict(teile=teile, oben=d["oben"]))
+    d["teile"] = [{k: t[k] for k in ("art", "name", "farbe", "volumen", "ansicht") if k in t} for t in teile]
+    return dict(d, bild=dict(teile=[t for t in teile if "p" in t], oben=d["oben"], quer=d["quer"], ansichten=d["ansichten"]))
 
 
 def _formteil(ordner, wahl, teil, melde):
@@ -120,7 +120,7 @@ def _fraesen(ordner, ziel, wahl, name, melde):
     else:
         f, k = _formteil(ordner, wahl, teil, melde)
         k = modellplatte(f, teil) if teil.startswith("modell") else k
-        titel, gruppe, Rm = FORMSTOFF.get(wahl.get("stoff"), FORMSTOFF["kunststoff" if teil.startswith("modell") else "stahl"])
+        titel, gruppe, Rm = FORMSTOFF.get(wahl.get("stoff"), FORMSTOFF["kunststoff" if teil.startswith("modell") else "alu" if f.art == "feinguss" else "stahl"])
         T = fraesen.Haelfte(k, 1 if teil in ("unten", "modell_oben") else -1, dict(gruppe=gruppe, Rm=Rm), wahl, melde)
         S, modell = T.aufspannungen(), T.k
         maschine = [lambda V: V - (0, 0, T.lo[2])]

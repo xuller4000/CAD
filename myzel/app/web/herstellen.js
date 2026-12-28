@@ -5,6 +5,7 @@ import { el, herunter, kopf, mit, teil, zahl, zeile } from './teile.js';
 
 const NAME = { form: 'Form', fraesen: 'Fräsen', drucken: 'Drucken' };
 const TEILE = { bauteil: 'Das Teil', unten: 'Unterteil der Form', oben: 'Oberteil der Form', modell_unten: 'Modellplatte unten', modell_oben: 'Modellplatte oben', modell: 'Wachstraube', kern: 'Kerne' };
+const WACHS = { unten: 'Wachswerkzeug unten', oben: 'Wachswerkzeug oben' };
 const STEUERUNG = [['iso', 'Fanuc, Haas, LinuxCNC'], ['siemens', 'Siemens Sinumerik'], ['heidenhain', 'Heidenhain Klartext'], ['grbl', 'GRBL, Estlcam']];
 const FILAMENT = [['pla', 'PLA'], ['petg', 'PETG'], ['asa', 'ASA'], ['abs', 'ABS'], ['pc', 'PC'], ['pa', 'PA (Nylon)'], ['pp', 'PP']];
 const BETT = [['180', '180 x 180 mm', [180, 180, 180]], ['220', '220 x 220 mm', [220, 220, 250]], ['250', '250 x 210 mm', [250, 210, 210]], ['256', '256 x 256 mm', [256, 256, 256]], ['300', '300 x 300 mm', [300, 300, 300]], ['350', '350 x 350 mm', [350, 350, 350]], ['420', '420 x 420 mm', [420, 420, 480]]];
@@ -14,7 +15,7 @@ const zeit = m => m >= 60 ? `${Math.floor(m / 60)} h ${String(Math.floor(m % 60)
 export class Herstellen {
   // u: S, A (Ansicht holen), hol, melde, feld, klapp, wahlfeld, auswahl, schalter, geaendert, bald, szene, tipp, sicher, sichern, speichern, verweis, zeichen, schritte
   constructor(u) { this.u = u; this.leere(); }
-  leere() { this.d = this.art = this.fehler = this.bild = null; this.nr = (this.nr || 0) + 1; this.weg = new Set(); this.auseinander = 0; this.spannung = 0; this.gang = null; this.schicht = 1; this.gezeigt = null; this.gross = null; clearTimeout(this.uhr); this.uhr = 0; }
+  leere() { this.d = this.art = this.fehler = this.bild = null; this.nr = (this.nr || 0) + 1; this.weg = new Set(); this.auseinander = .8; this.ansicht = null; this.spannung = 0; this.gang = null; this.schicht = 1; this.gezeigt = null; this.gross = null; clearTimeout(this.uhr); this.uhr = 0; }
   get S() { return this.u.S; }
   get wahl() { const h = this.S.P.herstellung ??= {}; return h[this.art] ??= {}; }
   get fertig() { return this.d?.fertig[this.art]; }
@@ -31,7 +32,7 @@ export class Herstellen {
   // Das Bild zum fertigen Auftrag, einmal je Stand
   async lade() {
     const f = this.fertig, k = f && `${this.art} ${f.stand}`; if (k == this.gezeigt) return; this.gezeigt = k; this.bild = null; this.zurueck(); if (!f) return this.male(); const nr = this.nr;
-    try { const b = await this.u.hol(`herstellungsbild?art=${this.art}`); if (nr != this.nr || k != this.gezeigt) return; this.bild = b; this.weg = new Set(this.art == 'form' ? ['modell_unten', 'modell_oben'] : []); this.spannung = 0; this.gang = null; this.schicht = 1; this.male(true); if (this.S.schritt == 'herstellung') this.u.bald(); }
+    try { const b = await this.u.hol(`herstellungsbild?art=${this.art}`); if (nr != this.nr || k != this.gezeigt) return; this.bild = b; this.weg = new Set(this.art == 'form' ? ['modell_unten', 'modell_oben'] : []); if (!b.ansichten?.some(a => a[0] == this.ansicht)) this.ansicht = b.ansichten?.[0]?.[0] || null; this.spannung = 0; this.gang = null; this.schicht = 1; this.male(true); if (this.S.schritt == 'herstellung') this.u.bald(); }
     catch (e) { this.gezeigt = null; this.u.melde(e.message); }
   }
   get zeigt() { return this.S.schritt == 'herstellung' && !!this.bild; }
@@ -40,19 +41,32 @@ export class Herstellen {
   male(neu) {
     const A = this.u.A(); for (const k of [...A.teile.keys()]) if (k.startsWith('h_')) A.setze(k, null); const b = this.bild; this.V = []; if (!b) return this.u.szene();
     const netz = (n, d, wie) => { this.V.push(A.netz(n, d, wie).P); };
-    if (this.art == 'form') { this.lage = b.teile.map(t => ({ t, ...kantig(zerlege(t.p, Float32Array), zerlege(t.i, Uint32Array)) })); this.stelle(); }
+    if (this.art == 'form') { this.lage = b.teile.filter(t => !t.ansicht || t.ansicht == this.ansicht).map(t => ({ t, ...kantig(zerlege(t.p, Float32Array), zerlege(t.i, Uint32Array)) })); this.stelle(); }
     if (this.art == 'fraesen') { b.spannungen.forEach((s, i) => netz(`h_feld${i}`, s.feld, { farbe: [.74, .77, .81] })); this.bahn(); }
     if (this.art == 'drucken') { { const k = kantig(zerlege(b.teil.p, Float32Array), zerlege(b.teil.i, Uint32Array)); A.setze('h_teil', { P: k.P, Q: k.Q, farbe: [.74, .77, .81], deckt: b.bahn ? .16 : 1 }); this.V.push(k.P); } if (b.bahn) { this.P = zerlege(b.bahn.p, Float32Array); this.K = zerlege(b.bahn.art, Uint8Array); this.lagen(); } }
     // Platz lassen, damit auch die offene Form im Bild bleibt
-    if (neu && this.art == 'form') { const a = this.auseinander; this.auseinander = .5; this.stelle(); this.einpassen(); this.auseinander = a; this.stelle(); } else if (neu) this.einpassen(); this.u.szene();
+    if (neu && this.art == 'form') { const a = this.auseinander; this.hinsehen(); this.auseinander = Math.max(a, .8); this.stelle(); this.einpassen(); this.auseinander = a; this.stelle(); } else if (neu) this.einpassen(); this.u.szene();
   }
   einpassen() { const n = this.V.reduce((s, P) => s + P.length, 0), Q = new Float32Array(n); let o = 0; for (const P of this.V) { Q.set(P, o); o += P.length; } if (n) this.u.A().einpassen(Q); this.fremd = n > 0; }
   // Beim Verlassen der Seite steht wieder das Teil in der Mitte
-  zurueck() { const A = this.u.A(); if (this.fremd && A.gebiete) A.einpassen(A.gebiete.V); this.fremd = false; }
-  // Formteile entlang der Ziehrichtung auseinanderrücken: oben hinauf, unten hinunter, das Gussteil bleibt
+  zurueck() { const A = this.u.A(); if (this.vorher) { A.R = this.vorher; this.vorher = null; } if (this.fremd && A.gebiete) A.einpassen(A.gebiete.V); this.fremd = false; }
+  // Form öffnen: erst heben die Hälften in Ziehrichtung ab, dann klappt das Oberteil nach hinten auf, so sieht man beide Gravuren. Das Gussteil bleibt
   stelle() {
-    const A = this.u.A(), o = this.bild.oben, w = this.auseinander * .55 * (this.gross ??= A.g), um = { oben: 1, unten: -1, modell_oben: .55, modell_unten: -.55 }; this.V = [];
-    for (const { t, P, Q: N } of this.lage) { if (this.weg.has(t.art)) { A.setze(`h_${t.art}`, null); continue; } const s = w * (um[t.art] || 0), p = P.map((x, i) => x + s * o[i % 3]); this.V.push(p); A.setze(`h_${t.art}`, { P: p, Q: N, farbe: farbe(t.farbe), deckt: (t.art == 'unten' || t.art == 'oben') && this.auseinander < .1 ? .3 : 1 }); }
+    const A = this.u.A(), o = this.bild.oben, y = this.bild.quer, g = this.gross ??= A.g, a = this.auseinander, heb = .26 * g * Math.min(a / .4, 1), w = Math.max(0, a - .4) / .6, schmal = { modell_oben: .55, modell_unten: -.55, schale_oben: 1.1, schale_unten: -1, unten: -.55 }; this.V = [];
+    const mal = (P, i, v) => P[i] * v[0] + P[i + 1] * v[1] + P[i + 2] * v[2];
+    for (const { t, P, Q: N } of this.lage) {
+      if (this.weg.has(t.art)) { A.setze(`h_${t.art}`, null); continue; } const p = new Float32Array(P.length); let n = N;
+      if (t.art == 'oben' && y) {
+        let r = -1e9, u = 1e9; for (let i = 0; i < P.length; i += 3) { r = Math.max(r, mal(P, i, y)); u = Math.min(u, mal(P, i, o)); } const c = Math.cos(1.95 * w), s = Math.sin(1.95 * w), hoch = heb * (1 - .75 * w); if (w) n = new Float32Array(N.length);
+        const dreh = (Q, Z, r, u, h) => { for (let i = 0; i < Q.length; i += 3) { const b = mal(Q, i, y) - r, z = mal(Q, i, o) - u, db = b * c + z * s - b, dz = z * c - b * s - z + h; for (let k = 0; k < 3; k++) Z[i + k] = Q[i + k] + db * y[k] + dz * o[k]; } }; dreh(P, p, r, u, hoch); if (w) dreh(N, n, 0, 0, 0);
+      } else { const s = heb * (t.art == 'oben' ? 1 : schmal[t.art] || 0) * (/schale|modell_/.test(t.art) ? Math.max(1, a / .4) : 1); for (let i = 0; i < P.length; i++) p[i] = P[i] + s * o[i % 3]; }
+      this.V.push(p); A.setze(`h_${t.art}`, { P: p, Q: n, farbe: farbe(t.farbe), deckt: /^(schale_)?(unten|oben)$/.test(t.art) && a < .1 ? .3 : 1 });
+    }
+  }
+  // Blick schräg von vorn oben auf die Form, gleich wie sie im Bauraum liegt
+  hinsehen() {
+    const A = this.u.A(), { oben: z, quer: y } = this.bild; if (!y) return; this.vorher ??= [...A.R]; const x = [y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]], c = Math.cos(.68), s = Math.sin(.68), e = Math.cos(.38), f = Math.sin(.38);
+    const vor = [0, 1, 2].map(i => -y[i] * e - x[i] * f), rechts = [0, 1, 2].map(i => x[i] * e - y[i] * f), d = [0, 1, 2].map(i => vor[i] * c + z[i] * s), hoch = [0, 1, 2].map(i => z[i] * c - vor[i] * s); A.halt(); A.R = [0, 1, 2].flatMap(i => [rechts[i], hoch[i], d[i]]);
   }
   bahn() {
     const A = this.u.A(), s = this.bild.spannungen[this.spannung]; this.bild.spannungen.forEach((_, i) => A.zeige(`h_feld${i}`, true)); if (!s || this.gang == null) return A.setze('h_bahn', null);
@@ -86,16 +100,18 @@ export class Herstellen {
   druckweg() { return this.wahl.weg || (this.teil() == 'bauteil' && ['lpbf', 'sls'].includes(this.d.verfahren) ? this.d.verfahren : ['kern', 'unten', 'oben'].includes(this.teil()) ? 'sand' : 'fdm'); }
   async los() { await this.u.speichern(); await this.u.hol('herstellen', { art: this.art, wahl: this.bestellt() }); await this.frisch(); }
   neu() { this.u.geaendert(true); }
-  teilwahl() { const L = this.d.angebot[this.art]; return L.length > 1 && zeile('Was', this.u.auswahl(L.map(k => [k, TEILE[k]]), this.teil(), k => { this.wahl.teil = k; delete this.wahl.weg; this.neu(); }, 'Was hergestellt wird')); }
+  teilwahl() { const L = this.d.angebot[this.art]; return L.length > 1 && zeile('Was', this.u.auswahl(L.map(k => [k, this.d.verfahren == 'feinguss' && WACHS[k] || TEILE[k]]), this.teil(), k => { this.wahl.teil = k; delete this.wahl.weg; this.neu(); }, 'Was hergestellt wird')); }
   formWahl() {
     const w = this.wahl, { feld, schalter } = this.u, d = this.d.fertig.form;
     return [el('div.gruppe', null, zeile(mit('Schwindmaß', 'Um so viel wird die Form größer als das Teil. Leer gilt der Richtwert zum Werkstoff.'), feld(w, 'schwindmass', '%', { neu: true, min: 0, max: 5, leer: d && w.schwindmass == null ? zahl(d.schwindmass, 2) : 'Richtwert', name: 'Schwindmaß' })),
       zeile(mit('Zugabe an Bohrungen', 'Material zum Fertigbearbeiten der Lager. Leer nach ISO 8062.'), feld(w, 'zugabe', 'mm', { neu: true, min: 0, max: 20, leer: d && w.zugabe == null ? zahl(d.zugabe, 1) : 'Richtwert', name: 'Bearbeitungszugabe' })),
-      this.d.verfahren != 'feinguss' && el('label.zeile', null, el('span', { style: 'flex:1' }, 'Andersherum einformen'), schalter(!!w.wenden, v => { v ? w.wenden = true : delete w.wenden; this.neu(); }, 'Andersherum einformen')))];
+      this.d.verfahren == 'feinguss' && [zeile(mit('Wachsschwindung', 'Das Wachswerkzeug wird um diesen Wert größer. Er steht im Datenblatt des Wachses.'), feld(w, 'wachs', '%', { neu: true, min: 0, max: 5, leer: 'eintragen', name: 'Wachsschwindung' })),
+        zeile(mit('Keramikschale', 'Dicke der Schale, üblich 5 bis 15 mm.'), feld(w, 'schale', 'mm', { neu: true, min: 3, max: 25, leer: '8', name: 'Dicke der Keramikschale' }))],
+      el('label.zeile', null, el('span', { style: 'flex:1' }, 'Andersherum einformen'), schalter(!!w.wenden, v => { v ? w.wenden = true : delete w.wenden; this.neu(); }, 'Andersherum einformen')))];
   }
   fraesenWahl() {
     const w = this.wahl, { auswahl, feld, schalter, klapp } = this.u, t = this.teil(), eigen = ['drehzahl', 'vorschub', 'fraeser', 'kugel'].some(k => w[k] != null);
-    return [el('div.gruppe', null, this.teilwahl(), t != 'bauteil' && zeile('Werkstoff', auswahl([['stahl', 'Warmarbeitsstahl'], ['alu', 'Aluminium'], ['kunststoff', 'Modellkunststoff']], w.stoff || (t.startsWith('modell') ? 'kunststoff' : 'stahl'), k => { w.stoff = k; this.neu(); }, 'Werkstoff der Form')),
+    return [el('div.gruppe', null, this.teilwahl(), t != 'bauteil' && zeile('Werkstoff', auswahl([['stahl', 'Warmarbeitsstahl'], ['alu', 'Aluminium'], ['kunststoff', 'Modellkunststoff']], w.stoff || (t.startsWith('modell') ? 'kunststoff' : this.d.verfahren == 'feinguss' ? 'alu' : 'stahl'), k => { w.stoff = k; this.neu(); }, 'Werkstoff der Form')),
       zeile('Steuerung', auswahl(STEUERUNG, w.ausgabe || 'iso', k => { w.ausgabe = k; this.neu(); }, 'Steuerung')),
       zeile(mit('Oberfläche', 'Rillentiefe beim Schlichten: grob 35 µm, normal 20 µm, fein 6 µm. Feiner dauert länger.'), auswahl([['grob', 'Grob'], ['normal', 'Normal'], ['fein', 'Fein']], w.guete || 'normal', k => { w.guete = k; this.neu(); }, 'Oberfläche')),
       t == 'bauteil' && el('label.zeile', null, el('span', { style: 'flex:1' }, mit('Drehachse', 'Das Rohteil ist an beiden Enden gespannt und dreht um die X-Achse. So kommt der Fräser auch von der Seite an Hinterschnitte und Querbohrungen.')), schalter(w.rundum ?? this.d.verfahren == 'fraesen5', v => { w.rundum = v; this.neu(); }, 'Drehachse'))),
@@ -113,7 +129,9 @@ export class Herstellen {
   }
   formBild(f) {
     const { schalter } = this.u, r = el('input', { type: 'range', min: 0, max: 100, value: 100 * this.auseinander, 'aria-label': 'Form öffnen', oninput: e => { this.auseinander = e.target.value / 100; this.stelle(); }, onchange: () => this.u.szene() });
-    return [teil('Ansicht'), el('div.gruppe', null, zeile('Form öffnen', r), f.teile.map(t => el('label.zeile', null, el('i.punktfarbe', { style: `background:${t.farbe}` }), el('span', { style: 'flex:1' }, t.name), el('b', null, `${zahl(t.volumen / 1000, 0)} cm³`), schalter(!this.weg.has(t.art), v => { v ? this.weg.delete(t.art) : this.weg.add(t.art); this.stelle(); this.u.szene(); }, t.name))))];
+    const A = f.ansichten || [];
+    return [teil('Ansicht'), A.length > 1 && this.u.wahlfeld(A, this.ansicht, k => { this.u.tipp(); this.ansicht = k; this.male(true); this.u.bald(); }, 'Ansicht'),
+      el('div.gruppe', null, zeile('Form öffnen', r), f.teile.filter(t => t.farbe && (!t.ansicht || t.ansicht == this.ansicht)).map(t => el('label.zeile', null, el('i.punktfarbe', { style: `background:${t.farbe}` }), el('span', { style: 'flex:1' }, t.name), el('b', null, `${zahl(t.volumen / 1000, 0)} cm³`), schalter(!this.weg.has(t.art), v => { v ? this.weg.delete(t.art) : this.weg.add(t.art); this.stelle(); this.u.szene(); }, t.name))))];
   }
   fraesenBild(f) {
     const s = f.spannungen[this.spannung] || f.spannungen[0], i = f.spannungen.indexOf(s);

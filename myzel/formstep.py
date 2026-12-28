@@ -258,8 +258,8 @@ def schreibe(ordner, ziel, wahl=None, melde=lambda *_: None, f=None):
 
     from . import flaeche, gussform
     f = f or gussform.aus_ergebnis(ordner, wahl, melde)
-    if "unten" not in f.teile:
-        raise ValueError("Beim Feinguss gibt es keine Formhälften, nur die Wachstraube")
+    if f.art == "feinguss":
+        raise ValueError("Beim Feinguss gibt es die Form nur als STL")
     ziel = Path(ziel)
     namen = []
     for name, k in zip(("unten", "oben"), haelften(f, Path(ordner) / "bauteil.step", melde)):

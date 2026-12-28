@@ -69,7 +69,7 @@ def test_fehler_laesst_altes_stehen(ordner):
     z.mkdir(parents=True)
     (z / "auftrag.json").write_text("{}")
     with pytest.raises(ValueError, match="gibt es"):
-        herstellen.auftrag(o, z, "drucken", dict(teil="unten"))
+        herstellen.auftrag(o, z, "drucken", dict(teil="modell_unten"))
     assert [p.name for p in z.parent.iterdir()] == ["drucken"] and (z / "auftrag.json").read_text() == "{}"
 
 

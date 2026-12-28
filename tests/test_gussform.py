@@ -59,7 +59,46 @@ def test_speiser_erstarren_nach_dem_teil():
 
 def test_feinguss_und_falsches_verfahren():
     f = baue("feinguss", "stahlguss")[1]
-    assert "unten" not in f.teile and len(f.teile["modell"].decompose()) == 1      # die Traube hängt zusammen
+    assert len(f.teile["modell"].decompose()) == 1              # die Traube hängt zusammen
+    assert f.pruefe()["durchdringung"] < 1 and f.klemmt() < 0.4 and f.loesliche == 0
+    s = f.teile["schale"]                                       # überall gleich dick um die Traube, oben am Trichter offen
+    assert (s ^ f.teile["modell"]).volume() < 1 and 6.5 < 2 * s.volume() / s.surface_area() < 9.5
+    assert np.isclose(s.bounding_box()[5], f.teile["modell"].bounding_box()[5] - 0.5, atol=0.01)
+    assert np.isclose(f.teile["schale_unten"].volume() + f.teile["schale_oben"].volume(), s.volume(), rtol=1e-3)
+    g = baue("feinguss", "stahlguss", wachs=1.0)[1]             # die Wachsschwindung steckt nur im Werkzeug
+    assert np.isclose(g.teile["wachs"].volume() / g.teile["roh"].volume(), 1.01**3, rtol=1e-6) and np.isclose(g.roh.volume(), f.roh.volume(), rtol=1e-6)
+    assert g.pruefe()["durchdringung"] < 1
+
+
+def test_wachswerkzeug_mit_hinterschnitt():
+    """Ein Querholm unter dem Steg lässt sich nicht ausheben: Ein löslicher Kern füllt den Spalt, das Werkzeug öffnet trotzdem frei."""
+    P, b = lasche()
+    P = P + gussform.stab((40, 0, 24), (120, 0, 24), 4) + gussform.stab((40, 0, 5), (40, 0, 24), 4) + gussform.stab((120, 0, 5), (120, 0, 24), 4)
+    f = gussform.Form(gussform.koerper(*gussform.netz(P)), b, dict(STOFF["gjs"]), "feinguss", [0, 0, 1.0], {}).baue()
+    assert f.loesliche >= 1 and f.teile["loeslich"].volume() > 72 * 8 * 8 * 0.8
+    assert f.klemmt() < 0.4 and f.pruefe()["durchdringung"] < 1
+    assert (f.teile["loeslich"] ^ f.teile["wachs"]).volume() < 1
+
+
+@pytest.mark.parametrize("art", ["feinguss", "sandguss"])
+def test_nut_am_rand_bekommt_keinen_ring(art):
+    """Eine Bohrung, die am Rand offen ist, bekommt Zugabe nur auf ihrer Wand."""
+    P, b = lasche()
+    P = P - gussform.stab((80, 24, -50), (80, 24, 50), 16, n=128)      # Halbmond in der Flanke des Stegs
+    nut = SimpleNamespace(name="Nut", p=np.array([80.0, 24, 0]), a=np.array([0, 0, 1.0]), s=np.array([1.0, 0, 0]), l=0.0, R=16.0, L=40.0, wand=8.0, kante=1.5, fase=0.0)
+    P = gussform.koerper(*gussform.netz(P))
+    anteil, _, z0, z1 = gussform.umfang(P, nut)
+    assert 0.2 < anteil < 0.4 and -10 < z0 < -7 and 7 < z1 < 10
+    assert gussform.umfang(P, b[0])[0] == 1.0
+    f = gussform.Form(P, [*b, nut], dict(STOFF["gjs"]), art, [0, 0, 1.0], {}).baue()
+    q = f.fertig.bounding_box()
+    r = f.roh.bounding_box()
+    # Am Ende der Wand steht die Zugabe bis 24 - 10 x 13,2 / 16 = 15,8 mm, dahinter ist nichts
+    offen = gussform.quader((-1e3, 16.0, -1e3), (1e3, 1e3, 1e3)) ^ gussform.stab((80, 24, -60), (80, 24, 60), 19, n=128)
+    innen = f.roh.transform(np.c_[np.linalg.inv(f.T[:, :3]), -np.linalg.inv(f.T[:, :3]) @ f.T[:, 3]])      # zurück in die Achsen des Teils
+    assert (innen ^ offen).volume() < 5, "hier war kein Teil, also gehört auch keine Zugabe hin"
+    assert (innen ^ gussform.stab((80, 24, -8), (80, 24, 8), 15.9, n=128)).volume() > 100      # auf der Wand steht sie
+    assert abs(r[4] - q[4]) < 6 and "Nut" not in [a.name for a in f.offen + f.voll]
     with pytest.raises(ValueError, match="Gießverfahren"):
         P, b = lasche()
         import json

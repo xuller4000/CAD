@@ -16,11 +16,14 @@ Quellen (je Zahl steht der Buchstabe dabei):
   [W] Lexikoneinträge Schwinden (Metallguss) und Metal casting: Schwindmaße Stahlguss, Temperguss, Aluminium, Volumendefizit Kupfer und Magnesium
   [G] steelinvestmentcasting.com, Glossary: Wachsmodell bis Gussteil, Aluminium 1,3 %, Stahl 2,1 %
   [U] Lehrbuch der Umformtechnik Bd. 2: Gratdicke 0,015 √A nach Brjuchanow und Rebelski, Gratbahnverhältnis 1,5 bis 13; Schwindmaß im Gesenk 1,2 bis 1,5 % für Stahl aus Gesenkunterlagen
+  [X] Wikipedia, Investment casting: Keramikschale 5 bis 15 mm dick; US-Patent 5605943 und Machine Design, Net-shape metal parts: lösliche
+      Wachskerne für Hinterschnitte, Wachswerkzeuge üblicherweise aus Aluminium
   [P] Druckguss: Anschnitt = Volumen / (Geschwindigkeit x Füllzeit), 20 bis 60 m/s, Füllzeit nach Wanddicke (Upmold, Die Casting Technology), Überläufe 5 bis 15 %
 Ohne Buchstaben ist es eine Annahme. Alles, was der Gießer anders haben will, lässt sich überschreiben."""
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import manifold3d as mf
 import numpy as np
@@ -41,8 +44,10 @@ DICHTE = dict(alguss=2.5e-6, al=2.5e-6, mg=1.6e-6)                              
 TEMPO = dict(alguss=250.0, al=250.0, mg=250.0)                                         # höchstens im Anschnitt, mm/s [M], sonst 500 [M]
 VERHAELTNIS = dict(gjs=(1.4, 1.2, 1.0), gjl=(1.4, 1.2, 1.0), alguss=(1.0, 2.0, 2.0), al=(1.0, 2.0, 2.0), mg=(1.0, 2.0, 2.0))      # Einguss : Lauf : Anschnitt [D], Leichtmetall nach Penn State, Casting Design Rules
 NUTZ = 0.14                                                                            # so viel vom Zylinderspeiser fließt nach [M] Bild 3
+SCHALE = 8.0                                                                           # Keramikschale in mm, üblich 5 bis 15 [X]
 G = 9810.0
-FARBEN = dict(roh="#9aa3ad", speiser="#c56a2d", anguss="#c99a2e", kern="#7d6bb0", unten="#b79d78", oben="#cbb794", modell_unten="#6f8fb5", modell_oben="#8aa6c8", ueberlauf="#a8763c", grat="#c99a2e")
+FARBEN = dict(roh="#9aa3ad", speiser="#c56a2d", anguss="#c99a2e", kern="#7d6bb0", unten="#b79d78", oben="#cbb794", modell_unten="#6f8fb5", modell_oben="#8aa6c8", ueberlauf="#a8763c", grat="#c99a2e",
+              loeslich="#5f9e8f", kanal="#c99a2e", wachs="#d9cfa6", schale_unten="#b7aea4", schale_oben="#cdc5bb")
 
 
 def zugabe(verfahren, gruppe, mass):
@@ -161,6 +166,58 @@ class Flaeche:
 
 # --- Rohteil -------------------------------------------------------------------------------------------------------------------------
 
+def _kontur(a, r, w):
+    """Punkte der Bohrung oder des Langlochs mit Radius r unter den Winkeln w, in der Ebene von _rahmen(a.a)."""
+    q = r * np.c_[np.cos(w), np.sin(w)]
+    if a.l:
+        s = (_rahmen(a.a).T @ a.s)[:2] * a.l
+        q = q + np.where(q @ s >= 0, 1.0, -1.0)[:, None] * s
+    return q
+
+
+def _drin(polygone, q):
+    """Welche Punkte in den Polygonen liegen, Löcher zählen nicht."""
+    m = np.zeros(len(q), bool)
+    for c in polygone:
+        d = np.roll(c, -1, 0)
+        for (x0, y0), (x1, y1) in zip(c, d):
+            k = (y0 > q[:, 1]) != (y1 > q[:, 1])
+            m ^= k & (q[:, 0] < (x1 - x0) * (q[:, 1] - y0) / ((y1 - y0) or 1e-30) + x0)
+    return m
+
+
+def umfang(P, a, n=360):
+    """Wo eine Bohrung wirklich Wand hat: (Anteil des Umfangs, Winkel mit Wand, von z, bis z). Eine Nut am Rand ist nur zum Teil umschlossen."""
+    T = np.c_[_rahmen(a.a), a.p]
+    R = T[:, :3]
+    lokal = P.transform(np.c_[R.T, -R.T @ a.p])
+    w = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    q = _kontur(a, a.R + 0.5, w)
+    z = np.linspace(-0.49, 0.49, 25) * a.L
+    m = np.array([_drin(lokal.slice(float(v)).to_polygons(), q) for v in z])
+    winkel, je = m.any(0), m.mean(1)
+    if not winkel.any():
+        return 0.0, winkel, 0.0, 0.0
+    hat = z[je > 0.5 * je.max()]
+    return float(winkel.mean()), winkel, float(hat[0]), float(hat[-1])
+
+
+def _abschnitte(a, winkel, innen, aussen):
+    """Ringstücke zwischen zwei Radien, nur dort, wo die Bohrung Wand hat."""
+    n = len(winkel)
+    w = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    start = [i for i in range(n) if winkel[i] and not winkel[i - 1]]
+    aus = []
+    for i in start:
+        k = 1
+        while winkel[(i + k) % n]:
+            k += 1
+        if k > 2:
+            j = np.arange(i, i + k) % n
+            aus.append(np.r_[_kontur(a, aussen, w[j]), _kontur(a, innen, w[j])[::-1]])
+    return aus
+
+
 def _bohrung(a, r, l0, l1, plan=None):
     """Bohrung oder Langloch als Vollkörper, Radius r, von l0 bis l1 längs der Achse."""
     if not a.l:
@@ -172,21 +229,35 @@ def _bohrung(a, r, l0, l1, plan=None):
 
 def rohteil(P, bohrungen, zug, ab, plan=None):
     """Zugabe an Bohrungen und Stirnflächen. Rückgabe: Rohteil, dazu die Bohrungen, die gegossen werden, und die voll bleiben."""
-    dazu, weg, offen, voll = [], [], [], []
+    dazu, weg, offen, voll, ganz = [], [], [], [], []
     for a in bohrungen:
         r = a.R - zug
-        ist_offen = 2 * r >= ab
-        (offen if ist_offen else voll).append(a)
-        dazu.append(_bohrung(a, a.R + 0.25, -a.L / 2, a.L / 2, plan))
-        rand = max(a.kante, a.fase) + 0.3
+        anteil, winkel, z0, z1 = umfang(P, a)
+        nut = anteil < 0.97                                     # am Rand offen: Zugabe nur auf der Wand, kein Kern, nichts zu bohren
+        if nut and not anteil:
+            continue
         T = np.c_[_rahmen(a.a), a.p]                            # KOS der Bohrung, z längs der Achse
         R = T[:, :3]
+        if nut:
+            ring = _abschnitte(a, winkel, max(r, 0.5), a.R + 0.25)
+            for c in ring:
+                dazu.append(mf.CrossSection([c]).extrude(z1 - z0).translate((0, 0, z0)).transform(T))
+                if plan is not None:
+                    plan.append(("prisma", np.c_[c, np.full(len(c), z0)] @ R.T + a.p, (z1 - z0) * a.a))
+        else:
+            ring, z0, z1 = [], -a.L / 2, a.L / 2
+            ganz.append(a)
+            (offen if 2 * r >= ab else voll).append(a)
+            dazu.append(_bohrung(a, a.R + 0.25, z0, z1, plan))
+        rand = max(a.kante, a.fase) + 0.3
         lokal = P.transform(np.c_[R.T, -R.T @ a.p])
         kreis = mf.CrossSection.circle(a.R + a.l + 1.3 * a.wand + a.kante + 1.0, 128)
         for s in (1, -1):                                       # Stirnfläche: Querschnitt dicht darunter bis zur Zugabe hinausziehen
-            z = s * (a.L / 2 - rand)
+            z = z1 - rand if s > 0 else z0 + rand
             q = lokal.slice(z) ^ kreis
-            q = q + mf.CrossSection.circle(a.R + 0.3, 128) if not a.l else q
+            q = q + mf.CrossSection.circle(a.R + 0.3, 128) if not a.l and not nut else q
+            for c in ring:
+                q = q + mf.CrossSection([c])
             hoch = rand + zug
             dazu.append(q.extrude(hoch).translate((0, 0, z if s > 0 else z - hoch)).transform(T))
             if plan is not None:
@@ -194,10 +265,10 @@ def rohteil(P, bohrungen, zug, ab, plan=None):
                     w = np.roll(v, -1, 0)
                     if (v[:, 0] * w[:, 1] - v[:, 1] * w[:, 0]).sum() > 0:
                         plan.append(("prisma", np.c_[v, np.full(len(v), z)] @ R.T + a.p, s * hoch * a.a))
-        if ist_offen:
+        if not nut and 2 * r >= ab:
             weg.append(_bohrung(a, r, -a.L / 2 - zug - 1, a.L / 2 + zug + 1))
     roh = summe([P] + dazu)
-    fuellung = summe([roh] + [_bohrung(a, a.R + 0.25, -a.L / 2 - zug, a.L / 2 + zug) for a in bohrungen])
+    fuellung = summe([roh] + [_bohrung(a, a.R + 0.25, -a.L / 2 - zug, a.L / 2 + zug) for a in ganz])
     return (fuellung - summe(weg) if weg else fuellung), fuellung, offen, voll
 
 
@@ -235,13 +306,12 @@ class Form:
         z, self.grad = zugabe(verfahren, self.gruppe, self.mass)
         self.zug_mm = float(self.wahl.get("zugabe", z))
         self.schwind = float(self.wahl.get("schwindmass", schwindmass(verfahren, self.gruppe)))
-        self.eben_nur = verfahren == "feinguss"
         v = fertigung.VERFAHREN[verfahren]
         ab = dict(feinguss=5.0, schmieden=1e9).get(verfahren, v.get("oeffnung") or fertigung.KERN_AB)
         melde("Rohteil")
         plan = []
         roh, fuellung, self.offen, self.voll = rohteil(P, bohrungen, self.zug_mm, ab, plan)
-        self._ausrichten(roh, V, zug)
+        self._ausrichten(roh, V, zug, bohrungen)
         s = 1 + self.schwind / 100
         self.s, self.T = s, np.c_[self.R * s, -(self.R @ self.mitte) * s]      # Bauraum -> Form: drehen, um das Schwindmaß vergrößern
         self.roh, self.fuellung, self.fertig = (q.transform(self.T) for q in (roh, fuellung, P))
@@ -250,11 +320,14 @@ class Form:
         self.h = float(np.clip(self.mass * s / (330 if verfahren == "feinguss" else 250), 0.8, 2.5))
         self.g, self.o = feld(self.roh, self.h)
 
-    def _ausrichten(self, roh, V, zug):
+    def _ausrichten(self, roh, V, zug, bohrungen=()):
         """z = Auszugsrichtung, die dicken Stellen nach oben, x längs der längeren Seite."""
         if zug is None:
             c = V - V.mean(0)
             zug = np.linalg.svd(c[::max(1, len(c) // 20000)], full_matrices=False)[2][2]      # flachste Lage
+            nah = max((np.asarray(b.a, float) for b in bohrungen), key=lambda a: abs(a @ zug), default=None)
+            if nah is not None and abs(nah @ zug) > 0.96:       # fast parallel zu Bohrungen: genau danach, dann stehen deren Kerne in Ziehrichtung
+                zug = nah * np.sign(nah @ zug)
         z = np.asarray(zug, float) / np.linalg.norm(zug)
         if self.wahl.get("wenden"):
             z = -z
@@ -284,27 +357,26 @@ class Form:
             p, ach = self.hin(a.p), self.R @ a.a
             r, halb = (a.R - self.zug_mm) * self.s, (a.L / 2 + self.zug_mm) * self.s
             quer = abs(ach[2]) < 0.94
-            if quer and self.art != "feinguss":
-                ach = np.array([ach[0], ach[1], ach[2]])
+            q = SimpleNamespace(p=p, a=ach, s=self.R @ a.s, l=a.l * self.s)
             lang = float(np.clip(1.0 * r * 2, 15.0, 60.0))
             seiten = []
             for s in (1, -1):
-                q = stab(p + s * halb * ach, p + s * (halb + lang) * ach, r + 1.0)
-                frei = (q ^ self.roh).volume() < 0.002 * q.volume()
+                k = _bohrung(q, r + 1.0, *sorted((s * halb, s * (halb + lang))))
+                frei = (k ^ self.roh).volume() < 0.002 * k.volume()
                 seiten.append((s, frei))
             tragend = [s for s, f in seiten if f]
             if not tragend:
                 self.offen.remove(a)
                 self.voll.append(a)
-                self.roh = self.roh + stab(p - (halb - 0.01) * ach, p + (halb - 0.01) * ach, r + 0.05, n=128, plan=self.plan)
+                self.roh = self.roh + _bohrung(q, r + 0.05, -halb + 0.01, halb - 0.01, self.plan)
                 self._sag("Kern " + a.name, "kein Platz für Kernmarken", None, "Die Bohrung wird voll gegossen und danach gebohrt.")
                 continue
             lang *= 1.5 if len(tragend) == 1 else 1.0
             enden = [halb + (lang if s in tragend else 0) for s in (1, -1)]
-            self.kerne.append((a.name, stab(p - enden[1] * ach, p + enden[0] * ach, r, n=128, plan=self.plan)))
+            self.kerne.append((a.name, _bohrung(q, r, -enden[1], enden[0], self.plan)))
             for s in tragend:
-                self.marken.append(stab(p + s * (halb - 0.02) * ach, p + s * (halb + lang + 0.5) * ach, r + 0.3, n=128, plan=self.plan))
-            self.achsen.append((p, ach, r, enden, quer))
+                self.marken.append(_bohrung(q, r + 0.3, *sorted((s * (halb - 0.02), s * (halb + lang + 0.5))), self.plan))
+            self.achsen.append((p, ach, r + q.l, enden, quer))
 
     def _teilung(self):
         """Höhe der Teilung über (x, y): am Teil so, dass beide Hälften ausheben, an Kernen auf Höhe der Achse."""
@@ -342,6 +414,7 @@ class Form:
         self.naht = Flaeche(z, self.o, h)
         offen = fertigung.entformbar(voll, h, 2, 0.0, None, (self.naht.z - self.o[2]) / h)
         fehlt = ndimage.binary_opening((offen < -0.6 * h) & (voll > 0.6 * h))
+        self._ausgehoben = offen, voll, fehlt
         self.hinterschnitt = float(fehlt.sum()) / float((voll < 0).sum())
         self.sprung = float(np.ptp(self.naht.z[(voll < 0).any(2)])) if (voll < 0).any() else 0.0
         return self.naht
@@ -667,44 +740,148 @@ class Form:
         return summe(k)
 
     def _schale(self):
-        """Feinguss: Wachstraube mit Anschnitten an den Knoten und einem Lauf darüber. Die Form entsteht durch Tauchen, Hälften gibt es nicht."""
-        self.kerne, self.marken, self.achsen = [], [], []
-        self.melde("Knoten")
+        """Feinguss: Wachswerkzeug zum Spritzen des Modells, Wachstraube und die Keramikschale, die beim Tauchen um sie herum entsteht."""
+        self.melde("Kerne und Teilung")
+        self._kerne()
+        self._teilung()
+        self.g, self.o = feld(self.roh, self.h)                 # Bohrungen ohne Platz für einen Kern sind jetzt voll
+        self._traube()
+        self.melde("Keramikschale")
+        self._keramik()
+        self.melde("Wachswerkzeug")
+        self._wachswerkzeug()
+
+    def _ansatz(self, k, oben, dick, i0):
+        """Wo der Anschnitt eines Knotens sitzt: möglichst am Knoten, aber von oben frei, damit er nicht erst eine andere Strebe durchstößt."""
+        h, o, r = self.h, self.o, k["r"]
+        n = int(np.ceil(max(3.5 * r, 14.0) / h))
+        i, j = (int(round((k["p"][q] - o[q]) / h)) for q in (0, 1))
+        a, b = max(i - n, 0), max(j - n, 0)
+        d, z = dick[a:i + n + 1, b:j + n + 1], i0[a:i + n + 1, b:j + n + 1]
+        x, y = np.meshgrid(o[0] + h * (a + np.arange(d.shape[0])), o[1] + h * (b + np.arange(d.shape[1])), indexing="ij")
+        weg = np.sqrt((x - k["p"][0])**2 + (y - k["p"][1])**2 + (o[2] + h * z - k["p"][2])**2)
+        wert = np.where(d > 0.55 * r, weg / r + 4 * (1 - np.minimum(d / r, 1)), np.inf)
+        q = np.unravel_index(int(np.argmin(wert)), wert.shape)
+        return np.array([x[q], y[q], o[2] + h * z[q]]) if np.isfinite(wert[q]) else k["p"]
+
+    def _traube(self):
+        """Wachstraube mit Anschnitten an den Knoten und einem Lauf darüber, jeder Arm nur so dick, wie seine Anschnitte es brauchen."""
+        self.melde("Anschnitte")
         self.knoten = self._knoten()
         k = self.knoten[:12]
         if not k:
             raise ValueError("Keine Stelle gefunden, an der angeschnitten werden kann.")
+        g, h = self.g, self.h
+        tief = fertigung.tiefe(g, h)
+        n = g.shape[2]
+        innen = (g < 0)[:, :, ::-1]                             # von oben gesehen der erste zusammenhängende Abschnitt je Säule
+        erst = innen & (np.cumsum(np.diff(innen.astype(np.int8), axis=2, prepend=0) == 1, 2) == 1)
+        t = np.where(erst, tief[:, :, ::-1], 0)
+        dick, i0 = t.max(2), n - 1 - t.argmax(2)
         oben = float(self.roh.bounding_box()[5])
         d = [max(5.0, 4 * 1.2 * q["M"]) for q in k]             # Stab: M = d / 4, 1,2 mal Knoten [M]
-        D = max(16.0, 1.25 * max(d))
-        z = oben + max(22.0, 1.2 * D)
-        self.oben = z + 60 + D
-        stifte, offen, enden = [], [], []
         gewaehlt = []
         for q, r in zip(k, d):                                  # Knoten dicht nebeneinander teilen sich einen Anschnitt
-            if any(np.linalg.norm(q["p"][:2] - w["p"][:2]) < 0.6 * (r + e) for w, e in gewaehlt):
-                continue
-            gewaehlt.append((q, r))
-        for q, r in gewaehlt:
-            stifte.append(stab(q["p"], (*q["p"][:2], z), 0.42 * r, r / 2))
-            offen.append(np.array(q["p"][:2]))
-        self.speiser = [dict(p=q["p"], c=q["p"][:2], D=r, H=z - q["p"][2], d=r, z=float(q["p"][2]), M=q["M"], hals=0.0) for q, r in gewaehlt]
-        balken, drin, rest = [], [offen[0]], offen[1:]
+            p = self._ansatz(q, oben, dick, i0)
+            if not any(np.linalg.norm(p[:2] - w[:2]) < 0.6 * (r + e) for w, e, _ in gewaehlt):
+                gewaehlt.append((p, r, q))
+        orte, d = [p[:2] for p, _, _ in gewaehlt], [r for _, r, _ in gewaehlt]
+        D = max(12.0, 1.25 * max(d))
+        z = oben + max(22.0, 1.2 * D)
+        self.speiser = [dict(p=p, c=p[:2], D=r, H=z - p[2], d=r, z=float(p[2]), M=q["M"], hals=0.0) for p, r, q in gewaehlt]
+        sp = summe([stab(p, (*p[:2], z), 0.42 * r, r / 2) for p, r, _ in gewaehlt])
+        drin, rest, enden = [0], list(range(1, len(orte))), []
         while rest:                                             # kürzester Baum über alle Anschnitte
-            i, j = min(((i, j) for i in range(len(drin)) for j in range(len(rest))), key=lambda q: np.linalg.norm(drin[q[0]] - rest[q[1]]))
-            enden.append((drin[i], rest[j]))
-            drin.append(rest.pop(j))
-        for a, b in enden:
-            balken.append(stab((*a, z), (*b, z), D / 2))
-        balken += [mf.Manifold.sphere(D / 2, 48).translate((*p, z)) for p in offen]
-        c = np.mean(offen, axis=0)
-        m = min(((a + (b - a) * t) for a, b in (enden or [(offen[0], offen[0])]) for t in (0, 0.25, 0.5, 0.75, 1)), key=lambda p: np.linalg.norm(p - c))
-        trichter = summe([stab((*m, z), (*m, z + 50), 0.6 * D, 0.7 * D), stab((*m, z + 49), (*m, z + 49 + D), 0.7 * D, 1.5 * D)])
-        sp = summe(stifte)
-        an = summe(balken + [trichter])
+            i, j = min(((i, j) for i in drin for j in rest), key=lambda q: np.linalg.norm(orte[q[0]] - orte[q[1]]))
+            enden.append((i, j))
+            drin.append(j)
+            rest.remove(j)
+        c = np.mean(orte, axis=0)
+        ein, m = min((((i, j), orte[i] + (orte[j] - orte[i]) * s) for i, j in (enden or [(0, 0)]) for s in (0, 0.25, 0.5, 0.75, 1)), key=lambda q: np.linalg.norm(q[1] - c))
+
+        def seite(kante, start):                                # Anschnitte, die an diesem Ende hängen
+            da, neu = {start}, [start]
+            while neu:
+                a = neu.pop()
+                for e in enden:
+                    b = e[1] if e[0] == a else e[0] if e[1] == a else None
+                    if e != kante and b is not None and b not in da:
+                        da.add(b)
+                        neu.append(b)
+            return da
+        stark = {}
+        for e in enden:
+            s = [seite(e, i) for i in e]
+            hier = set.union(*s) if e == ein else next(q for q in s if not set(ein) <= q)      # vom Trichter weg
+            stark[e] = max(12.0, 1.25 * max(d[i] for i in hier))
+        balken = [stab((*orte[i], z), (*orte[j], z), w / 2) for (i, j), w in stark.items()]
+        balken += [mf.Manifold.sphere(max([w for e, w in stark.items() if i in e] or [D]) / 2, 48).translate((*p, z)) for i, p in enumerate(orte)]
+        self.oben = z + 49 + D
+        an = summe(balken + [mf.Manifold.sphere(0.6 * D, 48).translate((*m, z)), stab((*m, z), (*m, z + 50), 0.6 * D, 0.7 * D), stab((*m, z + 49), (*m, self.oben), 0.7 * D, 1.5 * D)])
         self.teile = dict(roh=self.roh, speiser=sp - self.roh, anguss=an - sp - self.roh, modell=summe([self.roh, sp, an]))
         self.ohne_speiser = max(0, len(self.knoten) - len(self.speiser))
-        self.eigen["traube"] = dict(balken=D, stifte=len(stifte))
+        self.eigen["traube"] = dict(balken=D, stifte=len(gewaehlt))
+
+    def _keramik(self):
+        """Schale gleicher Dicke um die Traube, oben am Trichter offen. Zum Hineinsehen an der Teilung in zwei Hälften geschnitten."""
+        from skimage.measure import marching_cubes
+        dick = float(self.wahl.get("schale", SCHALE))
+        V, F = netz(self.teile["modell"])
+        h = max(1.2, self.mass * self.s / 260)
+        lo, hi = V.min(0) - dick - 3 * h, V.max(0) + dick + 3 * h
+        g = kern.netzabstand(V[F], np.ceil((hi - lo) / h).astype(int) + 1, lo, h, dick + 2 * h)
+        W, G_, _, _ = marching_cubes(g, dick)
+        aussen = koerper(W * h + lo, G_)
+        if aussen.volume() < 0:
+            aussen = koerper(W * h + lo, G_[:, ::-1])
+        schale = aussen.simplify(0.15) - self.teile["modell"] - quader(lo - 5, (*hi[:2] + 5, self.oben - 0.5)).translate((0, 0, self.oben - 0.5 - lo[2] + 5))
+        unter = self.naht.darunter(lo - 9, hi + 9)
+        self.teile.update(schale=schale, schale_unten=_ohne_splitter(schale ^ unter, 1e-3), schale_oben=_ohne_splitter(schale - unter, 1e-3))
+        self.eigen["schale"] = dick
+
+    def _wachswerkzeug(self):
+        """Zwei Hälften mit Stahlkernen. Was sich nicht ausheben lässt, füllen lösliche Kerne [X]."""
+        from skimage.measure import marching_cubes
+        f, voll, fehlt = self._ausgehoben
+        h = self.h
+        kerne = summe([k for _, k in self.kerne])
+        loes, stueck = mf.Manifold(), []
+        if fehlt.any():
+            # Kräftige Kerne statt dünner Säume: Hinterschnitte um 4 mm erweitern und das Ganze noch einmal in Ziehrichtung auffüllen.
+            # Das Feld fällt dann zur Teilung hin nur ab, darum heben die Hälften ohne Nacharbeit aus
+            saum = (f < -0.1 * h) & (voll > 0.1 * h)
+            dick = np.minimum(voll, (ndimage.distance_transform_edt(~saum) * h - 4.0).astype(np.float32))
+            u = fertigung.entformbar(dick, h, 2, 0.0, None, (self.naht.z - self.o[2]) / h)
+            V, F, _, _ = marching_cubes(np.pad(u, 1, constant_values=2 * h), -0.1 * h)
+            k = koerper((V - 1) * h + self.o, F)
+            k = k if k.volume() > 0 else koerper((V - 1) * h + self.o, F[:, ::-1])
+            stueck = [q for q in (k - self.roh - kerne - summe(self.marken)).decompose() if q.volume() > 60 and 2 * q.volume() / q.surface_area() > 0.8]
+            loes = summe(stueck)
+        self.loesliche = len(stueck)
+        kanal = self._wachskanal()
+        bb = self.roh.bounding_box()
+        hohl = summe([self.roh, kerne, loes, kanal] + self.marken)
+        unten, oben = self._haelften(hohl, 30.0, 25.0, max(float(bb[5]), float(hohl.bounding_box()[5])) + 25)
+        w = 1 + float(self.wahl.get("wachs", 0)) / 100
+        self.sw = w
+        neu = dict(wachs=self.roh, kern=kerne, loeslich=loes, kanal=kanal - self.roh - loes, unten=unten, oben=oben)
+        self.teile.update({k: q.scale((w, w, w)) if w != 1 else q for k, q in neu.items()})
+
+    def _wachskanal(self):
+        """Ein Spritzkanal in der Teilung, von der Seite mit dem kürzesten Weg, außen mit Trichter für die Düse."""
+        beste = None
+        for r in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            erste, ort, gut = self._rand(r, 10.0)
+            for j in np.nonzero(gut)[0]:
+                wert = float(erste[j]) + 0.15 * abs(j - len(erste) / 2)
+                if beste is None or wert < beste[0]:
+                    beste = wert, ort, int(erste[j]), int(j)
+        if beste is None:
+            return mf.Manifold()
+        _, ort, e, j = beste
+        raus = ort(-70 / self.h, j)
+        k = [self._bahn([raus, ort(e + 2.5 / self.h, j)], 7.0, 5.0, False)]
+        return summe(k)
 
     def _umriss(self, k, d):
         return k.project().simplify(0.05).offset(d, mf.JoinType.Round, 2.0, 32)
@@ -849,7 +1026,14 @@ class Form:
             sag("Gratbahn", f"{de(q['dicke'])} x {de(q['bahn'])} mm", None, "Dicke 0,015 √A nach Brjuchanow und Rebelski, Breite das Fünffache (üblich 1,5 bis 13).")
         else:
             sag("Gießmasse", de(guss, 2) + " kg", None, f"Ausbringen {de(100 * roh / guss, 0)} %.")
-        if self.art != "feinguss":
+        if self.art == "feinguss":
+            sag("Keramikschale", de(w["schale"], 0) + " mm", None, "Üblich sind 5 bis 15 mm. Sie entsteht durch Tauchen und Besanden der Wachstraube und wird nach dem Guss zerschlagen. Die Teilung im Bild dient nur zum Hineinsehen.")
+            n = self.loesliche
+            sag("Lösliche Kerne", str(n) if n else "keine nötig", None, f"{de(self.teile['loeslich'].volume() / 1000, 0)} cm³. Sie füllen Hinterschnitte, die das Werkzeug nicht ausheben kann, und werden vor dem Tauchen ausgewaschen. Für wenige Teile das Wachsmodell besser drucken." if n else "Das Wachswerkzeug hebt überall aus.")
+            klemmt = self.klemmt()
+            sag("Werkzeug öffnet", "frei" if klemmt < 0.4 else f"klemmt {de(klemmt)} mm", klemmt < 0.4, "Beide Hälften 2 und 10 mm weit aufgezogen und auf Berührung geprüft. Säume unter 0,4 mm nimmt das Polieren weg.")
+            sag("Wachsschwindung", de(100 * (self.sw - 1)) + " %" if self.sw != 1 else "fehlt noch", None if self.sw != 1 else False, "Nur im Wachswerkzeug enthalten, der Wert kommt vom Wachshersteller." if self.sw != 1 else "Das Wachswerkzeug muss um die Schwindung des Wachses größer sein. Den Wert nennt der Wachshersteller, oben eintragen.")
+        else:
             sag("Teilung", "eben" if self.naht.eben else f"gekröpft, {de(self.sprung, 0)} mm", None, "")
             gut = self.hinterschnitt < 0.004
             sag("Hinterschnitt", "keiner" if gut else de(100 * self.hinterschnitt) + " % vom Volumen", gut, "" if gut else "Mit einem Modell lässt sich das nicht ausheben. Eine gedruckte Sandform geht trotzdem." if self.art == "sandguss" else "Hier braucht es einen Schieber oder eine andere Teilung.")
@@ -881,12 +1065,28 @@ class Form:
             w["block"] = (hi - lo).tolist()
             sag("Form außen", " x ".join(de(q, 0) for q in hi - lo) + " mm", None, "")
 
+    def klemmt(self):
+        """Wie dick das Wachswerkzeug beim Öffnen an Modell und Kernen hängen bleibt: mittlere Dicke der größten Überschneidung in mm."""
+        t, w = self.teile, 0.0
+        innen = summe([t["wachs"], t["kern"], t["loeslich"]])
+        for name, s in (("unten", -1), ("oben", 1)):
+            for d in (2.0, 10.0):
+                for q in (t[name].translate((0, 0, s * d)) ^ innen).decompose():
+                    if q.volume() > 1:
+                        w = max(w, 2 * q.volume() / q.surface_area())
+        return w
+
+    def ansichten(self):
+        """Was zusammen gezeigt wird: beim Feinguss Werkzeug und Schale getrennt."""
+        return [("werkzeug", "Wachswerkzeug", ("unten", "oben", "kern", "loeslich", "kanal", "wachs")), ("schale", "Keramikschale", ("schale_unten", "schale_oben", "roh", "speiser", "anguss"))] if self.art == "feinguss" else []
+
     def pruefe(self):
         """Gegenprobe an den Körpern: Hälften, Kerne und Hohlraum füllen zusammen genau den Block, nichts durchdringt sich."""
         aus = {}
         if "unten" in self.teile:
             lo, hi = self.block
-            t = self.teile
+            w = 1 / getattr(self, "sw", 1)
+            t = {k: q.scale((w, w, w)) for k, q in self.teile.items() if k in ("unten", "oben", "loeslich")}
             aus["durchdringung"] = max((t["unten"] ^ t["oben"]).volume(), *(((k ^ t[q]).volume() - 0) for _, k in self.kerne for q in ("unten", "oben"))) if self.kerne else (t["unten"] ^ t["oben"]).volume()
             aus["teil_in_form"] = max((self.roh ^ t[q]).volume() for q in ("unten", "oben"))
         aus["fehlt"] = (self.fertig - self.roh).volume() / self.fertig.volume()      # das Rohteil muss das Fertigteil überall enthalten
@@ -900,7 +1100,9 @@ def feld_auf(k, form, o, h):
 
 # --- Ergebnis im Projektordner ------------------------------------------------------------------------------------------------------
 
-NAMEN = dict(roh="Rohteil", speiser="Speiser", anguss="Anguss", kern="Kerne", unten="Unterteil", oben="Oberteil", modell_unten="Modell unten", modell_oben="Modell oben", modell="Wachstraube", grat="Grat", ueberlauf="Überläufe")
+NAMEN = dict(roh="Rohteil", speiser="Speiser", anguss="Anguss", kern="Kerne", unten="Unterteil", oben="Oberteil", modell_unten="Modell unten", modell_oben="Modell oben", modell="Wachstraube", grat="Grat", ueberlauf="Überläufe",
+             loeslich="Lösliche Kerne", kanal="Spritzkanal", wachs="Wachsmodell", schale="Keramikschale", schale_unten="Schale unten", schale_oben="Schale oben")
+FEIN = dict(roh="Gussteil", speiser="Anschnitte", anguss="Lauf und Trichter", kern="Stahlkerne", unten="Werkzeug unten", oben="Werkzeug oben")
 
 
 def fertigung_von(ordner):
@@ -909,8 +1111,6 @@ def fertigung_von(ordner):
 
 def lade(ordner):
     """Fertiges Teil aus dem Ergebnisordner: Körper, Bohrungen, Werkstoff in den Achsen des Bauraums."""
-    from types import SimpleNamespace
-
     import trimesh
 
     from .aufgabe import Aufgabe
@@ -938,15 +1138,21 @@ def schreibe(ordner, ziel, wahl=None, melde=lambda *_: None, f=None):
     ziel.mkdir(parents=True, exist_ok=True)
     b = lambda a, t: base64.b64encode(np.ascontiguousarray(a, t).tobytes()).decode()  # noqa: E731
     R, teile = f.T[:, :3] / f.s, []
+    ansicht = f.ansichten()
     for k, q in f.teile.items():
         if q.is_empty():
             continue
         V, F = netz(q)
+        titel = FEIN.get(k, NAMEN[k]) if f.art == "feinguss" else NAMEN[k]
         _stl(ziel / f"{k}.stl", V, F)
+        zeigt = next((a for a, _, w in ansicht if k in w), None)
+        if ansicht and zeigt is None:                           # nur als Datei: im Bild lägen dieselben Flächen doppelt
+            teile.append(dict(art=k, name=titel, volumen=q.volume()))
+            continue
         V, F = netz(q.simplify(0.04))
         X = V @ R + f.mitte                                     # zurück in die Achsen des Bauraums, noch mit Schwindmaß
-        teile.append(dict(art=k, name=NAMEN[k], farbe=FARBEN.get(k, "#9aa3ad"), p=b(X, "<f4"), i=b(F, "<u4"), volumen=q.volume(), dreiecke=len(F)))
-    d = dict(verfahren=f.art, punkte=f.punkte, werte=f.eigen, oben=f.R[2].tolist(), teile=teile, wahl={k: v for k, v in f.wahl.items()}, schwindmass=f.schwind, zugabe=f.zug_mm)
+        teile.append(dict(art=k, name=titel, ansicht=zeigt, farbe=FARBEN.get(k, "#9aa3ad"), p=b(X, "<f4"), i=b(F, "<u4"), volumen=q.volume(), dreiecke=len(F)))
+    d = dict(verfahren=f.art, punkte=f.punkte, werte=f.eigen, oben=f.R[2].tolist(), quer=f.R[1].tolist(), teile=teile, ansichten=[(a, n) for a, n, _ in ansicht], wahl={k: v for k, v in f.wahl.items()}, schwindmass=f.schwind, zugabe=f.zug_mm)
     (ziel / "form.json").write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
     return d
 

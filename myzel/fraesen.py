@@ -724,9 +724,9 @@ class Teil:
         q = V @ self.R.T
         self.mitte = (q.min(0) + q.max(0)) / 2
         T = np.c_[self.R, -self.mitte]
-        P = P.transform(T)
+        teil, P = P, P.transform(T)
         self.groesse = np.ptp(q, axis=0)
-        b = [(a.name, self.R @ a.p - self.mitte, self.R @ a.a, a) for a in bohrungen]
+        b = [(a.name, self.R @ a.p - self.mitte, self.R @ a.a, a) for a in bohrungen if gussform.umfang(teil, a, 180)[0] >= 0.97]      # eine Nut am Rand fräst die Kontur mit
         self.D = float(w.get("fraeser") or _fraeser(float(self.groesse[:2].max())))
         self.kugel = float(w.get("kugel") or _kugel(self.groesse[2]))
         self.rille = RAUHEIT.get(w.get("guete"), RAUHEIT["normal"])
