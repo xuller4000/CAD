@@ -215,18 +215,18 @@ export class Ansicht {
     });
     return best;
   }
-  // Vorderste Bauraumfläche unter dem Zeiger: { t: Dreieck, id: Nummer der Fläche, p: Punkt, n: Normale nach außen }
-  flaeche(x, y) {
-    const N = this.gebiete; if (!N) return null; const { p, d } = this.strahl(x, y), { V, I, F } = N; let best = -1, tb = 1e18;
+  // Vorderste Bauraumfläche unter dem Zeiger: { t: Dreieck, g: Gewichte seiner Ecken, id: Nummer der Fläche, p: Punkt, n: Normale nach außen }
+  flaeche(x, y, N = this.gebiete) {
+    if (!N) return null; const { p, d } = this.strahl(x, y), { V, I, F } = N; let best = -1, tb = 1e18, g = null;
     for (let i = 0; i < I.length; i += 3) {
       const a = 3 * I[i], b = 3 * I[i + 1], c = 3 * I[i + 2], ux = V[b] - V[a], uy = V[b + 1] - V[a + 1], uz = V[b + 2] - V[a + 2], vx = V[c] - V[a], vy = V[c + 1] - V[a + 1], vz = V[c + 2] - V[a + 2];
       const hx = d[1] * vz - d[2] * vy, hy = d[2] * vx - d[0] * vz, hz = d[0] * vy - d[1] * vx, det = ux * hx + uy * hy + uz * hz; if (det < 1e-12) continue;      // nur Dreiecke, die zum Betrachter zeigen
       const sx = p[0] - V[a], sy = p[1] - V[a + 1], sz = p[2] - V[a + 2], u = (sx * hx + sy * hy + sz * hz) / det; if (u < 0 || u > 1) continue;
       const qx = sy * uz - sz * uy, qy = sz * ux - sx * uz, qz = sx * uy - sy * ux, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) continue;
-      const t = (vx * qx + vy * qy + vz * qz) / det; if (t < tb) { tb = t; best = i; }
+      const t = (vx * qx + vy * qy + vz * qz) / det; if (t < tb) { tb = t; best = i; g = [1 - u - v, u, v]; }
     }
     if (best < 0) return null; const e = [0, 1, 2].map(k => 3 * I[best + k]), u = [0, 1, 2].map(k => V[e[1] + k] - V[e[0] + k]), v = [0, 1, 2].map(k => V[e[2] + k] - V[e[0] + k]), n = kreuz(u, v), l = Math.hypot(...n);
-    return { t: best / 3, id: F[best / 3], p: p.map((q, k) => q + tb * d[k]), n: n.map(q => q / l) };
+    return { t: best / 3, g, id: F?.[best / 3], p: p.map((q, k) => q + tb * d[k]), n: n.map(q => q / l) };
   }
   // Nächster Punkt auf der Fläche id: { p, n }
   lot(id, X) {
@@ -282,7 +282,7 @@ export class Ansicht {
     const c = this.c, z = new Map(); let ab = 0, weg = 0, tempo = [0, 0, 0];
     c.onpointerdown = e => { c.setPointerCapture(e.pointerId); this.halt(); z.set(e.pointerId, [e.clientX, e.clientY]); ab = 0; weg = 0; tempo = [0, 0, 0]; };
     const los = e => { z.delete(e.pointerId); ab = 0; if (!z.size) c.classList.remove('dreht'); };
-    c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && !z.size && weg > 8 && e.timeStamp - tempo[2] < 45 && Math.hypot(tempo[0], tempo[1]) > 3e-4) this.schwinge(tempo[0], tempo[1]); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY), () => this.flaeche(e.clientX, e.clientY)); };
+    c.onpointerup = e => { const war = z.has(e.pointerId); los(e); if (war && !z.size && weg > 8 && e.timeStamp - tempo[2] < 45 && Math.hypot(tempo[0], tempo[1]) > 3e-4) this.schwinge(tempo[0], tempo[1]); if (war && weg < 5 && e.button == 0 && this.klick) this.klick(this.treffer(e.clientX, e.clientY), N => this.flaeche(e.clientX, e.clientY, N)); };
     c.onpointercancel = los;
     c.onpointermove = e => {
       const a = z.get(e.pointerId); if (!a) return;

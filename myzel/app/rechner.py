@@ -58,7 +58,7 @@ def _bleib_wach():
 
 def main(pfad, ordner, name, stufe, gewicht="leicht"):
     """gewicht: "leicht" für so leicht wie möglich, sonst das Zielgewicht in kg."""
-    from .. import ablauf
+    from .. import ablauf, verschiebung
     _haenge_an_myzel()
     _bleib_wach()
     ordner, t0, schritt = Path(ordner), time.time(), [""]
@@ -105,6 +105,10 @@ def main(pfad, ordner, name, stufe, gewicht="leicht"):
             k = haut_mit_spannung((*bild[:2], bild[4]))[2] @ A.Q
             netz["k"] = b64(k / max(float((k**2).sum(1).max())**0.5, 1e-30), "<f4")
         ablegen("ergebnisnetz.json", netz)
+        try:
+            verschiebung.schreibe(ordner)
+        except Exception:                                       # das Ergebnis steht schon, die Oberfläche versucht es beim Ansehen noch einmal
+            traceback.print_exc()
         zeichner.fertig()
         sag(fertig=True, bestanden=b["bestanden"])
         return 0

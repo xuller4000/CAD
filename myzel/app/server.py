@@ -421,6 +421,16 @@ class Werkstatt:
         v = kosten.vergleich(F, w, min(1e7, max(1, zahl(k.get("menge"), 100))), min(1e6, max(1, zahl(k.get("lose"), 1))), k.get("eigen"), (a.get("fertigung") or {}).get("verfahren", "frei"))
         return dict(v, preisart="dein eigener Preis für dieses Projekt" if eigen else e.get("preisart") or ("" if e.get("preis") else "üblicher Preis der Gruppe, beim Werkstoff steht keiner")), w
 
+    def verschiebung(self, name=None):
+        """Datei mit den Verschiebungen des Ergebnisses. Projekte aus früheren Versionen haben noch keine, dann entsteht sie beim ersten Ansehen."""
+        from .. import verschiebung
+        o = self.pfad(name)
+        with self.berichtschloss:
+            f = o / "ergebnis" / verschiebung.DATEI
+            if not self.ergebnis(o.name):
+                raise ValueError("Verschiebungen gibt es erst mit dem fertigen Teil.")
+            return f if f.is_file() else verschiebung.schreibe(o / "ergebnis")
+
     def bilder(self, name=None):
         """Alle Bilder vom Wachsen: Nummer, Zeit, Schritt, Masse, dazu, weg."""
         f = self.pfad(name) / "ergebnis" / "fortschritt.jsonl"
@@ -675,6 +685,8 @@ def mach_server(ordner=None, port=0):
                     return self._sende(200, f.read_bytes()) if f.is_file() else self._sende(404, dict(fehler="noch nichts da"))
                 if a == "ergebnis":
                     return self._sende(200, dict(ergebnis=W.ergebnis(p)))
+                if a == "verschiebung":
+                    return self._sende(200, W.verschiebung(p).read_bytes())
                 if a == "werkstoffe":
                     return self._sende(200, W.db.ausgabe(), "application/octet-stream", Content_Disposition=f"attachment; filename*=UTF-8''{urllib.parse.quote(WERKSTOFFDATEI)}")
                 if a == "projektdatei":
