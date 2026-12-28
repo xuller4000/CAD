@@ -2,6 +2,7 @@ numpy
 scipy
 scikit-image
 trimesh
+manifold3d>=3
 pillow
 reportlab>=4.2
 tetgen
