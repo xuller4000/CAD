@@ -13,10 +13,15 @@ on:
         description: Nur das Paket für Apple-Chips bauen (läuft neben einem ganzen Durchgang, falls GitHub dort keinen Mac frei hatte)
         type: boolean
         default: false
+      mac:
+        description: Rechner für das Paket für Apple-Chips, falls eine Sorte bei GitHub gerade knapp ist
+        type: choice
+        options: [macos-15, macos-14, macos-26]
+        default: macos-15
 permissions:
   contents: read
 concurrency:
-  group: pakete-${{ github.ref }}${{ inputs.nur_apple && '-apple' || '' }}
+  group: pakete-${{ github.ref }}${{ inputs.nur_apple && format('-apple-{0}', inputs.mac) || '' }}
   cancel-in-progress: true
 jobs:
   bauen:
@@ -26,7 +31,7 @@ jobs:
       matrix:
         # Das Intel-Paket entsteht auf einem Apple-Rechner im Intel-Modus (Rosetta): echte Intel-Macs sind bei GitHub oft stundenlang nicht zu bekommen
         include: >-
-          ${{ fromJSON(inputs.nur_apple && '[{"os": "macos-15", "name": "Myzel-macOS-AppleSilicon", "datei": "Myzel-macOS-AppleSilicon.dmg", "start": "Myzel.app/Contents/MacOS/Myzel"}]' || '[
+          ${{ fromJSON(inputs.nur_apple && format('[{{"os": "{0}", "name": "Myzel-macOS-AppleSilicon", "datei": "Myzel-macOS-AppleSilicon.dmg", "start": "Myzel.app/Contents/MacOS/Myzel"}}]', inputs.mac) || '[
           {"os": "windows-latest", "name": "Myzel-Windows-x64", "datei": "Myzel-Windows-x64.zip", "start": "Myzel/Myzel.exe"},
           {"os": "macos-15", "name": "Myzel-macOS-AppleSilicon", "datei": "Myzel-macOS-AppleSilicon.dmg", "start": "Myzel.app/Contents/MacOS/Myzel"},
           {"os": "macos-15", "arch": "x64", "shell": "arch -x86_64 /bin/bash --noprofile --norc -eo pipefail {0}", "name": "Myzel-macOS-Intel", "datei": "Myzel-macOS-Intel.dmg", "start": "Myzel.app/Contents/MacOS/Myzel"},
