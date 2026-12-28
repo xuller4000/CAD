@@ -75,6 +75,8 @@ def test_wachswerkzeug_mit_hinterschnitt():
     P, b = lasche()
     P = P + gussform.stab((40, 0, 24), (120, 0, 24), 4) + gussform.stab((40, 0, 5), (40, 0, 24), 4) + gussform.stab((120, 0, 5), (120, 0, 24), 4)
     f = gussform.Form(gussform.koerper(*gussform.netz(P)), b, dict(STOFF["gjs"]), "feinguss", [0, 0, 1.0], {}).baue()
+    holm = min(f.knoten, key=lambda k: abs(k["r"] - 4))        # Modul eines runden Stabs ist d / 4, auch wenn seine Dreiecke lang sind
+    assert 1.6 < holm["M"] < 2.6, holm
     assert f.loesliche >= 1 and f.teile["loeslich"].volume() > 72 * 8 * 8 * 0.8
     assert f.klemmt() < 0.4 and f.pruefe()["durchdringung"] < 1
     assert (f.teile["loeslich"] ^ f.teile["wachs"]).volume() < 1

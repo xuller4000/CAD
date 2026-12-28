@@ -290,7 +290,7 @@ def modul(V, A, M, wo, r):
     drin = (q * q).sum(-1) < r * r
     v = float(np.clip(0.5 - g[s][drin] / h, 0, 1).sum()) * h**3
     f = float(A[((M - wo)**2).sum(1) < r * r].sum())
-    return v / max(f, 1e-9)
+    return min(v / max(f, 1e-9), r)
 
 
 # --- Auslegung -----------------------------------------------------------------------------------------------------------------------
@@ -424,7 +424,7 @@ class Form:
     def _knoten(self):
         """Wärmeknoten mit Modul, dickste zuerst."""
         h, o, g = self.h, self.o, self.g
-        V, F = netz(self.roh)
+        V, F = netz(self.roh.refine_to_length(2 * h))           # kleine Dreiecke, sonst fehlt an langen glatten Stäben die Kühlfläche
         A = np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / 2
         M = V[F].mean(1)
         wand = float(self.w.get("_wand") or 4.0)
