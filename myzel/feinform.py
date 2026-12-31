@@ -261,7 +261,7 @@ def abliefern(auf, z, ordner, name="myzel", melde=print, **kw):
         try:
             e, X, _, vm, _ = nachweis.rechne_sicher(ordner / "ccx", f"{name}_fein", n, w, auf, auf.nachweise, melde, feld=0.5)
             merke(X, vm)
-            fein = dict(netz=w, **{q: e[q] for q in ("max", "p99", "u", "ort", "knoten")}, aenderung=e["max"] / stufen[-1]["max"] - 1)
+            fein = dict(netz=w, **{q: e[q] for q in ("max", "p99", "u", "ort", "knoten")}, **({"weg": e["weg"]} if "weg" in e else {}), aenderung=e["max"] / stufen[-1]["max"] - 1)
             melde(f"Netzkontrolle: Spitze {100 * fein['aenderung']:+.1f} %, Verschiebung {100 * (e['u'] / stufen[-1]['u'] - 1):+.2f} % gegen das {stufen[-1]['netz']:.1f}-mm-Netz")
         except (RuntimeError, MemoryError) as x:
             melde(f"Netzkontrolle nicht möglich: {x}")

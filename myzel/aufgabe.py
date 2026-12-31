@@ -256,6 +256,8 @@ class Aufgabe:
             self.werkstoff["sigma_zul"] = self.fkm.zul
         self.ermuedung = Ermuedung(self.werkstoff, d.get("ermuedung"), self.verfahren.rz, self.fkm, m) if any(l["R"] < 1 for l in self.nachweise) else None
         self.knicken = float(d.get("knicken") or 0)             # geforderter Abstand zur Knicklast, 0 = nicht rechnen
+        w = d.get("verschiebung") or {}                         # Vorgabe für die Verschiebung in mm: höchstens max, möglichst wenigstens min, gemessen überall oder nur am Lastpunkt
+        self.weg = SimpleNamespace(max=float(w["max"]) / m, min=float(w.get("min") or 0) / m, last=w.get("ort") == "last", vorhalt=1.01) if w.get("max") else None
         self.gitter(h)
 
     def kopplung(self):
@@ -382,11 +384,11 @@ class Aufgabe:
             v += d[tuple(slice(q, q + e) for q, e in zip(s, self.nk))]
         return v
 
-    def lastvektoren(self):
+    def lastvektoren(self, lasten=None):
         """Je Lastfall ein Knotenfeld mit exakter Resultierender und exaktem Moment um den Angriffspunkt."""
         X = self.punkte()
         out = []
-        for l in self.lasten:
+        for l in self.lasten if lasten is None else lasten:
             v, teil = self._dornzellen(), self._dornzellen(self.innen)
             an = [a for a in self.anschluesse if a.name in l["an"]]
             for tief, zellen in ((1.5, 8), (0.5, 8), (0.0, 4), (-1.0, 1)):   # kleine Bohrung im groben Gitter: Rand mitnehmen

@@ -541,15 +541,18 @@ def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, 
     from .ermuedung import Huelle
     from .kern import mises
     schnell = loeser == "direkt" or loeser == "auto" and (direkt.vorhanden() or not finde_ccx())
-    stab = {}
+    stab, wege = {}, {}
 
     def dabei(i, y):
-        stab[i] = knicken.kleinster(knicken.Knicken(y, lasten[i]), lasten[i], 2)
+        w = np.linalg.norm(y.verschiebung(lasten[i])[0], axis=1)        # am ganzen Teil, nicht nur am Lastpunkt
+        wege[i] = dict(max=float(w.max()), ort=X[w.argmax()].tolist())
+        if knick:
+            stab[i] = knicken.kleinster(knicken.Knicken(y, lasten[i]), lasten[i], 2)
     if schnell:
-        roh = [(s, u, None, f) for s, u, f in direkt.loese(X, T, satz, auf, lasten, dabei if knick else None)]
+        roh = [(s, u, None, f) for s, u, f in direkt.loese(X, T, satz, auf, lasten, dabei)]
     else:
         roh = [calculix(ordner, name + (f"_{i + 1}" if len(lasten) > 1 else ""), X, T, satz, auf, l, kerne) for i, l in enumerate(lasten)]
-        if knick:
+        if knick or auf.weg and loeser == "auto":
             direkt.loese(X, T, satz, auf, lasten, dabei)
     sammel, faelle, e, fk = Huelle(auf, (X, T)), [], getattr(auf, "ermuedung", None), getattr(auf, "fkm", None)
     for i, (l, (s, u, RF, fehler)) in enumerate(zip(lasten, roh)):
@@ -563,12 +566,16 @@ def rechne(ordner, name, X, T, satz, vol, auf, lasten, melde=print, kerne=None, 
             f.update(R=l["R"], spiele=l["spiele"], nutzung=None if sammel.a is None else auswerten(X, T, vol, auf, sammel.a)["max"])
         if fk:
             f.update(fkm=auswerten(X, T, vol, auf, fk.nutzung(s, vm))["max"])
+        if i in wege:
+            f.update(weg=wege[i])
         if i in stab:
             f.update(knickfaktor=float(stab[i].faktor))
         faelle.append(f)
     huelle = sammel.wert()
     aus = dict(loeser=(direkt.art() or "SuperLU") if schnell else "CalculiX", knoten=len(X), elemente=len(T), masse=float(vol.sum() * auf.werkstoff["rho"]),
                u=max(f["u"] for f in faelle), **auswerten(X, T, vol, auf, huelle), faelle=faelle)
+    if wege:
+        aus.update(weg=max(wege.values(), key=lambda w: w["max"]))
     if e or fk:
         w = auswerten(X, T, vol, auf, sammel.vm)
         aus.update(mises=w["max"], mises_ort=w["ort"])

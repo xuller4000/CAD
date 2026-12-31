@@ -1,6 +1,7 @@
 # Urheber: Tristan Glas, © 2026
 """Umlagern: aus einer viel zu dünnen Form muss in wenigen Runden eine werden, die hält."""
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import trimesh
@@ -54,7 +55,6 @@ def test_zulegen_nur_an_der_spitze_und_im_bauraum():
 
 
 def test_cad_abweichung_wirkt_nur_dort_wo_sie_gemessen_ist():
-    from types import SimpleNamespace
     h, o, g = 1.0, np.zeros(3), np.zeros((60, 40, 30), np.float32)
     X = np.array([[10.0, 20, 15], [50, 20, 15]])
     k = umlage.abweichung(g, o, h, SimpleNamespace(X=X, s=np.array([200.0, 200])), X, np.array([240.0, 100]), 220.0)
@@ -317,3 +317,28 @@ def test_schlichten_nimmt_huggel_und_haelt(tmp_path):
     # Lässt sich die Grenze so nicht halten, bleibt die alte Form
     alt, ging = umlage.schlichten(B, (rau, loch, bau, o, h), 0.5 * float(e.s.max()), 4.0, ((None, 1.0),), runden=2, melde=texte.append)
     assert not ging and alt is rau
+
+
+def test_umlagern_haelt_die_verschiebung_ein(tmp_path):
+    B, z = kragarm(tmp_path, 5.0)
+    B.weg = SimpleNamespace(max=1.0, min=0.0, last=False, vorhalt=1.01)
+    e = umlage.spannungen(B, *z[:2], *z[3:], 4.0, ((None, 1.0),))
+    assert 0 < e.weg < 3
+    B.weg = SimpleNamespace(max=0.6 * e.weg, min=0.0, last=False, vorhalt=1.01)      # hielte die Spannung schon aus, soll aber deutlich steifer werden
+    texte = []
+    neu, verlauf, haelt = umlage.umlagern(B, z, 2000.0, melde=texte.append, sitze=((None, 1.0),), runden=8, netz=4.0)
+    print("\n".join(texte))
+    q = umlage.spannungen(B, neu, *z[1:2], *z[3:], 4.0, ((None, 1.0),))
+    assert haelt and 0.8 * B.weg.max < q.weg < 1.01 * B.weg.max and q.masse > e.masse
+
+
+def test_umlagern_bleibt_im_verschiebungsbereich(tmp_path):
+    B, z = kragarm(tmp_path, 6.0)
+    B.weg = SimpleNamespace(max=1.0, min=0.0, last=False, vorhalt=1.01)
+    e = umlage.spannungen(B, *z[:2], *z[3:], 4.0, ((None, 1.0),))
+    B.weg = SimpleNamespace(max=1.6 * e.weg, min=1.25 * e.weg, last=True, vorhalt=1.01)      # darf nicht so steif bleiben
+    texte = []
+    neu, verlauf, haelt = umlage.umlagern(B, z, 2000.0, melde=texte.append, sitze=((None, 1.0),), runden=8, netz=4.0)
+    print("\n".join(texte))
+    q = umlage.spannungen(B, neu, *z[1:2], *z[3:], 4.0, ((None, 1.0),))
+    assert haelt and B.weg.min < q.weg < 1.01 * B.weg.max and q.masse < e.masse

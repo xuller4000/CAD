@@ -47,6 +47,26 @@ def test_ableitung_des_spitzenmasses_bei_mehreren_lastfaellen(tmp_path):
     assert abs((d * v).sum() / soll - 1) < 0.02
 
 
+def test_ableitung_der_verschiebung(tmp_path):
+    A = Aufgabe(lade(tmp_path, verschiebung=dict(max=0.5, ort="last")), 6.0)
+    st = Statik(A)
+    st.nur_nachweis()
+    r = np.random.default_rng(1)
+    rho = (A.innen * (0.4 + 0.5 * r.random(A.n))).astype(np.float32)
+
+    def weg(x, was=st.weg):
+        st.vergiss()
+        st.rechne(x.astype(np.float32), 3.0, tol=1e-6, maxit=500)
+        return was(x)
+    u, d = weg(rho, lambda x: st.weggefaelle(x, 3.0, tol=1e-6, maxit=500))
+    v = (r.random(A.n) - 0.5) * (A.innen & ~A.fest)
+    e = 2e-3
+    soll = (weg(rho + e * v)[0] - weg(rho - e * v)[0]) / 2 / e / u
+    assert abs((d * v).sum() / soll - 1) < 0.02
+    A.weg.last = False                                          # am ganzen Teil ist sie nie kleiner als am Lastpunkt
+    assert weg(rho)[0] >= u > 0
+
+
 def test_waende_duerfen_duenner_sein_als_staebe():
     h = 0.5
     X = np.stack(np.meshgrid(*[h * np.arange(-45, 46)] * 3, indexing="ij"), -1)

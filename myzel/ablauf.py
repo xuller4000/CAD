@@ -89,7 +89,29 @@ def voller_bauraum(B, z, grenze, sitze, netz, melde=print):
         return melde(f"Voller Bauraum nicht prüfbar: {x}")
     i = int(e.s.argmax())
     melde(f"Zum Vergleich der volle Bauraum: {e.masse:.3f} kg, Spitze {e.s[i]:.0f} von {grenze:.0f} MPa bei {np.round(e.X[i]).astype(int).tolist()}")
-    return dict(max=float(e.s[i]), ort=e.X[i].tolist(), masse=float(e.masse), haelt=bool(e.s[i] <= grenze))
+    if B.weg:
+        melde(f"Verschiebung dabei {e.weg:.3g} von {B.weg.max:.3g} mm")
+    return dict(max=float(e.s[i]), ort=e.X[i].tolist(), masse=float(e.masse), haelt=bool(e.s[i] <= grenze and (not B.weg or e.weg <= B.weg.max)), **({"weg": e.weg} if B.weg else {}))
+
+
+def steif_genug(norm, zellen=6e4):
+    """Vor der langen Suche: Gibt schon der volle Bauraum mehr nach als erlaubt? Das grobe Gitter liegt ein paar Prozent daneben, darum nur, wenn es klar ist."""
+    A = Aufgabe(norm, 4.0)
+    if not A.weg:
+        return
+    A = Aufgabe(norm, lastweg.weite(A.innen.sum() * A.h**3, zellen))
+    st = lastweg.Statik(A)
+    st.nur_nachweis()
+    st.rechne(A.innen.astype(np.float32), 1.0, tol=1e-3)
+    weg = st.weg(A.innen.astype(np.float32))[0]
+    if weg > 1.15 * A.weg.max:
+        z = lambda v: f"{v * A.m:.3g}".replace(".", ",")  # noqa: E731
+        raise ValueError(f"Selbst der volle Bauraum gibt rund {z(weg)} mm nach, erlaubt sind {z(A.weg.max)} mm. Es hilft mehr Bauraum, ein steiferer Werkstoff oder eine größere erlaubte Verschiebung.")
+
+
+def groesster_weg(B, nachweise):
+    """Größte Verschiebung aus den Nachweisen nach der Vorgabe B.weg in Rechengröße und der Lastfall dazu."""
+    return max(((f["u"] if B.weg.last else f["weg"]["max"]), f["name"]) for n in nachweise for f in n.get("faelle", ()))
 
 
 def straenge(norm, ordner, grob, fein, h_form, melde, merken, phase, vorschau):
@@ -233,6 +255,7 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     grob, fein, um = einstellungen({**d, "werkstoff": {**d["werkstoff"], "rho": d["werkstoff"]["rho"] * m**3}}, (V := volumen(tri) / m**3), stufe, ziel / (V * d["werkstoff"]["rho"] * m**3) if ziel else anteil)
     voll = {**VOREINSTELLUNG, **grob}
     zugrichtung(norm, echt, m, 1.6 * voll["h"], melde)
+    steif_genug(norm)
     zul = fein["grenze"]
     um["strak"] = STUFEN[stufe]["strak"]
     wege = glaettungen(um["strak"]) if leicht else [um["strak"]]
@@ -345,6 +368,11 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
         spitze = max(n["max"] for n in nachweise)
         if b["knicken"]:                                        # Auslastung auf Knicken als Spannung ausgedrückt, damit beides an einer Grenze hängt
             spitze = max(spitze, B.knicken / b["knicken"]["faktor"] * zul)
+        if B.weg:
+            weg, wegfall = groesster_weg(B, nachweise)
+            spitze = max(spitze, weg / B.weg.max * zul)
+            if weg > B.weg.max:                                 # der CAD-Körper ist etwas weicher als das Gitter: beim nächsten Mal so viel tiefer zielen
+                B.weg.vorhalt *= 1.003 * weg / B.weg.max
         if spitze <= zul or versuch == 7 or not haelt and not moeglich() or spitze > (1.1 if not haelt else 1.15 if stufe == "entwurf" and versuch else 1e9) * zul:
             break
         n = max(nachweise, key=lambda n: n["max"])
@@ -367,6 +395,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
             um["sitze"] = tuple((f, lambda X, w=w, k=mehr: w * umlage.vom_gitter(k, o, h, X)) for f, w in sitze)
             g = umlage.zulegen(g, rund, z[3], float(z[4]), bild[0], bild[2], zul, n["ort"], dick=0.4)
     b["bestanden"] = bool(spitze <= zul)
+    if B.weg:
+        b["verschiebung"] = dict(ist=weg * m, max=B.weg.max * m, min=B.weg.min * m, ort="last" if B.weg.last else "ueberall", fall=wegfall)
     phase("Dateien schreiben", 0.985)
     np.savez_compressed(ordner / f"{name}_feld.npz", g=np.clip(g, -20, 20).astype(np.float16), loch=z[1].astype(np.float16), bau=z[2].astype(np.float16), o=z[3], h=z[4])
     X, E, vm, rk, form = bild
@@ -378,6 +408,8 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     for n, liste in [(n, C.nachweise) for n in b["nachweis"]] + ([(p, [C.nachweise[p["fall"]]])] if p else []):
         for q in (n, *n["faelle"]):
             q["u"], q["ort"] = q["u"] * m, [c * m for c in q["ort"]]
+            if "weg" in q:
+                q["weg"] = dict(max=q["weg"]["max"] * m, ort=[c * m for c in q["weg"]["ort"]])
         for q, l in zip(n["faelle"], liste):
             q["kraft"], q["u_vektor"] = l["F"].tolist(), [c * m for c in q["u_vektor"]]
             if q["reaktionen"]:
@@ -390,11 +422,14 @@ def rechne(pfad, ordner, name="bauteil", stufe="standard", anteil=0.2, melde=pri
     b["ringe"] = ringe(C, X, E, vm, zul, b["masse"]) if vm is not None else []
     if b["feinnetz"]:
         b["feinnetz"].update(u=b["feinnetz"]["u"] * m, ort=[c * m for c in b["feinnetz"]["ort"]])
+        b["feinnetz"].pop("weg", None)
     b["flaeche"]["kehle"] *= m
     if b["knicken"] and b["knicken"]["ort"] is not None:
         b["knicken"]["ort"] = [c * m for c in b["knicken"]["ort"]]
     zuviel = None if b["bestanden"] else (moeglich(), pruefung[0])[1]
-    if zuviel and zuviel["max"] > 0.8 * zul:                    # auch wenn er gerade noch hält: dann ist dort fast kein Spielraum
+    if zuviel and B.weg and zuviel["weg"] > 0.8 * B.weg.max and zuviel["weg"] / B.weg.max > zuviel["max"] / zul:
+        b["voll_weg"] = zuviel["weg"] * m
+    elif zuviel and zuviel["max"] > 0.8 * zul:                    # auch wenn er gerade noch hält: dann ist dort fast kein Spielraum
         zuviel["ort"] = [c * m for c in zuviel["ort"]]
         b["voll"] = {**zuviel, "stelle": bohrung_bei(C, zuviel["ort"])}
     b["stelle"] = bohrung_bei(C, max(b["nachweis"], key=lambda n: n["max"])["ort"])

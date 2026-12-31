@@ -255,6 +255,23 @@ class System:
         arbeit = ((1 + self.nu) * ((a[:, :3] * b[:, :3]).sum(1) + 2 * (a[:, 3:] * b[:, 3:]).sum(1)) - self.nu * a[:, :3].sum(1) * b[:, :3].sum(1)) / self.E
         return J**(1 / p), arbeit / (p * J)
 
+    def weggefaelle(self, last, u, uq, am_punkt=False, nachbarn=10):
+        """(Weg in mm, G): größte Verschiebung am Teil oder die des Lastpunkts, und je Knoten ihre relative Abnahme je mm³ Material, das dort an der
+        Oberfläche dazukommt. Eine Einzelkraft an einem Knoten wäre eine Spitze im Gefälle, darum zählt das Mittel seiner nächsten Nachbarn."""
+        if am_punkt:
+            weg = float(np.linalg.norm(uq))
+            v = self.verschiebung(dict(F=uq / max(weg, 1e-30), M=np.zeros(3)))[0]
+        else:
+            w = np.linalg.norm(u, axis=1)
+            i = int(w.argmax())
+            weg, f = float(w[i]), np.zeros((len(self.X), 3))
+            k = np.argpartition(((self.X - self.X[i])**2).sum(1), min(nachbarn, len(w) - 1))[:nachbarn]
+            f[k] = u[i] / max(weg, 1e-30) / len(k)
+            v = self.antwort(f)
+        a, b = self.spannung(u), self.spannung(v)
+        arbeit = ((1 + self.nu) * ((a[:, :3] * b[:, :3]).sum(1) + 2 * (a[:, 3:] * b[:, 3:]).sum(1)) - self.nu * a[:, :3].sum(1) * b[:, :3].sum(1)) / self.E
+        return weg, arbeit / max(weg, 1e-30)
+
     def zu(self):
         self.lo.frei()
 

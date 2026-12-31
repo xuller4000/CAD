@@ -78,17 +78,35 @@ def test_elastischer_fuss():
 
 
 def test_knickgefaelle_wie_differenz():
-    X, T, satz, auf = stab(n=(3, 4, 24))
     last = druck([30.0, 0, -1000.0])
+
+    def knick(y):
+        k = knicken.Knicken(y, last)
+        lam, phi = k.rechne(2, genau=1e-9, schritte=20)[0]
+        return lam, lam * k.gefaelle(lam, phi)
+    _wie_differenz(last, knick)
+
+
+@pytest.mark.parametrize("am_punkt", [True, False])
+def test_weggefaelle_wie_differenz(am_punkt):
+    last = druck([30.0, 200.0, -500.0])
+
+    def weg(y):
+        w, G = y.weggefaelle(last, *y.verschiebung(last), am_punkt)
+        return w, -w * G                                        # das Gefälle nennt die relative Abnahme
+    _wie_differenz(last, weg)
+
+
+def _wie_differenz(last, wert):
+    """wert(System) = (Größe, ihre Zunahme je mm³ an der Oberfläche): gegen den Differenzenquotienten, wenn der Stab unten in y dicker wird."""
+    X, T, satz, auf = stab(n=(3, 4, 24))
 
     def rechne(X):
         y = direkt.System(X, T, satz, auf, last["an"], last["p"])
-        k = knicken.Knicken(y, last)
-        lam, phi = k.rechne(2, genau=1e-9, schritte=20)[0]
-        G = k.gefaelle(lam, phi)
+        aus = wert(y)
         y.zu()
-        return lam, G
-    lam, G = rechne(X)
+        return aus
+    _, G = rechne(X)
     # Stab in der unteren Hälfte in y dicker machen: Oberfläche wandert um delta * Verlauf nach außen
     verlauf = np.clip(1 - np.abs(X[:, 2] - 60) / 50, 0, 1)
     rand = np.abs(np.abs(X[:, 1]) - 4) < 1e-6
@@ -108,7 +126,7 @@ def test_knickgefaelle_wie_differenz():
         for j in range(3):
             np.add.at(A, m[k][:, j], q / 3)
     assert abs(A.sum() / (2 * 10 * 200) - 1) < 1e-6 and _randflaeche(X, T).sum() > A.sum()
-    vorher = (A * G * verlauf).sum() * lam
+    vorher = (A * G * verlauf).sum()
     assert abs(vorher / ((neu[1] - neu[0]) / (2 * e)) - 1) < 0.06
 
 

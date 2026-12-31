@@ -75,6 +75,29 @@ class Statik:
         """Nachgiebigkeit, summiert über die Nachweis-Lastfälle."""
         return float(sum((self.f[i] * self.u(i)).sum() for i in self.haupt))
 
+    def weg(self, rho):
+        """(größte Verschiebung in mm, Lastfall, Knotenfeld der Einheitskraft in ihrer Richtung) nach der Vorgabe auf.weg. Das Gefälle dazu
+        nimmt immer den Lastpunkt: Wo das Teil am weitesten ausweicht, bewegt es sich im selben Takt."""
+        if getattr(self, "eins", None) is None:
+            self.eins = {i: self.auf.lastvektoren([{**self.auf.lasten[i], "F": e, "M": np.zeros(3)} for e in np.eye(3)]) for i in self.haupt}
+        beste = 0.0, self.haupt[0], None
+        for i in self.haupt:
+            u = self.u(i)
+            q = np.array([(f * u).sum() for f in self.eins[i]])
+            punkt = weg = float(np.linalg.norm(q))
+            if not self.auf.weg.last:
+                da = self.auf._dornzellen((rho > 0.5) & self.maske & self.auf.innen) > 0
+                weg = max(weg, float(np.linalg.norm(np.asarray(u).reshape(*da.shape, 3)[da], axis=1).max(initial=0)))
+            if weg > beste[0]:
+                beste = weg, i, sum(a * f for a, f in zip(q / max(punkt, 1e-30), self.eins[i])), punkt
+        return beste
+
+    def weggefaelle(self, rho, penal=1.0, tol=1e-2, maxit=200):
+        """(Weg in mm, relative Zunahme des Wegs je Dichte der Zelle)."""
+        weg, i, f, *punkt = self.weg(rho)
+        self.adj_weg = self.L.loese(f.astype(np.float32), getattr(self, "adj_weg", None), tol, maxit)
+        return weg, -penal * np.maximum(rho, 1e-3)**(penal - 1) * self.auf.werkstoff["E"] * self.L.energie(self.u(i), self.adj_weg) * self.maske / max(punkt[0], 1e-30)
+
     def energie_nachweis(self):
         return sum(self.L.energie(self.u(i)) for i in self.haupt)
 

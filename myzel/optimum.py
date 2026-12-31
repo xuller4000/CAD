@@ -126,7 +126,8 @@ def optimiere(auf, start, masse, grenze, r_filter=5.0, schritte=(40, 30), p=10.0
         if melde and (it % 10 == 0 or it in (N1 - 1, N - 1)):
             melde(f"Optimum {it + 1}/{N}  {V * kg:.3f} kg  P99 {p99:.0f}  max {verl[-1]['max']:.0f} MPa  Nachgiebigkeit {c:.0f}  CG {st.its}  {time.time() - t0:.0f} s")
         if ziel and not zwei and N1 / 3 < it < N1 - 6:                # die letzten Schritte bei fester Masse, damit die Form zur Ruhe kommt
-            v1 = float(np.clip(v1 * np.clip((p99 / ziel)**0.25, 0.96, 1.04), 1.2 * fest.sum(), 0.9 * innen.sum()))
+            voll = max(p99 / ziel, st.weg(rho)[0] / auf.weg.max if auf.weg else 0)
+            v1 = float(np.clip(v1 * np.clip(voll**0.25, 0.96, 1.04), 1.2 * fest.sum(), 0.9 * innen.sum()))
         if it < N - 1:
             x[entwurf], _ = mma.schritt(x[entwurf], df, g, np.array(dg), move=weit * (0.2 if it < 0.6 * N1 else 0.1) if not zwei else zug)
     return dict(xf=xf, rho=rho, vm=vm, verlauf=verl, statik=st)

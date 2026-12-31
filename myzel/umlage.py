@@ -163,7 +163,8 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
     """Netz, Masse, gewichtete Hüllspannung s je Knoten, je Sitz (größte Spannung, Verschiebung). Mit grenze dazu das Gefälle G.
     betonung: Funktion der Knotenlage, mit der die Spannung nur für das Gefälle gewichtet wird, nicht im Ergebnis s.
     roh: jeder Knoten zählt voll, auch einzelne und die an der Lochkante, wie beim Nachweis am CAD-Körper.
-    knick: geforderter Knickfaktor. Er wird am ersten Sitz gerechnet und geht als Auslastung knick / Faktor in das Gefälle ein."""
+    knick: geforderter Knickfaktor. Er wird am ersten Sitz gerechnet und geht als Auslastung knick / Faktor in das Gefälle ein.
+    Genauso eine Vorgabe für die Verschiebung (auf.weg). Bleibt das Teil unter deren unterer Grenze, zeigt das Gefälle dorthin, wo es weicher wird."""
     f = flaeche.bohrfeld(auf.verfahren.boden(g, h), h)
     f = np.maximum(f, -fasen(auf, f, loch, o, h))
     X, T, satz, vol, _ = nachweis.volumennetz((f, o, h), netz, auf, melde=melde)
@@ -171,7 +172,7 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
     if fehlt:
         raise RuntimeError(f"Ohne Verbindung zum Bauteil: {', '.join(fehlt)}")
     alt, s, liste, faelle, y, zuletzt = [a.sitz for a in auf.anschluesse], np.zeros(len(X)), [], [], None, None
-    lam = np.inf
+    lam, wege, steif = np.inf, [], []
     try:
         for faktor, gewicht in sitze:
             zaehlt = np.ones(len(X), bool)
@@ -206,6 +207,14 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
                     J, G = y.spitzengefaelle(u, grenze / w0, q, p)
                     # Fälle nach ihrer Spitze gewichten: was weit unter der Grenze bleibt, redet kaum mit
                     faelle.append((float((w * gewicht).max()), G))
+                if auf.weg and not liste:
+                    if grenze:
+                        weg, G = y.weggefaelle(last, u, uq, auf.weg.last)
+                        faelle.append((weg * auf.weg.vorhalt / auf.weg.max * grenze, G))
+                        steif.append((weg, G))
+                    else:
+                        weg = float(np.linalg.norm(uq) if auf.weg.last else np.linalg.norm(u, axis=1).max())
+                    wege.append(weg)
                 if knick and not liste:
                     k = knicken.Knicken(y, last)
                     e = knicken.kleinster(k, last, 3)
@@ -221,10 +230,13 @@ def spannungen(auf, g, loch, o, h, netz, sitze, grenze=None, p=24.0, melde=lambd
         for a, q in zip(auf.anschluesse, alt):
             a.sitz = q
     G = None
+    if steif and max(wege) < auf.weg.min:                       # zu steif: so laut wie die höchste Spannung, aber mit umgekehrtem Vorzeichen
+        weg, G = max(steif, key=lambda q: q[0])
+        faelle.append((max(q[0] for q in faelle), -G))
     if faelle:
         w = np.array([(q[0] / max(f[0] for f in faelle))**20 for q in faelle])
         G = sum(a * q[1] for a, q in zip(w / w.sum(), faelle))
-    return SimpleNamespace(X=X, T=T, satz=satz, masse=float(vol.sum() * auf.werkstoff["rho"]), s=s if roh else gestuetzt(s, T), sitze=liste, G=G, knick=lam)
+    return SimpleNamespace(X=X, T=T, satz=satz, masse=float(vol.sum() * auf.werkstoff["rho"]), s=s if roh else gestuetzt(s, T), sitze=liste, G=G, knick=lam, weg=max(wege, default=0.0))
 
 
 def duenne_waende(g, h, r):
@@ -487,6 +499,9 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         if P["knicken"]:                                        # ab hier zählt die schärfere der beiden Auslastungen
             smax = max(smax, 1.02 * P["knicken"] / lam * echt)
             text += f", Knickfaktor {lam:.2f}" + ("" if knick else " (zuletzt)")
+        if auf.weg:
+            smax = max(smax, auf.weg.vorhalt * e.weg / auf.weg.max * echt)
+            text += f", Verschiebung {e.weg:.3g} von {auf.weg.max:.3g} mm"
         if ziel:
             # Die Runde rechnet mit der Spitze, die bei genau dem Zielgewicht zu erwarten ist (Biegung: Spannung etwa wie Masse hoch -1,5).
             # Ist die Form schwerer, liegt sie darüber und es wird abgenommen, ist sie am Ziel, sinkt nur noch die Spitze
@@ -498,9 +513,11 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
             e.anteil = (i + 1) / (letzte + 1)
             merken(i, g, e)
         # Ein paar Knoten knapp darüber genügen, wenn danach am CAD-Körper nachgelegt wird: Sie wandern mit jedem Netz woandershin
-        gut = haelt or bool(e.s.max() <= P["rest"] * echt and (e.s > echt).sum() < 30 and (not P["knicken"] or lam >= 1.02 * P["knicken"]))
+        gut = haelt or bool(e.s.max() <= P["rest"] * echt and (e.s > echt).sum() < 30 and (not P["knicken"] or lam >= 1.02 * P["knicken"]) and (not auf.weg or auf.weg.vorhalt * e.weg <= auf.weg.max))
         # Am Zielgewicht (auf 1 %) zählt die Spitze, daneben vor allem der Abstand zum Ziel
         kosten = ziel * (1 + 5 * max(0.0, abs(e.masse / ziel - 1) - 0.01) + 0.2 * smax / echt) if ziel else e.masse * max(1.0, smax / echt)**0.5
+        if auf.weg and 0 < e.weg < auf.weg.min:                 # steifer als gewünscht ist kein Fehler, aber wer im Bereich liegt, geht vor
+            kosten *= 1 + 2 * min(auf.weg.min / e.weg - 1, 1)
         wert = (gut, -kosten if gut else -smax)
         if beste is None or wert > beste[0]:
             beste = wert, g.copy(), i
@@ -576,7 +593,7 @@ def umlagern(auf, z, grenze, melde=print, merken=None, moeglich=lambda: True, **
         # Sitzt die Spitze dort, wo kein Platz zum Verdicken ist, rutscht diese Schwelle ganz nach unten, und alles würde dicker. Sobald nur
         # noch einzelne Stellen über der Grenze liegen, darf die Form darum kaum zunehmen: Was dazukommt, muss anderswo weg
         breit = float(np.clip((A * (e.s > grenze)).sum() / A.sum() / 0.01, 0, 1))
-        eng = 1.02 * P["knicken"] / lam - 1 if P["knicken"] else 0.0
+        eng = max(1.02 * P["knicken"] / lam - 1 if P["knicken"] else 0.0, auf.weg.vorhalt * e.weg / auf.weg.max - 1 if auf.weg else 0.0)
         mehr = P["rate"] * (P["zuwachs"] + breit / max(1 - breit, 1e-3) + np.clip(eng / 0.05, 0, 1)) * (g < 0).sum() * h**3 - beifang
         if ziel:                                                # unter dem Zielgewicht darf die Form zügig wachsen
             mehr = max(mehr, float(np.clip(ziel / auf.werkstoff["rho"] - inhalt, 0, 0.03 * inhalt)))
@@ -789,7 +806,7 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
         for i in range(runden):
             e = spannungen(auf, g, loch, o, h, netz, sitze, knick=1.02 * knick)
             smax = float(e.s.max())
-            haelt = (smax <= grenze or smax <= rest * grenze and (e.s > grenze).sum() < 30) and (not knick or e.knick >= 1.02 * knick)
+            haelt = (smax <= grenze or smax <= rest * grenze and (e.s > grenze).sum() < 30) and (not knick or e.knick >= 1.02 * knick) and (not auf.weg or auf.weg.vorhalt * e.weg <= auf.weg.max)
             melde(f"Schlichten {i + 1}: {masse(g):.3f} kg statt {masse(g0):.3f} kg, Spitze {smax:.0f} von {grenze:.0f} MPa, {int((e.s > grenze).sum())} Knoten darüber")
             if merken:
                 merken(g)
@@ -800,7 +817,7 @@ def schlichten(auf, z, grenze, netz, sitze, knick=0.0, dicke=None, rest=1.0, run
                 alt = np.maximum(alt, nd.gaussian_filter(nd.maximum_filter(w, 2 * int(np.ceil(8.0 / h)) + 1), 3.0 / h))
                 g = kern.abstand((alt * g0 + (1 - alt) * g).astype(np.float32), h)
             g = nachlegen(g, frei, o, h, e.X, e.s, grenze, ziel=0.96 - 0.01 * i, weite=2.5 * r + 1, hoechstens=0.25 * r, steil=r, weich=0.75, fern=0.98)
-            g = sauber(g - 0.1 if smax <= grenze else g)        # nur das Knicken fehlt: überall etwas dicker
+            g = sauber(g - 0.1 if smax <= grenze else g)        # nur Knicken oder Verschiebung fehlen: überall etwas dicker
         if haelt and masse(g) <= mehr * masse(g0):
             return g, True
     return g0, False

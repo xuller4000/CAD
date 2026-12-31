@@ -130,10 +130,13 @@ def aus_nachweis(pfad, bericht, bild, name="Myzel"):
     if kn:
         f = kn.get("faktor")
         mehr.append(("Knickt beim", f"{de(f, 1)}-fachen der Last, gefordert {de(kn['soll'], 1)}" if f and np.isfinite(f) else "nichts steht unter Druck"))
+    if vs := bericht.get("verschiebung"):
+        q = 4 if vs["max"] < 0.1 else 2
+        mehr.append(("Verschiebung", f"{de(vs['ist'], q)} mm von höchstens {de(vs['max'], q)} mm" + (" am Lastpunkt" if vs["ort"] == "last" else "")))
     if ft:
         offen = [p["titel"] for p in ft["punkte"] if p["gut"] is False]
         mehr.append((ft["titel"], "alle Vorgaben eingehalten" if not offen else "offen: " + ", ".join(offen)))
-    schreibe(pfad, V, F, s, [("Masse", gewicht(bericht["masse"])), ("Verschiebung", de(n["u"], 2) + " mm"), ("Höchste Spannung", de(spitze, st) + " MPa"),
+    schreibe(pfad, V, F, s, [("Masse", gewicht(bericht["masse"])), *([] if bericht.get("verschiebung") else [("Verschiebung", de((n.get("weg") or {}).get("max", n["u"]), 2) + " mm")]), ("Höchste Spannung", de(spitze, st) + " MPa"),
              *([] if erm or fk else [("99 % liegen unter", de(n["p99"], st) + " MPa")]), ("Zulässig", de(grenze, st) + " MPa"), *mehr,
              *([("Netzkontrolle", f"{100 * bericht['feinnetz']['aenderung']:+.1f} % bei {bericht['feinnetz']['netz']:.1f} mm".replace(".", ","))] if bericht.get("feinnetz") else []),
              ("Nachweis", "bestanden" if bericht["bestanden"] else "nicht bestanden")], name, float(f"{grenze:.4g}"), "100 % ausgelastet" if erm or fk else None)

@@ -578,6 +578,9 @@ class _Bau:
         k = D["bericht"].get("knicken")
         if k and k.get("faktor"):
             self.dazu(self.p(f"Knicken ist nicht Teil der Richtlinie, wurde aber mitgerechnet: Das Teil knickt beim {de(k['faktor'], 1)}-fachen der Last, gefordert ist das {de(k['soll'], 1)}-fache."))
+        v = D["bericht"].get("verschiebung")
+        if v:
+            self.dazu(self.p(f"Auch die Verschiebung ist nicht Teil der Richtlinie: {'Der Lastpunkt' if v['ort'] == 'last' else 'Die am weitesten bewegte Stelle'} bewegt sich um {de(v['ist'], 3)} mm, erlaubt sind {de(v['max'], 3)} mm."))
         self.dazu(self.p("Wo diese Rechnung von der Richtlinie abweicht", "h2"))
         L = ["K<sub>p</sub> = 1, solange nichts anderes eingetragen ist. Eine Umlagerung der Spannung im Querschnitt wird nicht gutgeschrieben (strenger)."] if f.kp == 1 else [f"K<sub>p</sub> = {de(f.kp)} stammt aus der Eingabe und ist gesondert zu belegen."]
         if f.kp == 1:

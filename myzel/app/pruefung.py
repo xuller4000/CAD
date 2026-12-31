@@ -141,6 +141,14 @@ def pruefe(d):
     k = d.get("knicken")
     if k and float(k) < 1:
         sag("fehler", "werkstoff", "Die Knicksicherheit muss mindestens 1 sein.")
+    v = d.get("verschiebung")
+    if v is not None:
+        if v.get("max") is None:
+            offen("werkstoff", "Bitte die größte erlaubte Verschiebung eintragen.")
+        elif not float(v["max"]) > 0:
+            sag("fehler", "werkstoff", "Die größte erlaubte Verschiebung muss größer als 0 sein.")
+        elif v.get("min") is not None and not 0 <= float(v["min"]) <= 0.9 * float(v["max"]):
+            sag("fehler", "werkstoff", "Verschiebung: „Mindestens“ muss wenigstens ein Zehntel unter „Höchstens“ liegen.")
     f = d.get("fertigung") or {}
     if d.get("fertigung") == {}:
         offen("fertigung", "Bitte das Fertigungsverfahren wählen.")

@@ -154,10 +154,11 @@ def stummel(auf, f, st, sigma, melde=print, anteil=0.08):
     return f
 
 
-def dimensionieren(auf, f, st, sigma, wand, kehle, runden=40, schritt=0.6, p=16.0, rate=0.02, melde=print, merken=None):
+def dimensionieren(auf, f, st, sigma, wand, kehle, runden=40, schritt=0.6, p=16.0, rate=0.02, melde=print, merken=None, schlagen=None):
     """Material auf der Oberfläche dorthin verschieben, wo es die Spannungsspitzen wirklich senkt, und überall sonst abnehmen. Was ein
     Millimeter an jeder Stelle bringt, sagt die Ableitung des Spitzenmaßes, auch wenn die Spitze selbst am Rand des Bauraums liegt und
-    nur die Gegenseite wachsen kann. f: Feld auf dem Gitter von auf. Rückgabe: (Feld, Verlauf)."""
+    nur die Gegenseite wachsen kann. f: Feld auf dem Gitter von auf. schlagen: Masse in kg, die ein anderer Anfang schon hat; wer nach der Hälfte der Runden noch weit
+    darüber liegt, hört auf. Rückgabe: (Feld, Verlauf)."""
     h = auf.h
     zone = auf.innen & ~auf.fest
     kg = h**3 * auf.werkstoff["rho"]
@@ -189,16 +190,23 @@ def dimensionieren(auf, f, st, sigma, wand, kehle, runden=40, schritt=0.6, p=16.
         if gut is None or spitze < 1.03 * gut[2] or spitze < sigma:
             gut = f, c, spitze
         pn, d, vm = optimum.spannungsmass(st, rho, sigma, p, zone, tol=1e-2, penal=1.0)
-        verl.append(dict(it=i, masse=masse, spitze=spitze, c=c))
+        voll, text = spitze / sigma, ""                         # Auslastung: Spannung oder Verschiebung, was enger ist
+        if auf.weg:
+            weg, dw = st.weggefaelle(rho)
+            q, text = weg / auf.weg.max, f"  Verschiebung {weg:.3g} von {auf.weg.max:.3g} mm"
+            a, b = (v / max(voll, q) for v in (voll, q))
+            d = pn * (a**20 * d / pn + b**20 * dw) / (a**20 + b**20)
+            voll = max(voll, q)
+        verl.append(dict(it=i, masse=masse, spitze=spitze, c=c, voll=voll))
         # Verglichen wird die Masse, die das Teil bei voller Ausnutzung hätte
-        wert = masse * max(1.0, spitze / sigma)**1.5
+        wert = masse * max(1.0, voll)**1.5
         if beste is None or wert < beste[0]:
             beste = wert, f, i
         if merken:
             merken(i, f, vm)
         if melde and (i % 10 == 0 or i == runden):
-            melde(f"Dimensionieren {i}/{runden}  {masse:.3f} kg  Spitze {spitze:.0f} von {sigma:.0f} MPa  Nachgiebigkeit {c:.0f}")
-        if i == runden:
+            melde(f"Dimensionieren {i}/{runden}  {masse:.3f} kg  Spitze {spitze:.0f} von {sigma:.0f} MPa  Nachgiebigkeit {c:.0f}{text}")
+        if i == runden or schlagen and i == runden // 2 and beste[0] > 1.25 * schlagen:
             break
         rand = ((np.abs(f) < 0.8 * h) & auf.innen).astype(np.float32)
         G = nd.gaussian_filter(np.where(rand > 0, -d / pn, 0).astype(np.float32), 2.5 / h) / np.maximum(nd.gaussian_filter(rand, 2.5 / h), 1e-3)
@@ -207,7 +215,7 @@ def dimensionieren(auf, f, st, sigma, wand, kehle, runden=40, schritt=0.6, p=16.
         lage = np.where(duenn & (lage > 50), f, lage)           # feste Vergleichslage: dünne Wände wachsen, werden aber nie dünner als jetzt
         zu, weg = bau[nah] < f[nah] - 0.3, (fest[nah] > f[nah] + 0.3) & ~duenn[nah]
         Gn, fl = G[nah], rand[nah] / 1.6                        # Zellen in der Randschicht, je h² Fläche
-        fehlt = float(np.log(spitze / sigma))
+        fehlt = float(np.log(voll))
         brauch = np.clip(0.35 * fehlt, -0.03, 0.15) / h         # Ableitung je Zelle: ein Millimeter trägt 1/h Zellen auf
 
         # Was nahe an der Grenze arbeitet, wird kaum abgetragen, sonst pendelt es
@@ -236,8 +244,9 @@ def dimensionieren(auf, f, st, sigma, wand, kehle, runden=40, schritt=0.6, p=16.
     return beste[1], verl
 
 
-def dichte(norm, masse, sigma, zellen, schritte=50, r_filter=None, melde=print, merken=None, faktor=1.0):
-    """Beste Materialverteilung auf dem feinen Gitter. faktor: Startet mit so viel mal mehr freiem Material, die Ringe stehen fest. Rückgabe: (Aufgabe, Dichtefeld)."""
+def dichte(norm, masse, sigma, zellen, schritte=50, r_filter=None, melde=print, merken=None, faktor=1.0, breite=1.0, keim=0):
+    """Beste Materialverteilung auf dem feinen Gitter. faktor: Startet mit so viel mal mehr freiem Material, die Ringe stehen fest. breite: Vielfaches
+    der üblichen Filterweite, größer gibt weniger und dickere Stränge. keim: 0 oder die Nummer einer zufälligen Störung des Anfangs. Rückgabe: (Aufgabe, Dichtefeld)."""
     M = merken or (lambda *a: None)
     C = Aufgabe(norm, 4.0)
     h = weite(C.innen.sum() * C.h**3, zellen)
@@ -251,22 +260,34 @@ def dichte(norm, masse, sigma, zellen, schritte=50, r_filter=None, melde=print, 
     masse = float(np.clip(ringe + faktor * max(masse - ringe, 0.3 * ringe), 1.3 * ringe, 0.6 * voll))
     melde(f"Feines Gitter: {A.innen.sum() / 1000:.0f} Tausend Zellen, {h:.2f} mm, Wände ab {2 * wand:.1f} mm, Start mit {masse:.3f} kg, davon {ringe:.3f} kg Ringe")
     x, st = naehrboden(A, min(0.5, masse / voll), 14, melde=melde)
+    if keim:                                                    # Wolken von rund 25 mm, die den Anfang um höchstens ein Drittel heben oder senken
+        w = nd.gaussian_filter(np.random.default_rng(keim).standard_normal(A.n).astype(np.float32), 12.0 / h)
+        x = np.where(A.innen & ~A.fest, np.clip(x * (1 + np.clip(0.17 * w / w.std(), -0.34, 0.34)), 0, 1), x)
     M("naehrboden", A, x)
-    r = optimum.optimiere(A, x, masse, sigma, r_filter or max(2.25 * h, 1.5 * wand), (schritte, 0), melde=melde, statik=st, ziel=sigma, schranke=st.arbeit(),
+    r = optimum.optimiere(A, x, masse, sigma, breite * (r_filter or max(2.25 * h, 1.5 * wand)), (schritte, 0), melde=melde, statik=st, ziel=sigma, schranke=st.arbeit(),
                           merken=lambda it, xf, rho, vm: M("lastweg", A, (0.5 - rho) * A.h))
     return A, r["xf"]
 
 
-def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.6, 1.6), melde=print, merken=None, runde=None, **kw):
+# Weitere Anfänge liegen um den bis dahin leichtesten: Vielfaches seiner Startmasse, Filterbreite, zufällige Störung ja oder nein
+WEITERE = ((0.8, 1.0, 0), (1.0, 1.2, 0), (1.0, 1.0, 1), (1.25, 1.0, 1), (0.9, 0.87, 1), (0.8, 1.2, 1), (1.0, 1.0, 1), (0.7, 1.0, 1), (1.1, 1.2, 1))
+
+
+def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.6, 1.6), melde=print, merken=None, runde=None, weitere=0, **kw):
     """Die Suche findet immer nur das nächstgelegene Tal, und welches, entscheidet der Anfang. Darum mehrere Anfänge, der leichteste gewinnt.
-    anfaenge: Vielfache der Startmasse zwischen den Ringen. runde(k, n) meldet den Beginn von Anfang k. Rückgabe wie suche()."""
-    beste, fehler, n = None, None, len(anfaenge)
-    for k, q in enumerate(anfaenge):
+    anfaenge: Vielfache der Startmasse zwischen den Ringen. weitere: so viele Anfänge zusätzlich, in der Nähe des leichtesten.
+    runde(k, n) meldet den Beginn von Anfang k. Rückgabe wie suche()."""
+    beste, fehler, n, mitte = None, None, len(anfaenge) + weitere, (1.0, 1.0)
+    for k in range(n):
+        q, breite, keim = (anfaenge[k] if k < len(anfaenge) else mitte[0]), 1.0, 0
+        if k >= len(anfaenge):
+            a, b, zufall = WEITERE[(k - len(anfaenge)) % len(WEITERE)]
+            q, breite, keim = q * a, min(1.4, max(0.8, mitte[1] * b)), k if zufall else 0
         if runde:
             runde(k, n)
-        melde(f"Anfang {k + 1} von {n}: {q:g}-fache Startmasse zwischen den Ringen")
+        melde(f"Anfang {k + 1} von {n}: {q:.2g}-fache Startmasse zwischen den Ringen".replace(".", ",") + (f", Stränge {breite:.2g}-mal so breit".replace(".", ",") if breite != 1 else "") + (", zufällig gestört" if keim else ""))
         try:
-            z = suche(norm, masse, sigma, zellen, melde=melde, merken=merken, faktor=q, **kw)
+            z = suche(norm, masse, sigma, zellen, melde=melde, merken=merken, faktor=q, breite=breite, keim=keim, schlagen=beste and beste[0][2], **kw)
         except MemoryError:
             raise
         except Exception as e:                                  # einer darf scheitern, woran auch immer, solange ein anderer trägt
@@ -275,7 +296,7 @@ def leichteste(norm, masse, sigma, zellen, anfaenge=(1.0, 0.6, 1.6), melde=print
             continue
         melde(f"Anfang {k + 1}: {z[2]:.3f} kg bei voller Ausnutzung")
         if beste is None or z[2] < beste[0][2]:
-            beste = z, k
+            beste, mitte = (z, k), (q, breite)
         del z
     if beste is None:
         raise fehler
@@ -364,7 +385,7 @@ def ausduennen(B, z, masse, sigma, versuche=4, runden=16, melde=print, merken=No
         except RuntimeError:
             st.vergiss()
             continue
-        m = min(v["masse"] * max(1.0, v["spitze"] / (0.95 * sigma))**1.5 for v in verl)
+        m = min(v["masse"] * max(1.0, v["voll"])**1.5 for v in verl)
         melde(f"  Ohne die Strebe mit {inhalt * rho * 1000:.0f} g ({100 * last:.0f} % ausgelastet): {m:.3f} statt {masse:.3f} kg, " + ("sie bleibt weg" if m < 0.995 * masse else "sie bleibt"))
         if m < 0.995 * masse:
             weg, masse, gut = weg + 1, m, neu
@@ -374,7 +395,7 @@ def ausduennen(B, z, masse, sigma, versuche=4, runden=16, melde=print, merken=No
     return B, aufs_feine(B, gut, z, wand, kehle), masse
 
 
-def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_filter=None, melde=print, merken=None, faktor=1.0):
+def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_filter=None, melde=print, merken=None, faktor=1.0, breite=1.0, keim=0, schlagen=None):
     """masse: Startmasse in kg. sigma: Grenzspannung in MPa. Rückgabe: (Aufgabe, (g, loch, bau, o, h), Masse bei voller Ausnutzung)."""
     t0 = time.time()
     # Eine dicke Mindestwand muss die Suche von Anfang an kennen. Sonst findet sie dünne Rippen, die danach nur aufgedickt werden. Zu breit
@@ -382,8 +403,8 @@ def suche(norm, masse, sigma, zellen, schritte=50, runden=36, h_form=0.92, r_fil
     wand = Aufgabe(norm, 6.0).verfahren.dicke(WAND)
     for r in (r_filter,) if r_filter or wand < 1.6 * WAND else (3.1 * wand, 2.2 * wand):
         try:
-            A, xf = dichte(norm, masse, sigma, zellen, schritte, r, melde, merken, faktor)
-            z = forme(norm, A, xf, sigma, runden, h_form, melde, merken)
+            A, xf = dichte(norm, masse, sigma, zellen, schritte, r, melde, merken, faktor, breite, keim)
+            z = forme(norm, A, xf, sigma, runden, h_form, melde, merken, schlagen=schlagen)
             break
         except RuntimeError as e:
             if not r or r <= 2.2 * wand:
@@ -418,4 +439,4 @@ def forme(norm, A, xf, sigma, runden=30, h_form=0.92, melde=print, merken=None, 
     z = umlage.anbinden(B, z, melde=melde, hals=wand / 1.5)
     f = stummel(B, umfuellen(z[0], (z[3], z[4]), (o, B.n, B.h)), st, sigma, melde)
     f, verl = dimensionieren(B, f, st, 0.95 * sigma, wand, kehle, runden, melde=melde, merken=lambda it, g, vm: M("wand", B, g), **kw)
-    return B, aufs_feine(B, f, z, wand, kehle), min(v["masse"] * max(1.0, v["spitze"] / (0.95 * sigma))**1.5 for v in verl)
+    return B, aufs_feine(B, f, z, wand, kehle), min(v["masse"] * max(1.0, v["voll"])**1.5 for v in verl)
