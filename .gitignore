@@ -11,3 +11,4 @@ myzel/aufgaben/*
 !myzel/aufgaben/kragarm_bauraum.stl
 build/
 dist/
+.venv/
