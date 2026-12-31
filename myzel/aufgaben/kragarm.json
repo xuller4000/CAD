@@ -1,0 +1,85 @@
+{
+  "name": "Kragarm",
+  "bauraum": "kragarm_bauraum.stl",
+  "werkstoff": {
+    "name": "EN-GJS-450-18",
+    "E": 169000,
+    "nu": 0.275,
+    "rho": 7.1e-06,
+    "Rp": 350,
+    "sigma_zul": 267
+  },
+  "anschluesse": [
+    {
+      "name": "L1",
+      "typ": "lager",
+      "mitte": [
+        0,
+        -25,
+        0
+      ],
+      "achse": [
+        0,
+        0,
+        1
+      ],
+      "radius": 10,
+      "laenge": 30,
+      "wand": 5
+    },
+    {
+      "name": "L2",
+      "typ": "lager",
+      "mitte": [
+        0,
+        25,
+        0
+      ],
+      "achse": [
+        0,
+        0,
+        1
+      ],
+      "radius": 10,
+      "laenge": 30,
+      "wand": 5
+    },
+    {
+      "name": "Kraft",
+      "typ": "last",
+      "mitte": [
+        160,
+        0,
+        0
+      ],
+      "achse": [
+        0,
+        0,
+        1
+      ],
+      "radius": 12,
+      "laenge": 30,
+      "wand": 5
+    }
+  ],
+  "lasten": [
+    {
+      "name": "Nachweis",
+      "punkt": [
+        160,
+        0,
+        0
+      ],
+      "kraft": [
+        2000,
+        -12000,
+        1500
+      ],
+      "an": [
+        "Kraft"
+      ],
+      "gewicht": 1.0,
+      "nachweis": true
+    }
+  ]
+}

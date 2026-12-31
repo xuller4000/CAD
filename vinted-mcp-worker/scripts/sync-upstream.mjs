@@ -1,3 +1,4 @@
+// Urheber: Tristan Glas, © 2026
 // Holt googlarz/vinted-mcp-cli und baut daraus src/vendor/ (ops, endpoints, dispatch, Tool-Definitionen).
 // Node-spezifische Teile (undici, Playwright) werden durch src/overrides/ ersetzt.
 import { execFileSync } from 'node:child_process';
